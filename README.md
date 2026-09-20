@@ -35,6 +35,12 @@
 
 ## 2. 형상관리 전략
 
+- **각 개발자는 개인 작업 브랜치를 생성하여 작업합니다.**
+- **`Commit Convention` 파일을 확인한 후, 규칙에 맞게 커밋 메시지를 작성합니다.**
+  - `COMMIT_CONVENTION.md` 파일 확인
+
+---
+
 ### 2-1. Branch Strategy
 
 개발자는 **개인 작업 브랜치**를 생성하여 작업합니다.
@@ -46,6 +52,8 @@ develop
    ├── feature_이름_작업내용
    └── feature_이름_작업내용
 ```
+
+---
 
 ### 2-2. Branch Naming
 
@@ -61,7 +69,9 @@ feature_jsy_postgres_schema
 feature_jsy_data_api
 ```
 
-### 개발 흐름
+---
+
+### 2-3. 개발 흐름
 
 ```text
 develop
@@ -81,3 +91,6 @@ develop Merge
 * 모든 기능 개발은 Feature Branch에서 수행
 * 작업 완료 후 Merge Request를 통해 `develop`에 반영
 * 작업 단위는 가능한 한 작게 유지
+
+---
+</br>
