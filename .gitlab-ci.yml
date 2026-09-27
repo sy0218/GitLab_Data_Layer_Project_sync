@@ -40,6 +40,9 @@ variables:
   # GitLab CI/CD Job 실행 Scripts 경로
   GITLAB_SCRIPTS_DIR: "${CI_PROJECT_DIR}/.gitlab/scripts"
 
+  # GitLab CI/CD Job 실행 Python 경로
+  GITLAB_PYTHON_DIR: "${CI_PROJECT_DIR}/.gitlab/python"
+
   # GitLab CI/CD 용 이미지 경로
   CICD_IMAGE_BASE: "${HARBOR_URL}/${HARBOR_CICD_PROJECT}"
   # 애플리케이션 워크로드 이미지 경로
