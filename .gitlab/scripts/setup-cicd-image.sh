@@ -47,7 +47,7 @@ ARTIFACT_API="http://${HARBOR_URL}/api/v2.0/projects/${HARBOR_CICD_PROJECT}/repo
 
 if wget -q -O /dev/null \
   --header "Authorization: Basic ${HARBOR_AUTH}" \
-  "${ARTIFACT_API}"; then
+  "${ARTIFACT_API}" 2>/dev/null; then
 
   echo "[setup-cicd-image] ${CICD_IMAGE} 존재 → 빌드 생략"
 
