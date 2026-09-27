@@ -1,0 +1,125 @@
+# ================================================================
+# [templates.yml]
+#   - 공통 실행 템플릿
+# ================================================================
+
+
+# ----------------------------------------------------------------
+# 1. 로그 / 에러 / 알림 (모든 job 공통 훅)
+#   - .webhook:success 만 → CD 전용 훅
+# ----------------------------------------------------------------
+# 1-1. job 로그 파싱
+#   - source(.) 로 실행해야 Job 셸의 stdout/stderr 가 리다이렉트됨
+#     (직접 실행 시 자식 프로세스에만 적용 → 로그 미수집)
+.log-file:
+  before_script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}/all_log_setup.sh"
+    - . "${GITLAB_SCRIPTS_DIR}/all_log_setup.sh"
+
+# 1-2. Job 에러 시 → 파싱한 로그 캡처 (모든 job 에 적용)
+.error-catcher:
+  after_script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}/all_error_catcher.sh"
+    - chmod +x "${GITLAB_SCRIPTS_DIR}/all_error_catcher.sh"
+    - "${GITLAB_SCRIPTS_DIR}/all_error_catcher.sh"
+
+# 1-3. Alert 템플릿 (실패 전용)
+#   1) 실패 로그 + 코드 (DTO) → AI 원인 분석 (DAO)
+#   2) 실패 원인 결과 + 실패 CI/CD Pipeline 정보 (DTO) → Alert Target (DAO)
+.webhook:fail:
+  image: alpine:3.19
+  before_script:
+    - !reference [.ssh:remote, before_script]
+    - apk add --no-cache curl jq
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}/all_alert_fail_teams.sh"
+    - chmod +x "${GITLAB_SCRIPTS_DIR}/all_alert_fail_teams.sh"
+    - "${GITLAB_SCRIPTS_DIR}/all_alert_fail_teams.sh"
+
+# 1-4. Alert 템플릿 (성공 전용)
+#   1) 성공 CI/CD Pipeline 정보 (DTO) → Alert Target (DAO)
+.webhook:success:
+  image: alpine:3.19
+  before_script:
+    - apk add --no-cache curl jq bash
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}/all_alert_success_teams.sh"
+    - chmod +x "${GITLAB_SCRIPTS_DIR}/all_alert_success_teams.sh"
+    - "${GITLAB_SCRIPTS_DIR}/all_alert_success_teams.sh"
+
+
+# ----------------------------------------------------------------
+# 2. 정적 검사 / 단위 테스트 / 통합 테스트
+# ----------------------------------------------------------------
+# 2-1. 정적 검사  
+.lint:
+  image: ${CICD_IMAGE}
+  before_script:
+    - !reference [.log-file, before_script]
+
+
+# ----------------------------------------------------------------
+# 3. 이미지 빌드 / 승격
+# ----------------------------------------------------------------
+# 3-1. Harbor 인증
+.harbor-auth-buildkit:
+  variables:
+    DOCKER_CONFIG: "/tmp/.docker"
+  before_script:
+    - !reference [.log-file, before_script]
+    - mkdir -p "${DOCKER_CONFIG}"
+    - |
+      cat > "${DOCKER_CONFIG}/config.json" <<EOF
+      {
+        "auths": {
+          "${HARBOR_URL}": {
+            "auth": "$(printf '%s:%s' "${HARBOR_USER}" "${HARBOR_PASSWORD}" | base64 -w0)"
+          }
+        }
+      }
+      EOF
+
+# 3-2. 이미지 빌드 실행환경 (BuildKit)
+# → 도커 소켓 미사용: buildkitd 를 job 컨테이너 안에서 띄우고 자체 OCI worker(runc)로 빌드한다
+.buildkit:
+  extends: .harbor-auth-buildkit
+  image: 
+    name: ${BUILDKIT_IMAGE}
+    entrypoint: [""]
+
+# 3-3. CI 테스트 이미지 준비
+#   - CICD_IMAGE_DIR 내용 해시 = 이미지 태그
+#   - Harbor에 해당 태그 있으면 재사용, 없으면 빌드 후 Push
+#   - 결과 이미지 경로 → dotenv(setup-cicd-image.env)의 CICD_IMAGE
+.setup-cicd-image:
+  extends: .buildkit
+  variables:
+    CICD_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    CICD_IMAGE_NAME: "gitlab_cicd"
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}/setup-cicd-image.sh"
+    - chmod +x "${GITLAB_SCRIPTS_DIR}/setup-cicd-image.sh"
+    - "${GITLAB_SCRIPTS_DIR}/setup-cicd-image.sh"
+  artifacts:
+    when: always
+    expire_in: 1 day
+    paths:
+      - "${GITLAB_LOG_DIR}/fail_reason_${CI_PIPELINE_ID}_${CI_JOB_NAME}.log"
+    reports:
+      dotenv: setup-cicd-image.env   # 후속 Job: image: ${CICD_IMAGE}
+
+
+# ----------------------------------------------------------------
+# 4. 원격 SSH (배포 호스트)
+# ----------------------------------------------------------------
+# SSH 공통 베이스: ssh-agent / 키 / known_hosts 셋팅만 담당
+.ssh:remote:
+  image: alpine:3.19
+  before_script:
+    - !reference [.log-file, before_script]
+    - apk add --no-cache openssh-client bash
+    - eval $(ssh-agent -s)
+    - echo "${SSH_PRIVATE_KEY}" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - echo -e "Host *\n\tStrictHostKeyChecking no\n\n" > ~/.ssh/config

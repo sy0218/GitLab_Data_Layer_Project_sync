@@ -1,0 +1,92 @@
+# ================================================================
+# [rules.yml]
+#   - GitLab CI/CD 공통 Rules 정의
+#     → 모든 Job은 이 파일의 Rules를 공통으로 사용
+#
+# Rules = Job을 실행할지 여부를 결정하는 실행 조건
+#   - 브랜치 / 변경 파일 등의 → 조건에 따라 "Job 실행 여부 결정"
+# ================================================================
+
+# ----------------------------------------------------------------
+# 공통 실행 조건 (YAML 앵커)
+#   - 여러 Job에서 동일한 조건을 재사용하기 위한 공통 조건 정의
+# ----------------------------------------------------------------
+.if-anchors:
+  # feature → develop 브랜치 → Pull Request (PR)
+  merge_request: &if-mr-develop
+    '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"'
+  
+  # feature → develop 브랜치 → merge (MR)
+  merge_develop: &if-mg-develop
+    '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"'
+
+# ----------------------------------------------------------------
+# 공통 변경 경로 (YAML 앵커)
+# 변경된 파일에 따라 실행할 Job을 결정
+# ----------------------------------------------------------------
+.changes-anchors:
+  # 엘라스틱서치 관련 소스
+  elasticsearch: &changes-elasticsearch
+    - data_pipeline/data_layer_elasticsearch/**/*
+
+
+# ----------------------------------------------------------------
+# CI (feature → develop PR)
+#   - 변경된 컴포넌트만 CI ⤵
+#     1. 정적 테스트
+#     2. 단위 테스트
+#     3. 빌드
+#     4. 통합 테스트
+#     5. end_to_end 테스트
+# ----------------------------------------------------------------
+.rules:all:develop:mr:
+  rules:
+    - if: *if-mr-develop
+
+.rules:elasticsearch:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-elasticsearch
+
+
+# ----------------------------------------------------------------
+# CD (develop Merge)
+#   - 변경된 컴포넌트만 CD → 이미지 승격 / 배포
+# ----------------------------------------------------------------
+.rules:elasticsearch:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-elasticsearch
+
+# ----------------------------------------------------------------
+# CD (develop Merge)
+#   - 개발 서버 코드 동기화
+# ----------------------------------------------------------------
+.rules:code_sync:develop:mg:
+  rules:
+    - if: *if-mg-develop
+
+
+# ================================================================
+# [성공 및 실패 알림]
+# ================================================================
+# ----------------------------------------------------------------
+# CD (develop Merge)
+#   - CI/CD Pipeline 성공 알림
+# ----------------------------------------------------------------
+.rules:alert_success:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      when: on_success
+
+# ----------------------------------------------------------------
+# CI or CD (Pull Request(PR) or Merge)
+#   - CI/CD Pipeline 실패 알림
+# ----------------------------------------------------------------
+.rules:alert_fail:develop:all:
+  rules:
+    - if: *if-mr-develop
+      when: on_failure
+
+    - if: *if-mg-develop
+      when: on_failure
