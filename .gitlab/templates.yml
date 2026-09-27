@@ -101,7 +101,7 @@
     - chmod +x "${GITLAB_SCRIPTS_DIR}/setup-cicd-image.sh"
     - "${GITLAB_SCRIPTS_DIR}/setup-cicd-image.sh"
   artifacts:
-    when: always
+    when: on_failure
     expire_in: 1 day
     paths:
       - "${GITLAB_LOG_DIR}/fail_reason_${CI_PIPELINE_ID}_${CI_JOB_NAME}.log"
