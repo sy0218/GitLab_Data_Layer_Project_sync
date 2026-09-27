@@ -20,6 +20,8 @@ class PipelineAlert:
     pipeline_url: str
     commit_sha: str
     commit_title: str
+    commit_url: str
+    commit_message: str
     author: str
     reason: str | None = None   # failed 전용 (AI 원인 분석 결과)
 
@@ -34,6 +36,8 @@ class PipelineAlert:
             pipeline_url=env("CI_PIPELINE_URL", ""),
             commit_sha=env("CI_COMMIT_SHORT_SHA", ""),
             commit_title=env("CI_COMMIT_TITLE", ""),
+            commit_url=f'{env("CI_PROJECT_URL", "")}/-/commit/{env("CI_COMMIT_SHA", "")}',
+            commit_message=env("CI_COMMIT_MESSAGE", ""),
             author=env("GITLAB_USER_NAME", ""),
             reason=reason
         )
