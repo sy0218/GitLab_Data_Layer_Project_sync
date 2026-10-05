@@ -123,6 +123,17 @@ mr:basic:buildkit_checking:
     - "${GITLAB_SCRIPTS_DIR}/check_buildkit_image.sh"
 
 
+# [임시] 실패 알림 테스트 - 테스트 후 삭제
+test:alert-fail:
+  stage: lint
+  image: python:3.12-alpine
+  extends: .rules:all:develop:mr
+  needs: []                                   # buildkit 체크와 상관없이 바로 실행
+  before_script:
+    - !reference [.log-file, before_script]   # 이게 빠지면 로그 수집 안 됨
+  script:
+    - python .gitlab/test_alert_fail.py
+
 # ================================================================
 # 실패 알림
 #   - CI/CD 파이프라인 실패 시 → AI 원인 분석 → 실패 + 원인 WebHook 알림
