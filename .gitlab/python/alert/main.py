@@ -3,21 +3,60 @@
 #   - 사용법: PYTHONPATH=.gitlab/python python -m alert.main success|failed
 #
 #  - env (GitLab CI/CD Variables)
-#    1) ALERT_CHANNELS            : 전송할 채널 (예시: "teams, discord..")
-#    2) ALERT_WEBHOOK_<CHANNEL>   : 채널별 Webhook URL (masked)
+#    1) ALERT_CHANNELS            = 전송할 채널 (예시: "teams, discord..")
+#    2) ALERT_WEBHOOK_<CHANNEL>   = 채널별 Webhook URL (masked)
+#    3) ALERT_LLM                 = 실패 원인 분석 LLM (예시: "ollama" | "claude")
+#    4) OLLAMA_MODEL              = Ollama 모델 (예시: "gpt-oss:20b", ollama 전용)
+#    5) DEVELOP_SSH_TARGET        = LLM 이 떠 있는 서버 (예시: "user@10.0.0.10")
+#    6) ANALYZER_TIMEOUT          = 분석 타임아웃 초 (예시: "1800")
+#    7) ALERT_PROJECT_DIR         = LLM 이 절대 건드리면 안 되는 서버 코드 경로 (예시: "/data_layer_project")
 # ===============================================
 from __future__ import annotations
 
-import logging
 import os
 import sys
 
-from .channels import CHANNELS
+# ===============================================
+# DTO 관련
+# ===============================================
+# -----------------------------------------------
+# dataclass 객체를 복사하면서 특정 값만 바꿔주는 메서드
+# -----------------------------------------------
+from dataclasses import replace 
+
+# -----------------------------------------------
+# DTO 클래스를 가져옵니다.
+# -----------------------------------------------
 from .dto import PipelineAlert
 
+# ===============================================
+# [레지스트리 등록된 객체 가져오기]
+#   - CHANNELS = 알람 채널 레지스트리 ( 추상 클래스 모음 )
+#   - LLMS     = AI 도구 레지스트리 ( 추상 클래스 모음 )
+# ===============================================
+from .channels import CHANNELS
+from .llms import LLMS
+
+import logging
 logger = logging.getLogger("gitlab_cicd")
 
 
+# ===============================================
+# [AI 에러 원인 분석이 실패해도]
+#   - 알림은 반드시 전송 → 에러 시 안내 문구로 대체 (원인 분석 실패..)
+# ===============================================
+def _analyze(alert: PipelineAlert) -> str:
+    try:
+        return LLMS[os.environ["ALERT_LLM"]]().analyze(alert)
+    except Exception as e:
+        logger.error("AI 원인 분석 실패: %r", e)
+        return f"[주의] AI 원인 분석 실패 ({type(e).__name__}) → Pipeline 로그 확인 필요"
+
+
+# ===============================================
+# [메인 함수]
+#   - AI 에러 원인 분석 + 알림 채널 전송
+# ===============================================
 def main(status: str) -> int:
     channels = [channel.strip() for channel in os.environ.get("ALERT_CHANNELS", "").split(",") if channel.strip()]
     if not channels:
@@ -26,7 +65,17 @@ def main(status: str) -> int:
 
     alert = PipelineAlert.from_env(status)
 
-    # 한 채널이 실패해도 나머지는 전송 → 실패가 있으면 마지막에 exit 1
+    # -----------------------------------------------
+    # [CI/CD Pipeline 실패 시]
+    #   - AI 원인 분석 결과를 → reason 에 담는다
+    # -----------------------------------------------
+    if not alert.is_success:
+        alert = replace(alert, reason=_analyze(alert))
+
+    # -----------------------------------------------
+    # 한 채널이 실패해도 나머지는 전송
+    # → 실패가 있으면 마지막에 exit 1
+    # -----------------------------------------------
     failed = []
     for name in channels:
         try:

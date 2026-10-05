@@ -35,8 +35,11 @@
 # ----------------------------------------------------------------
 .webhook:fail:
   image: python:3.12-alpine
+  variables:
+    GIT_DEPTH: "0"                              # diff 기준 커밋까지 히스토리 필요
   before_script:
-    - !reference [.ssh:remote, before_script]   # AI 분석에 서버 접근이 필요하면 유지
+    - !reference [.ssh:remote, before_script]   # DEVELOP_SSH_TARGET 서버의 LLM 호출
+    - apk add --no-cache git                    # 변경 diff 수집
   script:
     - PYTHONPATH="${GITLAB_PYTHON_DIR}" python -m alert.main failed
 
