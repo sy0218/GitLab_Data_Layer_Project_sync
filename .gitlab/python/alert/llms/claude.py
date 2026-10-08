@@ -1,7 +1,7 @@
 # ======================================================
 # [Claude → SSH + Claude Code CLI (headless)]
 #   - 실패 커밋 코드를 서버의 /tmp/tmp_code/<pipeline_id> 에 복사 → 그 안에서 claude -p 실행
-#   - Claude 가 직접 파일을 읽으며 분석 (읽기 외 도구는 전부 차단)
+#   - Claude 가 직접 파일을 읽으며 분석 (읽기 + WebSearch 외 도구는 전부 차단)
 #   - 읽기 전용 규칙은 system 프롬프트에 추가, 로그/diff 는 stdin 으로 전달
 # ======================================================
 
@@ -15,15 +15,17 @@ from .remote import ssh_run, workspace
 
 # 서버 보호 (프롬프트와 별개로 도구 자체를 막음)
 #   --permission-mode default : 서버 계정 설정에 bypassPermissions 등이 있어도 무시
+#   --allowedTools WebSearch  : 헤드리스(-p)는 승인 불가 → 명시 허용해야 동작 (disallowed 에서 빼기만 하면 거부됨)
 #   --disallowedTools
 #     - Bash / Edit / Write / NotebookEdit : 서버 파일(ALERT_PROJECT_DIR 포함)을 바꿀 수 있는 도구 제거
-#     - WebFetch / WebSearch               : 외부 네트워크 차단
+#     - WebFetch                           : 임의 URL 요청 = 데이터 유출 경로 → 차단 (검색은 WebSearch 로만)
 #     - Read(/<ALERT_PROJECT_DIR>/**)      : 개발 서버 실제 코드는 읽기도 금지 (분석은 복사본으로만)
 #     - Read(~/**)                         : 서버 계정 홈(SSH 키, Claude 인증 정보) 읽기 차단
 #   --strict-mcp-config       : 서버 계정에 등록된 MCP 서버를 로드하지 않음
 READ_ONLY_FLAGS = (
     "--permission-mode default "
-    "--disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch {deny_project} 'Read(~/**)' "
+    "--allowedTools WebSearch "
+    "--disallowedTools Bash Edit Write NotebookEdit WebFetch {deny_project} 'Read(~/**)' "
     "--strict-mcp-config"
 )
 
@@ -46,6 +48,13 @@ class ClaudeAnalyzer(Analyzer):
         
         # Claude 권한 규칙에서 절대 경로 = // 로 시작
         self.flags = READ_ONLY_FLAGS.format(deny_project=shlex.quote(f"Read(/{project_dir}/**)"))
+
+        # Claude 모델 / effort (CI 변수 → SSH 명령에 직접 삽입, 서버에서는 env 안 보임)
+        #   - CLAUDE_MODEL  : 필수 (미설정 → --model '' → API 400 → 분석 실패)
+        #   - CLAUDE_EFFORT : 선택 (미설정 → CLI 경고 후 기본 effort)
+        self.flags += f" --model {shlex.quote(os.environ.get('CLAUDE_MODEL'))}"
+        self.flags += f" --effort {shlex.quote(os.environ.get('CLAUDE_EFFORT'))}"
+
 
     def ask(self, system: str, user: str) -> str:
         with workspace() as path:

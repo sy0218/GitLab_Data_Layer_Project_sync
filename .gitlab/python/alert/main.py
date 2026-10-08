@@ -7,9 +7,12 @@
 #    2) ALERT_WEBHOOK_<CHANNEL>   = 채널별 Webhook URL (masked)
 #    3) ALERT_LLM                 = 실패 원인 분석 LLM (예시: "ollama" | "claude")
 #    4) OLLAMA_MODEL              = Ollama 모델 (예시: "gpt-oss:20b", ollama 전용)
-#    5) DEVELOP_SSH_TARGET        = LLM 이 떠 있는 서버 (예시: "user@10.0.0.10")
+#    5) DEVELOP_SSH_TARGET        = LLM 이 떠 있는 서버 (예시: "root@10.0.0.10", claude 설치 계정)
 #    6) ANALYZER_TIMEOUT          = 분석 타임아웃 초 (예시: "1800")
 #    7) ALERT_PROJECT_DIR         = LLM 이 절대 건드리면 안 되는 서버 코드 경로 (예시: "/data_layer_project")
+#    8) CLAUDE_MODEL              = Claude 모델 (예시: "claude-opus-5-5" | "claude-opus-5-5[1m]", claude 전용, 필수)
+#    9) CLAUDE_EFFORT             = Claude effort (예시: "low" | "medium" | "high" | "xhigh" | "max", claude 전용, 미설정 시 CLI 기본값)
+#    ※ 8, 9 는 Protect 해제 (protected 면 feature 브랜치에 값이 안 넘어감)
 # ===============================================
 from __future__ import annotations
 
