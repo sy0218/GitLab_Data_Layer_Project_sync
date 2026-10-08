@@ -13,10 +13,11 @@
 # → 정적 검사 / 단위 테스트 / 통합테스트 / end_to_end 이미지 준비
 Elasticsearch:setup-cicd-image:
   stage: setup
-  extends: [.setup-cicd-image, .rules:elasticsearch:develop:mr]
+  extends: [.setup-image, .rules:elasticsearch:develop:mr]
   needs: [mr:basic:buildkit_checking] # BuildKit 이미지 확인 후 실행
   variables:
-    COMPONENT: cicd_img
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
 
 
 # 정적 검사 = 도커 파일 문법 / 베스트 프랙티스
@@ -25,6 +26,7 @@ Elasticsearch:Hadolint:
   stage: lint
   extends: [.lint, .rules:elasticsearch:develop:mr]
   needs: [Elasticsearch:setup-cicd-image]
+  image: ${gitlab_cicd}   # Elasticsearch:setup-cicd-image 의 SETUP_IMAGE_NAME
   variables:
     ERROR_CATCH_SKIP: "true"
   script:
