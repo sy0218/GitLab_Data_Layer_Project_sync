@@ -61,7 +61,6 @@
 # 2-1. 정적 검사  
 # ----------------------------------------------------------------
 .lint:
-  image: ${CICD_IMAGE}
   before_script:
     - !reference [.log-file, before_script]
 
@@ -102,26 +101,24 @@
 
 # ----------------------------------------------------------------
 # 3-3. CI 테스트 이미지 준비
-#   - CICD_IMAGE_DIR 내용 해시 → 이미지 태그
+#   - SETUP_IMAGE_DIR 내용 해시 → 이미지 태그
 #   - Harbor에 해당 태그 있으면 재사용 / 없으면 빌드 후 Push
-#   - 결과 이미지 경로 → dotenv(setup-cicd-image.env)의 CICD_IMAGE
+#   - 결과 이미지 경로 → dotenv(setup-${SETUP_IMAGE_NAME}-image.env)의 ${SETUP_IMAGE_NAME}
+#     → 후속 Job: image: ${<SETUP_IMAGE_NAME 값>}  (예: ${gitlab_cicd})
 # ----------------------------------------------------------------
-.setup-cicd-image:
+.setup-image:
   extends: .buildkit
-  variables:
-    CICD_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
-    CICD_IMAGE_NAME: "gitlab_cicd"
   script:
-    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}/setup-cicd-image.sh"
-    - chmod +x "${GITLAB_SCRIPTS_DIR}/setup-cicd-image.sh"
-    - "${GITLAB_SCRIPTS_DIR}/setup-cicd-image.sh"
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}/setup-image.sh"
+    - chmod +x "${GITLAB_SCRIPTS_DIR}/setup-image.sh"
+    - "${GITLAB_SCRIPTS_DIR}/setup-image.sh"
   artifacts:
     when: on_failure
     expire_in: 1 day
     paths:
       - "${GITLAB_LOG_DIR}/fail_reason_${CI_PIPELINE_ID}_${CI_JOB_NAME}.log"
     reports:
-      dotenv: setup-cicd-image.env   # 후속 Job: image: ${CICD_IMAGE}
+      dotenv: setup-${SETUP_IMAGE_NAME}-image.env
 
 
 # ================================================================
