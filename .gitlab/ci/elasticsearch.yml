@@ -3,14 +3,15 @@
 #   - Data Store
 #   - CI 항목
 #     → Dockerfile 정적 검사
-#     → Data Store 요구사항 검사 (레플리카 = 3 / 인덱스 = app_log) 
 # 
 # - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
 # - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
 # ================================================================
 
-# GitLab CI/CD 에 필요한 이미지 준비
+# ----------------------------------------------------------------
+# 1. GitLab CI/CD 에 필요한 이미지 준비
 # → 정적 검사 / 단위 테스트 / 통합테스트 / end_to_end 이미지 준비
+# ----------------------------------------------------------------
 Elasticsearch:setup-cicd-image:
   stage: setup
   extends: [.setup-image, .rules:elasticsearch:develop:mr]
@@ -19,9 +20,10 @@ Elasticsearch:setup-cicd-image:
     SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
     SETUP_IMAGE_NAME: "gitlab_cicd"
 
-
-# 정적 검사 = 도커 파일 문법 / 베스트 프랙티스
+# ----------------------------------------------------------------
+# 2. 정적 검사 = 도커 파일 문법 / 베스트 프랙티스
 #   → 정적 검사는 에러 허용
+# ----------------------------------------------------------------
 Elasticsearch:Hadolint:
   stage: lint
   extends: [.lint, .rules:elasticsearch:develop:mr]
