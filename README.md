@@ -354,6 +354,8 @@ helm lint 301-kafka -f values.common.yaml
 ## 🎯 [1]. 프로젝트 범위
 
 * **Infrastructure**: IaC 기반 인프라 구성 및 운영 환경 구축
+* **Kubernetes Platform**: 컨테이너 기반 애플리케이션 실행 및 데이터 처리 플랫폼 구축
+* **GitLab CI/CD**: GitLab 기반 소스 관리 및 테스트·빌드·배포 자동화
 * **Data Pipeline**: 다양한 데이터 수집 → 표준화 → 가공 → 적재
 * **Data Storage**: 요구사항에 따른 데이터 저장소 구성
 * **Application**: 데이터 조회 및 관리를 위한 Data Layer UI/API
@@ -391,9 +393,9 @@ helm lint 301-kafka -f values.common.yaml
 ```text
 develop
    │
-   ├── feature_이름_작업내용
-   ├── feature_이름_작업내용
-   └── feature_이름_작업내용
+   ├── feature_이름_년월일/작업내용
+   ├── feature_이름_년월일/작업내용
+   └── feature_이름_년월일/작업내용
 ```
 
 ---
@@ -401,15 +403,15 @@ develop
 ### 2-2. Branch Naming
 
 ```text
-feature_<작업자>_<작업내용>
+feature_<작업자>_<YYYYMMDD>/<작업내용>
 ```
 
-예시:
+예시 ↷
 
 ```text
-feature_jsy_kafka_pipeline
-feature_jsy_postgres_schema
-feature_jsy_data_api
+feature_seyong_20261008/kafka_pipeline
+feature_seyong_20261008/postgres_schema
+feature_seyong_20261008/data_api
 ```
 
 ---
