@@ -108,7 +108,7 @@
     },
     "imageTag": {
       "type": "string",
-      "description": "ES 전용 이미지 태그 — global.imageTag 를 쓰지 않는다. data_pipeline/data_layer_elasticsearch 디렉토리 해시 12자리(.gitlab/scripts/dir-hash.sh)",
+      "description": "ES 전용 이미지 태그 — values.yaml 에 두지 않는다. CD 가 ArgoCD 파라미터(--helm-set-string)로 data_pipeline/data_layer_elasticsearch 디렉토리 해시 12자리(.gitlab/scripts/dir-hash.sh)를 넣는다",
       "pattern": "^[0-9a-f]{12}$"
     }
   }

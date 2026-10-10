@@ -31,8 +31,8 @@ resources:
     memory: "1536Mi"
 
 # 정상 종료(샤드 flush) 대기 시간
-terminationGracePeriodSeconds: 60
+terminationGracePeriodSeconds: 180
 
-# ES 이미지 태그 
-# → data_pipeline/data_layer_elasticsearch 디렉토리 해시 12자리
-imageTag: "bc5e3060fc9c"
+# ES 이미지 태그(imageTag)는 여기 두지 않는다
+# → CD 가 ArgoCD 앱 파라미터로 넣는다: --helm-set-string imageTag=<data_layer_elasticsearch 디렉토리 해시>
+# → 직접 helm 을 쓸 때도: --set-string imageTag=$(sh .gitlab/scripts/dir-hash.sh data_pipeline/data_layer_elasticsearch)
