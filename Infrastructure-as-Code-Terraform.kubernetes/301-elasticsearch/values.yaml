@@ -31,7 +31,7 @@ resources:
     memory: "1536Mi"
 
 # 정상 종료(샤드 flush) 대기 시간
-terminationGracePeriodSeconds: 60
+terminationGracePeriodSeconds: 180
 
 # ES 이미지 태그 
 # → data_pipeline/data_layer_elasticsearch 디렉토리 해시 12자리
