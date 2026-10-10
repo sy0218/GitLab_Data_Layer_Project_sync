@@ -1,0 +1,52 @@
+# ================================================================
+# [elasticsearch]
+#   - Data Store
+#   - CD 항목 (develop merge)
+#     → green 확인 → Harbor 에 해시 태그 확인 → ArgoCD 파라미터 설정 → sync → 롤링 완료까지 대기
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 1. CD 에 필요한 이미지 준비 (merge 파이프라인 전용)
+#   → MR 에서 이미 만든 이미지라 보통은 Harbor 재사용 (빌드 없음)
+#   → buildkit 확인 잡은 MR 전용이라 걸지 않는다
+# ----------------------------------------------------------------
+Elasticsearch:setup-cd-image:
+  stage: setup
+  extends: [.setup-image, .rules:elasticsearch:develop:mg]
+  needs: []
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. 배포 = ArgoCD
+#   → STS 는 '시작 전 green' 을 검사하지 않는다 → 첫 파드도 green 일 때만 지워지도록 여기서 막는다
+#   → resource_group: merge 가 연달아 와도 배포는 한 번에 하나씩
+#   → GitLab 기본 1h → 3대 롤링 최대치를 넉넉히
+# ----------------------------------------------------------------
+Elasticsearch:deploy:
+  stage: deploy
+  extends: [.rules:elasticsearch:develop:mg]
+  needs: [Elasticsearch:setup-cd-image]
+  image: ${gitlab_cicd}
+  resource_group: argocd-elasticsearch
+  timeout: 90m
+  variables:
+    APP_IMAGE_DIR: "${CI_PROJECT_DIR}/data_pipeline/data_layer_elasticsearch"
+    APP_IMAGE_NAME: "elasticsearch"
+    ARGOCD_APP: "elasticsearch"
+    ARGOCD_WAIT_TIMEOUT: "3600"
+    ES_URL: "http://elasticsearch.data-layer.svc.cluster.local:9200"
+  before_script:
+    - !reference [.log-file, before_script]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/*.sh
+    - |
+      if ! curl -sf "${ES_URL}/_cluster/health?wait_for_status=green&timeout=60s" > /dev/null; then
+        echo "[ERROR] ES 가 green 이 아니다 → 배포 중단" >&2
+        exit 1
+      fi
+    - sh "${GITLAB_SCRIPTS_DIR}/argocd-deploy.sh"

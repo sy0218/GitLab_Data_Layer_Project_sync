@@ -51,6 +51,9 @@ variables:
   # GitLab buildkit (harbor 경로)
   BUILDKIT_IMAGE: "${CICD_IMAGE_BASE}/buildkit:latest"
 
+  # ArgoCD
+  ARGOCD_SERVER: "argocd-server.argocd.svc.cluster.local:80"
+  ARGOCD_OPTS: "--grpc-web --plaintext"
 
 # ================================================================
 # 모든 Job 공통 설정
@@ -89,10 +92,14 @@ include:
   - local: '.gitlab/rules.yml'         # 실행 조건
   - local: '.gitlab/templates.yml'     # 공통 실행 로직
 
+
+  # ================================================================
+  # [GitLab CI]
+  # ================================================================
   # ------------------------------------
   # [Data Store]
   # ------------------------------------
-  - local: '.gitlab/ci/elasticsearch.yml' # 엘라스틱서치
+  - local: '.gitlab/ci/elasticsearch.yml' # 엘라스틱서치 CI
 
 
   # ------------------------------------
@@ -104,6 +111,14 @@ include:
   
   #- local: '.gitlab/cd/sync.yml'          # 서버 코드 동기화
   #- local: '.gitlab/cd/deploy.yml'        # 서버 애플리케이션 배포
+
+  # ================================================================
+  # [GitLab CD]
+  # ================================================================
+  # ------------------------------------
+  # [Data Store]
+  # ------------------------------------
+  - local: '.gitlab/cd/elasticsearch.yml' # 엘라스틱서치 CD
 
 
 # ================================================================
