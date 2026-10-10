@@ -28,6 +28,7 @@
   # 엘라스틱서치 관련 소스
   elasticsearch: &changes-elasticsearch
     - data_pipeline/data_layer_elasticsearch/**/*
+    - Infrastructure-as-Code-Terraform.kubernetes/301-elasticsearch/**/*
 
 
 # ----------------------------------------------------------------
