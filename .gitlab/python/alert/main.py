@@ -2,7 +2,8 @@
 # [main.py → GitLab CI/CD Pipeline Alert 진입점]
 #   - 사용법: PYTHONPATH=.gitlab/python python -m alert.main success|failed
 #
-#  - env (GitLab CI/CD Variables)
+#  - env (.gitlab-ci.yml variables)
+#    → Webhook URL/DEVELOP_SSH_TARGET 만 GitLab CI/CD Variables)
 #    1) ALERT_CHANNELS            = 전송할 채널 (예시: "teams, discord..")
 #    2) ALERT_WEBHOOK_<CHANNEL>   = 채널별 Webhook URL (masked)
 #    3) ALERT_LLM                 = 실패 원인 분석 LLM (예시: "ollama" | "claude")
@@ -12,7 +13,6 @@
 #    7) ALERT_PROJECT_DIR         = LLM 이 절대 건드리면 안 되는 서버 코드 경로 (예시: "/data_layer_project")
 #    8) CLAUDE_MODEL              = Claude 모델 (예시: "claude-opus-5-5" | "claude-opus-5-5[1m]", claude 전용, 필수)
 #    9) CLAUDE_EFFORT             = Claude effort (예시: "low" | "medium" | "high" | "xhigh" | "max", claude 전용, 미설정 시 CLI 기본값)
-#    ※ 8, 9 는 Protect 해제 (protected 면 feature 브랜치에 값이 안 넘어감)
 # ===============================================
 from __future__ import annotations
 
