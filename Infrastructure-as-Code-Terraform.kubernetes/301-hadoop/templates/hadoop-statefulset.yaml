@@ -246,13 +246,6 @@ spec:
               export HDFS_JOURNALNODE_OPTS="-Xms{{ .Values.hadoop.journalnode.heap }} -Xmx{{ .Values.hadoop.journalnode.heap }}"
               exec hdfs journalnode
 
-          env:
-            # readiness 가 Active NameNode 의 저널 상태에서 '나'를 찾는 키 (NameNode 는 JN 을 노드 IP 로 부른다)
-            - name: HOST_IP
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.hostIP
-
           ports:
             - name: rpc
               containerPort: {{ int $ports.journalnodeRpc }}
@@ -276,9 +269,10 @@ spec:
           resources:
             {{- toYaml .Values.hadoop.journalnode.resources | nindent 12 }}
 
-          # 다음 JN 으로 넘어가는 기준 = Active NameNode 가 이 JN 에 다시 edit 를 쓰고 있다
-          #   - 재기동한 JN 은 포트가 열려도 다음 edit 로그 롤 까지 out of sync
-          #   → 포트만 보고 넘어가면 쓸 수 있는 JN 이 1대뿐이라 과반이 깨지고 Active NameNode 가 죽는다..
+          # 다음 JN 으로 넘어가는 기준 = 이 JN 이 재기동 뒤 edit 를 실제로 받았다 (자기 TxnsWritten > 0)
+          #   - 재기동한 JN 은 다음 로그 롤(새 segment)까지 쓰기를 거부하는데, NameNode 는 다음 쓰기 전까지 그걸 모른다
+          #   → NameNode 쪽 상태만 보면 한가한 클러스터에서 바로 통과 → 다음 JN 이 내려갈 때 과반이 깨져 Active NameNode 가 죽는다
+          #   → 아직 0 이면 로그 롤을 한 번 강제해 새 segment 에 합류시킨다 (안 하면 standby 의 주기 롤 2분을 기다린다)
           readinessProbe:
             exec:
               command:
@@ -290,18 +284,15 @@ spec:
                     exec 3<>/dev/tcp/127.0.0.1/${PORT} && touch /tmp/seen-ready
                     exit
                   fi
-                  for nn in {{ include "hadoop.addrList" (dict "root" $ "comp" "namenode" "port" $ports.namenodeHttp "sep" " ") }}; do
-                    E=$(curl -sf -m 3 "http://${nn}/jmx?qry=Hadoop:service=NameNode,name=NameNodeInfo" \
-                        | grep -o "${HOST_IP}:${PORT} (Written txid[^,]*") || continue
-                    echo "$E" | grep -qE 'behind|never written|re-sync' && exit 1
-                    touch /tmp/seen-ready
-                    exit 0
-                  done
+                  T=$(curl -sf -m 3 "http://127.0.0.1:{{ int $ports.journalnodeHttp }}/jmx?qry=Hadoop:service=JournalNode,name=Journal-{{ .Values.global.hadoop.nameservice }}" \
+                      | grep -o '"TxnsWritten" : [0-9]*' | grep -o '[0-9]*$')
+                  [ "${T:-0}" -gt 0 ] && { touch /tmp/seen-ready; exit 0; }
+                  [ -f /tmp/rolled ] || { HADOOP_CLIENT_OPTS=-Xmx128m timeout 8 hdfs dfsadmin -rollEdits >/dev/null 2>&1 && touch /tmp/rolled; }
                   exit 1
             initialDelaySeconds: 10
             periodSeconds: 10
-            # exec 기본 1초로는 NameNode 두 대 curl 을 못 버틴다
-            timeoutSeconds: 10
+            # curl(3초) + rollEdits CLI JVM(최대 8초) — exec 기본 1초로는 못 버틴다
+            timeoutSeconds: 15
             failureThreshold: 3
 
           livenessProbe:
