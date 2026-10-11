@@ -144,7 +144,7 @@ include:
   # [Data Store]
   # ------------------------------------
   - local: '.gitlab/ci/elasticsearch.yml' # 엘라스틱서치 CI
-
+  - local: '.gitlab/ci/hadoop.yml'        # 하둡 CI
 
   # ------------------------------------
   # [Data Pipeline]
@@ -160,7 +160,7 @@ include:
   # [Data Store]
   # ------------------------------------
   - local: '.gitlab/cd/elasticsearch.yml' # 엘라스틱서치 deploy
-
+  - local: '.gitlab/cd/hadoop.yml'        # 하둡 deploy
 
   # ------------------------------------
   # [공통]
