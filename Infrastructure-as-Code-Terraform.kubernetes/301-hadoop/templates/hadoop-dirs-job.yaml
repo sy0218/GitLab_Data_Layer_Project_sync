@@ -3,7 +3,7 @@
 #   - HDFS 필수 디렉토리를 자동 생성
 #   - mkdir / chown은 멱등 작업으로 upgrade 시에도 안전
 #   - Hadoop HA가 준비될 때까지 Job 내부에서 대기
-#   - Helm hook timeout은 15분 기준
+#   - Argo 에선 PostSync 훅 (STS 전부 Healthy 뒤) → 대기 상한은 sync 타임아웃(ARGOCD_WAIT_TIMEOUT)
 # ===============================================
 
 apiVersion: batch/v1
