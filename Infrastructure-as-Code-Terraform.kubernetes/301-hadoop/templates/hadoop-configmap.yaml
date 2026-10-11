@@ -1,0 +1,66 @@
+# ===============================================
+# [Hadoop → ConfigMap (core-site.xml · hdfs-site.xml)]
+#
+# JournalNode · NameNode · ZKFC · DataNode 와 hook Job hadoop-dirs 가 같은 파일을 읽는다.
+# 파드는 이 두 파일만 HADOOP_CONF_DIR(/opt/hadoop/etc/hadoop)에 subPath 로 덮어쓴다 → 배포본 log4j.properties 등은 그대로.
+# 파드마다 다른 값(dfs.ha.namenode.id · dfs.datanode.hostname)은 여기 두지 않고 기동 명령의 -D 로 넘긴다.
+# StatefulSet 의 checksum/hadoop-config 가 이 파일의 렌더 해시 → 바뀌면 STS 가 한 대씩 롤링한다.
+# ===============================================
+
+{{- $ns := .Values.global.hadoop.nameservice }}
+{{- $p := .Values.global.hadoop.ports }}
+{{- $ids := list }}
+{{- range $i, $n := .Values.global.hadoop.namenode.nodeNames }}{{ $ids = append $ids (printf "nn%d" $i) }}{{ end }}
+
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: {{ .Values.global.hadoop.name }}-config
+  namespace: {{ .Values.global.namespace }}
+
+  labels:
+    app: {{ .Values.global.hadoop.name }}-config
+    app.kubernetes.io/name: hadoop
+    app.kubernetes.io/component: config
+    app.kubernetes.io/part-of: data-layer
+
+data:
+  core-site.xml: |
+    <?xml version="1.0" encoding="UTF-8"?>
+    <configuration>
+      <property><name>fs.defaultFS</name><value>hdfs://{{ $ns }}</value></property>
+      <property><name>ha.zookeeper.quorum</name><value>{{ include "hadoop.addrList" (dict "root" . "comp" "zookeeper" "port" $p.zookeeperClient "sep" ",") }}</value></property>
+      <property><name>hadoop.prometheus.endpoint.enabled</name><value>true</value></property>
+    </configuration>
+
+  hdfs-site.xml: |
+    <?xml version="1.0" encoding="UTF-8"?>
+    <configuration>
+      <!-- HA: NameNode ID = nn<ordinal> — 각 NameNode·ZKFC 는 자기 ID 를 -D dfs.ha.namenode.id 로 받는다 -->
+      <property><name>dfs.nameservices</name><value>{{ $ns }}</value></property>
+      <property><name>dfs.ha.namenodes.{{ $ns }}</name><value>{{ join "," $ids }}</value></property>
+      {{- range $i, $n := .Values.global.hadoop.namenode.nodeNames }}
+      {{- $ip := include "hadoop.nodeIp" (dict "root" $ "name" $n) }}
+      <property><name>dfs.namenode.rpc-address.{{ $ns }}.nn{{ $i }}</name><value>{{ $ip }}:{{ int $p.namenodeRpc }}</value></property>
+      <property><name>dfs.namenode.http-address.{{ $ns }}.nn{{ $i }}</name><value>{{ $ip }}:{{ int $p.namenodeHttp }}</value></property>
+      {{- end }}
+      <property><name>dfs.namenode.name.dir</name><value>{{ .Values.hadoop.namenode.path }}</value></property>
+      <property><name>dfs.namenode.shared.edits.dir</name><value>qjournal://{{ include "hadoop.addrList" (dict "root" . "comp" "journalnode" "port" $p.journalnodeRpc "sep" ";") }}/{{ $ns }}</value></property>
+      <property><name>dfs.journalnode.edits.dir</name><value>{{ .Values.hadoop.journalnode.path }}</value></property>
+      <property><name>dfs.journalnode.rpc-address</name><value>0.0.0.0:{{ int $p.journalnodeRpc }}</value></property>
+      <property><name>dfs.journalnode.http-address</name><value>0.0.0.0:{{ int $p.journalnodeHttp }}</value></property>
+      <property><name>dfs.client.failover.proxy.provider.{{ $ns }}</name><value>org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider</value></property>
+      <property><name>dfs.ha.automatic-failover.enabled</name><value>true</value></property>
+      <property><name>dfs.ha.zkfc.port</name><value>{{ int $p.zkfc }}</value></property>
+      <property><name>dfs.ha.fencing.methods</name><value>shell(/bin/true)</value></property>
+      <property><name>dfs.ha.tail-edits.in-progress</name><value>true</value></property>
+      <!-- 770 은 Ansible hadoop_prereq 의 노드 디렉토리 2770 과 한 쌍 -->
+      <property><name>dfs.datanode.data.dir</name><value>{{ .Values.hadoop.datanode.path }}</value></property>
+      <property><name>dfs.datanode.data.dir.perm</name><value>770</value></property>
+      <property><name>dfs.datanode.address</name><value>0.0.0.0:{{ int $p.datanodeData }}</value></property>
+      <property><name>dfs.datanode.ipc.address</name><value>0.0.0.0:{{ int $p.datanodeIpc }}</value></property>
+      <property><name>dfs.datanode.http.address</name><value>0.0.0.0:{{ int $p.datanodeHttp }}</value></property>
+      <property><name>dfs.replication</name><value>{{ int .Values.hadoop.replication }}</value></property>
+      <property><name>dfs.namenode.datanode.registration.ip-hostname-check</name><value>false</value></property>
+    </configuration>

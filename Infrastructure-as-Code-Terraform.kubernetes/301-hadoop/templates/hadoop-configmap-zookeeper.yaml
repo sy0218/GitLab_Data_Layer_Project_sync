@@ -1,0 +1,40 @@
+# ===============================================
+# [Hadoop → ConfigMap (zoo.cfg)]
+#
+# ZooKeeper 파드가 ZOOCFGDIR(/opt/zookeeper/conf)에 zoo.cfg 하나만 subPath 로 덮어쓴다 — 배포본 logback.xml 은 그대로.
+# hdfs 설정과 ConfigMap 을 나눈 이유: checksum 이 파일 단위라 hdfs-site 변경이 ZooKeeper 재기동 대상으로 번지지 않게.
+# myid 는 파드마다 달라 기동 스크립트가 데이터 디렉토리에 쓴다.
+# ===============================================
+
+{{- $ports := .Values.global.hadoop.ports }}
+
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: {{ .Values.global.hadoop.name }}-zookeeper-config
+  namespace: {{ .Values.global.namespace }}
+
+  labels:
+    app: {{ .Values.global.hadoop.name }}-zookeeper-config
+    app.kubernetes.io/name: hadoop
+    app.kubernetes.io/component: config
+    app.kubernetes.io/part-of: data-layer
+
+data:
+  # server.N 의 N = ordinal + 1 = 기동 스크립트가 쓰는 myid
+  zoo.cfg: |
+    tickTime=2000
+    initLimit=10
+    syncLimit=5
+    dataDir={{ .Values.hadoop.zookeeper.path }}
+    clientPort={{ int $ports.zookeeperClient }}
+    autopurge.snapRetainCount=3
+    autopurge.purgeInterval=24
+    4lw.commands.whitelist=ruok,srvr
+    admin.enableServer=false
+    metricsProvider.className=org.apache.zookeeper.metrics.prometheus.PrometheusMetricsProvider
+    metricsProvider.httpPort={{ int $ports.zookeeperMetrics }}
+    {{- range $i, $n := .Values.global.hadoop.zookeeper.nodeNames }}
+    server.{{ add1 $i }}={{ include "hadoop.nodeIp" (dict "root" $ "name" $n) }}:{{ int $ports.zookeeperPeer }}:{{ int $ports.zookeeperElection }}
+    {{- end }}
