@@ -1,4 +1,4 @@
-# 🏗️ [0]. Data Layer 플랫폼 (통합 개요)
+# 🏗️ 0. Data Layer 플랫폼 (통합 개요)
 
 > Kubernetes 기반 인프라 위에서 **실시간/배치 데이터 파이프라인을 운영**하고,
 
@@ -19,7 +19,7 @@
 
 ### 데이터 처리 구조
 
-**Bronze → Silver → Gold**
+**메달리온 아키텍처 = Bronze → Silver → Gold**
 
 | Layer | 역할 |
 |---|---|
@@ -49,10 +49,11 @@ Raw Data
      │
      ▼
 [Gold]
-목적별 데이터 제공
+목적별 데이터 제공 (RDB, DataLake, Graph DB, Vector DB)
      │
      ▼
-[Agent / Application]
+[Data Target]
+Agent / Application
 ```
 
 ---
@@ -67,7 +68,7 @@ Raw Data
 │
 ├ 클러스터 ────── Infrastructure-as-Code-Terraform.kubernetes/
 │   300~400  Helm 차트     워크로드   Kafka / HDFS / MinIO / Neo4j / Elasticsearch / PostgreSQL / 모니터링 / Airflow / API / CDC / 파이프라인 / Spark / 테스트 RDB
-│   100~200  Terraform     플랫폼    Longhorn / MetalLB / ingress-nginx / CNPG / Harbor
+│   100~200  Terraform     플랫폼    Longhorn / MetalLB / ingress-nginx / CNPG / Argo CD / Harbor
 │
 └ 노드 ────────── Infrastructure-as-Code-Ansible/
     OS 설정 → kubeadm + containerd + Cilium → Terraform / Helm / BuildKit 설치 → 로컬 PV 디렉토리 | /etc/hosts | DAG hostPath
@@ -105,8 +106,8 @@ data_pipeline
 
 - Ansible → Terraform/Helm → Application 단방향 의존
 - 번호 = 적용 순서
-- 인프라 설정은 values/ConfigMap → **설정 값/민감 값 중앙화**
-- 애플리케이션 설정은 **MinIO config**에서 관리
+- 인프라/애플리케이션 설정은 values/ConfigMap → **설정 값/민감 값 중앙화**
+- 파이프라인 설정은 **MinIO config**에서 관리
 
 ---
 </br>
@@ -174,6 +175,8 @@ data_pipeline
    └─▶ Iceberg(HDFS)
 ```
 
+---
+
 ### 핵심
 
 - **수집** : `Batch` / `Socket` / `CDC`로 이기종 데이터를 `Kafka` → `raw.*` 토픽에 적재
@@ -181,16 +184,39 @@ data_pipeline
 - **분배** : `Consumer`가 `targets`를 보고 자기 저장소에만 저장
 - **식별키** : **`tenant:domain:entity_type:id`**
 - **확장** : 새 도메인은 `config/<domain>.yaml` 추가로 처리 → 코드 수정 `X`
-- **품질** : `DQ` 실패 → `DLQ`, 설정 누락 → `Fail-Fast`
+- **품질** : `DQ` 실패 → `DLQ` / 설정 누락 → `Fail-Fast`
 - **신뢰성** : `at-least-once` + 멱등 `UPSERT/MERGE`
-- **추적성** : `lineage-topic` → `Lineage Consumer` → `TimescaleDB`
+- **추적성** : `lineage-topic` → `Lineage Consumer` → `TimescaleDB` → 정합성 검증
   
 ---
 
-### Kafka
+## 🤔 아키텍처 의사 결정 (ADR)
 
-- **핵심 = 수집(실시간/배치) → raw 토픽(브론즈 레이어) → DQ(Data 품질 확인) → 표준화(CDM) → cdm_topic 토픽 (실버 레이어) → 목적별 저장소의(골드 레이어) 단방향 데이터 파이프라인.**
-- 실패 데이터는 원본 바이트를 보존하여 `DLQ`로 전달
+### 📨 Kafka
+- **브론즈 / 실버 핵심 프레임워크**
+   - Raw 토픽 (브론즈)
+   - 데이터 품질 검증 (DQ)
+   - 데이터 표준화 (CDM)
+   - cdm-topic (실버)
+   - **표준화된 데이터는 cdm-topic 에 모이고 → 목적 저장소(골드) 별 컨슈머가 소비합니다.**
+- 실패 데이터는 원인 분석 → 재처리를 위해
+   - 원본 바이트를 보존하여 `DLQ`로 전달
+
+#### 🤔 Kafka ADR (아키텍처 의사결정)
+
+- **요구사항 1) 재처리 가능성**
+   - 컨슈머가 데이터를 소비해도 Kafka는 설정된 보존 기간 동안 데이터를 유지하므로, 언제든 다시 읽어서 처리할 수 있다. 추가로..) Disk 기반 저장 + 레플리카로 내결함성이 보장됨
+- **요구사항 2) 소비자 독립성**
+   - 컨슈머 그룹마다 독립적인 offset을 관리하므로, 여러 소비자가 동일한 토픽을 각자의 목적에 맞게 처리할 수 있습니다.
+- **요구사항 3) 수평 확장성**
+   - 데이터 유입이 증가해도 아키텍처를 변경하지 않고, 브로커 / 파티션을 확장해 처리량을 높일 수 있습니다.
+---
+
+### 🐘 Hadoop
+
+#### 🤔 Hadoop ADR (아키텍처 의사결정)
+
+
 
 ---
 </br>
@@ -346,12 +372,9 @@ helm lint 301-kafka -f values.common.yaml
 > **핵심:** README는 **구축/운영 방법**, `CLAUDE.md`는 **작업/설계 규칙**을 확인한다.
 
 ---
-
-
----
 </br>
 
-## 🎯 [1]. 프로젝트 범위
+## 🎯 1. 프로젝트 범위
 
 * **Infrastructure**: IaC 기반 인프라 구성 및 운영 환경 구축
 * **Kubernetes Platform**: 컨테이너 기반 애플리케이션 실행 및 데이터 처리 플랫폼 구축
@@ -378,7 +401,7 @@ helm lint 301-kafka -f values.common.yaml
 ---
 </br>
 
-## 🔀 [2]. 형상관리 전략
+## 🔀 2. 형상관리 전략
 
 - **각 개발자는 개인 작업 브랜치를 생성하여 작업합니다.**
 - **`Commit Convention` 파일을 확인한 후, 규칙에 맞게 커밋 메시지를 작성합니다.**
