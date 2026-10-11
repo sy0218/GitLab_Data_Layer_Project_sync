@@ -1,0 +1,21 @@
+# ================================================================
+# [code_sync]
+#   - 공통 CD 항목 (develop merge)
+#     → 모든 배포가 끝난 뒤 개발 서버 코드를 develop 최신으로 동기화
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 1. 개발 서버 코드 동기화 = git checkout develop + git pull
+#   → needs 없음: 앞 stage(deploy 포함) 잡이 모두 성공해야 실행
+#   → resource_group: merge 가 연달아 와도 pull 은 한 번에 하나씩 (.git/index.lock 충돌 방지)
+# ----------------------------------------------------------------
+pipeline:code-sync:
+  stage: code_sync
+  extends: [.ssh:remote, .rules:code_sync:develop:mg]
+  resource_group: code-sync-develop
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}/code-sync.sh"
+    - sh "${GITLAB_SCRIPTS_DIR}/code-sync.sh"
