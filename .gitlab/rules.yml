@@ -30,6 +30,10 @@
     - data_pipeline/data_layer_elasticsearch/**/*
     - Infrastructure-as-Code-Terraform.kubernetes/301-elasticsearch/**/*
 
+  # 하둡 관련 소스
+  hadoop: &changes-hadoop
+    - data_pipeline/data_layer_hadoop/**/*
+    - Infrastructure-as-Code-Terraform.kubernetes/301-hadoop/**/*
 
 # ----------------------------------------------------------------
 # CI (feature → develop PR)
@@ -49,6 +53,11 @@
     - if: *if-mr-develop
       changes: *changes-elasticsearch
 
+.rules:hadoop:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-hadoop
+
 
 # ----------------------------------------------------------------
 # CD (develop Merge)
@@ -58,6 +67,11 @@
   rules:
     - if: *if-mg-develop
       changes: *changes-elasticsearch
+
+.rules:hadoop:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-hadoop
 
 # ----------------------------------------------------------------
 # CD (develop Merge)

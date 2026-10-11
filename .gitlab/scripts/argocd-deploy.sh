@@ -20,7 +20,7 @@ if ! curl -sf -o /dev/null -u "${HARBOR_USER}:${HARBOR_PASSWORD}" \
 fi
 
 argocd app set  "${ARGOCD_APP}" --helm-set-string imageTag="${HASH}"
-argocd app sync "${ARGOCD_APP}" --revision "${CI_COMMIT_SHA}" --timeout 600
+argocd app sync "${ARGOCD_APP}" --revision "${CI_COMMIT_SHA}" --timeout "${ARGOCD_WAIT_TIMEOUT}"
 argocd app wait "${ARGOCD_APP}" --health --timeout "${ARGOCD_WAIT_TIMEOUT}"
 
 echo "[deploy] 완료 → ${APP_IMAGE_NAME}:${HASH}"

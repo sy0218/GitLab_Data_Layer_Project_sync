@@ -1,0 +1,804 @@
+# ===============================================
+# [HDFS HA → StatefulSet 4종 + ZKFC]
+#
+# ZooKeeper ×3  → HA 상태 / 쿼럼 관리
+# JournalNode ×3 → NameNode EditLog 공유
+# NameNode ×2   → Active / Standby
+# DataNode ×3   → HDFS 데이터 블록 저장
+#
+# - hostNetwork → Node IP로 직접 통신
+# - StatefulSet + Local PV → Pod와 디스크를 Node에 고정
+# - 설정 파일은 ConfigMap 2종을 subPath 마운트 (파드별 값만 기동 명령의 -D)
+# - RollingUpdate → 큰 번호부터 한 대씩, 새 파드가 Ready 여야 다음 파드 (readiness = 게이트)
+# ===============================================
+
+{{- $name := .Values.global.hadoop.name }}
+{{- $ports := .Values.global.hadoop.ports }}
+{{- $image := printf "%s/data-layer/%s:%s" .Values.global.harborRegistry .Values.hadoop.imageName (required "imageTag 가 필요하다 (--set-string imageTag=<data_layer_hadoop 디렉토리 해시>)" .Values.imageTag) }}
+
+# ===============================================
+# [ZooKeeper]
+#
+# - 3개 노드로 쿼럼 구성
+# - StatefulSet으로 Pod와 데이터 디스크 유지
+# ===============================================
+---
+apiVersion: apps/v1
+kind: StatefulSet
+
+metadata:
+  name: {{ $name }}-zookeeper
+  namespace: {{ .Values.global.namespace }}
+  annotations:
+    # Argo sync wave: ZooKeeper(0) → JournalNode(1) → NameNode(2) → DataNode(3)
+    # 앞 wave 롤링이 끝나야(Healthy) 다음 컴포넌트 시작 → 클러스터 전체에서 한 번에 1파드만 내려간다
+    argocd.argoproj.io/sync-wave: "0"
+  labels:
+    app: {{ $name }}-zookeeper
+    app.kubernetes.io/name: hadoop
+    app.kubernetes.io/component: zookeeper
+    app.kubernetes.io/part-of: data-layer
+
+spec:
+  # Service 없이 Node IP로 직접 통신
+  replicas: {{ len .Values.global.hadoop.zookeeper.nodeNames }}
+
+  # 쿼럼 구성을 위해 동시 기동
+  podManagementPolicy: Parallel
+
+  updateStrategy:
+    type: RollingUpdate
+
+  selector:
+    matchLabels:
+      app: {{ $name }}-zookeeper
+
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}-zookeeper
+        app.kubernetes.io/name: hadoop
+        app.kubernetes.io/component: zookeeper
+        app.kubernetes.io/part-of: data-layer
+
+      annotations:
+        checksum/zookeeper-config: {{ include (print $.Template.BasePath "/hadoop-configmap-zookeeper.yaml") $ | sha256sum }}
+
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+
+      securityContext:
+        fsGroup: 0
+        fsGroupChangePolicy: OnRootMismatch
+
+      # Node당 ZooKeeper 1개 배치
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: {{ $name }}-zookeeper
+              topologyKey: kubernetes.io/hostname
+
+      containers:
+        - name: zookeeper
+          image: {{ $image }}
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              ORD="${POD_NAME##*-}"
+
+              # myid = ordinal + 1 → zoo.cfg의 server.N과 일치
+              echo "$((ORD + 1))" > {{ .Values.hadoop.zookeeper.path }}/myid
+
+              echo "== ${POD_NAME} myid=$((ORD + 1)) =="
+              export SERVER_JVMFLAGS="-Xms{{ .Values.hadoop.zookeeper.heap }} -Xmx{{ .Values.hadoop.zookeeper.heap }}"
+              exec zkServer.sh start-foreground
+
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+          ports:
+            - name: client
+              containerPort: {{ int $ports.zookeeperClient }}
+            - name: peer
+              containerPort: {{ int $ports.zookeeperPeer }}
+            - name: election
+              containerPort: {{ int $ports.zookeeperElection }}
+            - name: metrics
+              containerPort: {{ int $ports.zookeeperMetrics }}
+
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.hadoop.zookeeper.path }}
+
+            # zoo.cfg (hadoop-configmap-zookeeper.yaml) — 경로는 이미지 ZOOCFGDIR
+            - name: config
+              mountPath: /opt/zookeeper/conf/zoo.cfg
+              subPath: zoo.cfg
+              readOnly: true
+
+          resources:
+            {{- toYaml .Values.hadoop.zookeeper.resources | nindent 12 }}
+
+          # 쿼럼에 합류해야 Ready
+          readinessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - 'exec 3<>/dev/tcp/127.0.0.1/{{ int $ports.zookeeperClient }}; echo srvr >&3; grep -qE "^Mode: (leader|follower)" <&3'
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+
+          livenessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - 'exec 3<>/dev/tcp/127.0.0.1/{{ int $ports.zookeeperClient }}; echo ruok >&3; grep -q imok <&3'
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}-zookeeper-config
+
+  # Local PV는 지정 Node에 고정
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/part-of: data-layer
+          app.kubernetes.io/name: hadoop  # Hadoop PVC 식별용 라벨
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.hadoop.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.hadoop.zookeeper.size }}
+
+
+# ===============================================
+# [JournalNode]
+#
+# - 3개 노드로 EditLog 공유
+# - StatefulSet으로 EditLog 디스크 유지
+# ===============================================
+---
+apiVersion: apps/v1
+kind: StatefulSet
+
+metadata:
+  name: {{ $name }}-journalnode
+  namespace: {{ .Values.global.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app: {{ $name }}-journalnode
+    app.kubernetes.io/name: hadoop
+    app.kubernetes.io/component: journalnode
+    app.kubernetes.io/part-of: data-layer
+
+spec:
+  replicas: {{ len .Values.global.hadoop.journalnode.nodeNames }}
+
+  # 쿼럼 구성을 위해 동시 기동
+  podManagementPolicy: Parallel
+
+  updateStrategy:
+    type: RollingUpdate
+
+  selector:
+    matchLabels:
+      app: {{ $name }}-journalnode
+
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}-journalnode
+        app.kubernetes.io/name: hadoop
+        app.kubernetes.io/component: journalnode
+        app.kubernetes.io/part-of: data-layer
+
+      annotations:
+        checksum/hadoop-config: {{ include (print $.Template.BasePath "/hadoop-configmap.yaml") $ | sha256sum }}
+
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.hadoop.terminationGracePeriodSeconds }}
+
+      securityContext:
+        fsGroup: 0
+        fsGroupChangePolicy: OnRootMismatch
+
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: {{ $name }}-journalnode
+              topologyKey: kubernetes.io/hostname
+
+      containers:
+        - name: journalnode
+          image: {{ $image }}
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              export HDFS_JOURNALNODE_OPTS="-Xms{{ .Values.hadoop.journalnode.heap }} -Xmx{{ .Values.hadoop.journalnode.heap }}"
+              exec hdfs journalnode
+
+          env:
+            # readiness 가 Active NameNode 의 저널 상태에서 '나'를 찾는 키 (NameNode 는 JN 을 노드 IP 로 부른다)
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+
+          ports:
+            - name: rpc
+              containerPort: {{ int $ports.journalnodeRpc }}
+            - name: http
+              containerPort: {{ int $ports.journalnodeHttp }}
+
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.hadoop.journalnode.path }}
+
+            # core-site.xml · hdfs-site.xml (hadoop-configmap.yaml)
+            - name: config
+              mountPath: /opt/hadoop/etc/hadoop/core-site.xml
+              subPath: core-site.xml
+              readOnly: true
+            - name: config
+              mountPath: /opt/hadoop/etc/hadoop/hdfs-site.xml
+              subPath: hdfs-site.xml
+              readOnly: true
+
+          resources:
+            {{- toYaml .Values.hadoop.journalnode.resources | nindent 12 }}
+
+          # 다음 JN 으로 넘어가는 기준 = Active NameNode 가 이 JN 에 다시 edit 를 쓰고 있다
+          #   - 재기동한 JN 은 포트가 열려도 다음 edit 로그 롤 까지 out of sync
+          #   → 포트만 보고 넘어가면 쓸 수 있는 JN 이 1대뿐이라 과반이 깨지고 Active NameNode 가 죽는다..
+          readinessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  PORT={{ int $ports.journalnodeRpc }}
+                  if [ -f /tmp/seen-ready ] || [ ! -f {{ .Values.hadoop.journalnode.path }}/{{ .Values.global.hadoop.nameservice }}/current/VERSION ]; then
+                    exec 3<>/dev/tcp/127.0.0.1/${PORT} && touch /tmp/seen-ready
+                    exit
+                  fi
+                  for nn in {{ include "hadoop.addrList" (dict "root" $ "comp" "namenode" "port" $ports.namenodeHttp "sep" " ") }}; do
+                    E=$(curl -sf -m 3 "http://${nn}/jmx?qry=Hadoop:service=NameNode,name=NameNodeInfo" \
+                        | grep -o "${HOST_IP}:${PORT} (Written txid[^,]*") || continue
+                    echo "$E" | grep -qE 'behind|never written|re-sync' && exit 1
+                    touch /tmp/seen-ready
+                    exit 0
+                  done
+                  exit 1
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            # exec 기본 1초로는 NameNode 두 대 curl 을 못 버틴다
+            timeoutSeconds: 10
+            failureThreshold: 3
+
+          livenessProbe:
+            tcpSocket:
+              port: rpc
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 5
+
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}-config
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/part-of: data-layer
+          app.kubernetes.io/name: hadoop
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.hadoop.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.hadoop.journalnode.size }}
+
+
+# ===============================================
+# [NameNode + ZKFC]
+#
+# - NameNode 2개 → Active / Standby
+# - ZKFC → ZooKeeper 기반 자동 Failover
+# - StatefulSet으로 NameNode 메타데이터 유지
+#
+# 최초 구성
+# - nn0 → 필요 시 최초 Format
+# - nn1 → nn0의 메타데이터를 Bootstrap
+# ===============================================
+---
+apiVersion: apps/v1
+kind: StatefulSet
+
+metadata:
+  name: {{ $name }}-namenode
+  namespace: {{ .Values.global.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    app: {{ $name }}-namenode
+    app.kubernetes.io/name: hadoop
+    app.kubernetes.io/component: namenode
+    app.kubernetes.io/part-of: data-layer
+
+spec:
+  replicas: {{ len .Values.global.hadoop.namenode.nodeNames }}
+
+  # nn1은 스크립트에서 nn0을 확인하므로 순서 강제 불필요
+  podManagementPolicy: Parallel
+
+  updateStrategy:
+    type: RollingUpdate
+
+  selector:
+    matchLabels:
+      app: {{ $name }}-namenode
+
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}-namenode
+        app.kubernetes.io/name: hadoop
+        app.kubernetes.io/component: namenode
+        app.kubernetes.io/part-of: data-layer
+
+      annotations:
+        checksum/hadoop-config: {{ include (print $.Template.BasePath "/hadoop-configmap.yaml") $ | sha256sum }}
+
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.hadoop.terminationGracePeriodSeconds }}
+
+      securityContext:
+        fsGroup: 0
+        fsGroupChangePolicy: OnRootMismatch
+
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: {{ $name }}-namenode
+              topologyKey: kubernetes.io/hostname
+
+      containers:
+        - name: namenode
+          image: {{ $image }}
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              ORD="${POD_NAME##*-}"
+
+              # 자기 NameNode ID — 공용 hdfs-site.xml 에 없는 파드별 값
+              # -D 는 Hadoop 공통 옵션이라 다른 옵션보다 앞에 둔다
+              NN_ID="-D dfs.ha.namenode.id=nn${ORD}"
+              echo "== ${POD_NAME} ${NN_ID} =="
+
+              export HDFS_NAMENODE_OPTS="-Xms{{ .Values.hadoop.namenode.heap }} -Xmx{{ .Values.hadoop.namenode.heap }}"
+              NAME_DIR={{ .Values.hadoop.namenode.path }}
+
+              # 상대 NameNode의 메타데이터를 Bootstrap
+              bootstrap() {
+                hdfs namenode ${NN_ID} -bootstrapStandby -nonInteractive && return 0
+                rm -rf "${NAME_DIR}/current" "${NAME_DIR}/in_use.lock"; return 1
+              }
+
+              # Bootstrap 잔재가 있으면 정리
+              if ! ls "${NAME_DIR}"/current/fsimage_* >/dev/null 2>&1; then
+                rm -rf "${NAME_DIR}/current" "${NAME_DIR}/in_use.lock"
+                if [ "${ORD}" -eq 0 ]; then
+                  # nn0: Bootstrap 실패 시 JournalNode 확인 후 최초 Format
+                  if ! bootstrap; then
+                    for a in {{ include "hadoop.addrList" (dict "root" $ "comp" "journalnode" "port" $ports.journalnodeRpc "sep" " ") }}; do
+                      until timeout 3 bash -c "exec 3<>/dev/tcp/${a%:*}/${a##*:}" 2>/dev/null; do
+                        echo "== nn0: waiting JournalNode ${a} before format =="; sleep 5
+                      done
+                    done
+                    # -force 없이 Format하여 기존 EditLog 보호
+                    hdfs namenode ${NN_ID} -format -nonInteractive -clusterid {{ .Values.hadoop.clusterId | quote }}
+                  fi
+                else
+                  until bootstrap; do
+                    echo "== nn${ORD}: nn0 not ready, retrying bootstrapStandby =="; sleep 15
+                  done
+                fi
+              fi
+
+              exec hdfs namenode ${NN_ID}
+
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+            # readiness·preStop 이 자기 HTTP 에 붙는 주소 (NameNode HTTP 는 노드 IP 에만 열린다)
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+
+          ports:
+            - name: rpc
+              containerPort: {{ int $ports.namenodeRpc }}
+            - name: http
+              containerPort: {{ int $ports.namenodeHttp }}
+
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.hadoop.namenode.path }}
+
+            # core-site.xml · hdfs-site.xml (hadoop-configmap.yaml)
+            - name: config
+              mountPath: /opt/hadoop/etc/hadoop/core-site.xml
+              subPath: core-site.xml
+              readOnly: true
+            - name: config
+              mountPath: /opt/hadoop/etc/hadoop/hdfs-site.xml
+              subPath: hdfs-site.xml
+              readOnly: true
+
+          resources:
+            {{- toYaml .Values.hadoop.namenode.resources | nindent 12 }}
+
+          # 내가 Active면 상대에게 계획적으로 넘기고 내려간다 (ZKFC 경유 graceful failover)
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/bash
+                  - -c
+                  - |
+                    ORD="${POD_NAME##*-}"
+                    curl -sf -m 3 "http://${HOST_IP}:{{ int $ports.namenodeHttp }}/jmx?qry=Hadoop:service=NameNode,name=NameNodeStatus" \
+                      | grep -q '"State" : "active"' || exit 0
+                    export HADOOP_CLIENT_OPTS="-Xmx128m"
+                    timeout 40 hdfs haadmin -failover "nn${ORD}" "nn$((1 - ORD))" || true
+
+          # NameNode RPC 준비 대기
+          startupProbe:
+            tcpSocket:
+              port: rpc
+            periodSeconds: 10
+            failureThreshold: 60
+
+          # 다음 NameNode로 넘어가는 기준 = 내가 HA 상태(active/standby)로 붙었고 세이프모드가 꺼졌다
+          readinessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  if [ -f /tmp/seen-ready ]; then
+                    exec 3<>/dev/tcp/${HOST_IP}/{{ int $ports.namenodeRpc }}
+                    exit
+                  fi
+                  J="http://${HOST_IP}:{{ int $ports.namenodeHttp }}/jmx?qry=Hadoop:service=NameNode,name="
+                  curl -sf -m 3 "${J}NameNodeStatus" | grep -qE '"State" : "(active|standby)"' || exit 1
+                  curl -sf -m 3 "${J}NameNodeInfo"   | grep -q  '"Safemode" : ""'               || exit 1
+                  touch /tmp/seen-ready
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 3
+
+          livenessProbe:
+            tcpSocket:
+              port: rpc
+            periodSeconds: 30
+            failureThreshold: 5
+
+        # ZKFC → NameNode 상태 감시 및 Failover
+        - name: zkfc
+          image: {{ $image }}
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              ORD="${POD_NAME##*-}"
+
+              # 같은 파드 NameNode 의 ID — NameNode 컨테이너와 같은 값
+              NN_ID="-D dfs.ha.namenode.id=nn${ORD}"
+              echo "== ${POD_NAME} zkfc ${NN_ID} =="
+
+              export HDFS_ZKFC_OPTS="-Xms{{ .Values.hadoop.zkfc.heap }} -Xmx{{ .Values.hadoop.zkfc.heap }}"
+
+              # HA용 ZooKeeper znode 생성
+              until hdfs zkfc ${NN_ID} -formatZK -nonInteractive; do
+                rc=$?
+                [ "${rc}" -eq 2 ] && break
+                echo "== zkfc nn${ORD}: ZooKeeper not ready (rc=${rc}), retrying =="; sleep 5
+              done
+
+              exec hdfs zkfc ${NN_ID}
+
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+            # preStop 이 같은 파드 NameNode 의 상태를 보는 주소
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+
+          ports:
+            - name: zkfc
+              containerPort: {{ int $ports.zkfc }}
+
+          volumeMounts:
+            # core-site.xml · hdfs-site.xml (hadoop-configmap.yaml)
+            - name: config
+              mountPath: /opt/hadoop/etc/hadoop/core-site.xml
+              subPath: core-site.xml
+              readOnly: true
+            - name: config
+              mountPath: /opt/hadoop/etc/hadoop/hdfs-site.xml
+              subPath: hdfs-site.xml
+              readOnly: true
+
+          resources:
+            {{- toYaml .Values.hadoop.zkfc.resources | nindent 12 }}
+
+          # NameNode preStop 의 계획적 전환은 이 ZKFC 가 살아 있어야 된다
+          # → 내 NameNode 가 Active 가 아니게 될 때까지(최대 45초) 기다렸다 종료 (grace 60초 안)
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/bash
+                  - -c
+                  - |
+                    END=$((SECONDS + 45))
+                    while [ "$SECONDS" -lt "$END" ]; do
+                      curl -sf -m 2 "http://${HOST_IP}:{{ int $ports.namenodeHttp }}/jmx?qry=Hadoop:service=NameNode,name=NameNodeStatus" \
+                        | grep -q '"State" : "active"' || exit 0
+                      sleep 1
+                    done
+
+          readinessProbe:
+            tcpSocket:
+              port: zkfc
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+
+          livenessProbe:
+            tcpSocket:
+              port: zkfc
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 5
+
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}-config
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/part-of: data-layer
+          app.kubernetes.io/name: hadoop
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.hadoop.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.hadoop.namenode.size }}
+
+
+# ===============================================
+# [DataNode]
+#
+# - HDFS 데이터 블록 저장
+# - Local PV로 데이터 디스크를 Node에 고정
+# - StatefulSet으로 Pod와 디스크 신원 유지
+# ===============================================
+---
+apiVersion: apps/v1
+kind: StatefulSet
+
+metadata:
+  name: {{ $name }}-datanode
+  namespace: {{ .Values.global.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    app: {{ $name }}-datanode
+    app.kubernetes.io/name: hadoop
+    app.kubernetes.io/component: datanode
+    app.kubernetes.io/part-of: data-layer
+
+spec:
+  replicas: {{ len .Values.global.hadoop.datanode.nodeNames }}
+
+  # DataNode는 독립 구성 → 동시 기동
+  podManagementPolicy: Parallel
+
+  updateStrategy:
+    type: RollingUpdate
+
+  selector:
+    matchLabels:
+      app: {{ $name }}-datanode
+
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}-datanode
+        app.kubernetes.io/name: hadoop
+        app.kubernetes.io/component: datanode
+        app.kubernetes.io/part-of: data-layer
+
+      annotations:
+        checksum/hadoop-config: {{ include (print $.Template.BasePath "/hadoop-configmap.yaml") $ | sha256sum }}
+
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.hadoop.terminationGracePeriodSeconds }}
+
+      securityContext:
+        fsGroup: 0
+        fsGroupChangePolicy: OnRootMismatch
+
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: {{ $name }}-datanode
+              topologyKey: kubernetes.io/hostname
+
+      containers:
+        - name: datanode
+          image: {{ $image }}
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              # Node IP로 DataNode 등록 — 파드별 값이라 공용 hdfs-site.xml 대신 -D
+              echo "== ${POD_NAME} dfs.datanode.hostname=${HOST_IP} =="
+
+              export HDFS_DATANODE_OPTS="-Xms{{ .Values.hadoop.datanode.heap }} -Xmx{{ .Values.hadoop.datanode.heap }}"
+              exec hdfs datanode -D dfs.datanode.hostname=${HOST_IP}
+
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+
+          ports:
+            - name: data
+              containerPort: {{ int $ports.datanodeData }}
+            - name: ipc
+              containerPort: {{ int $ports.datanodeIpc }}
+            - name: http
+              containerPort: {{ int $ports.datanodeHttp }}
+
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.hadoop.datanode.path }}
+
+            # core-site.xml · hdfs-site.xml (hadoop-configmap.yaml)
+            - name: config
+              mountPath: /opt/hadoop/etc/hadoop/core-site.xml
+              subPath: core-site.xml
+              readOnly: true
+            - name: config
+              mountPath: /opt/hadoop/etc/hadoop/hdfs-site.xml
+              subPath: hdfs-site.xml
+              readOnly: true
+
+          resources:
+            {{- toYaml .Values.hadoop.datanode.resources | nindent 12 }}
+
+          # 다음 DataNode 로 넘어가는 기준 = 이 DataNode 가 완전히 돌아왔고 클러스터 블록이 다 채워졌다 (HDFS 판 green)
+          # ① NameNode 전부에 등록(RUNNING)  ② 재기동 후 NameNode 마다 블록 보고를 보냈다
+          # ③ Active 기준 Missing 0 · UnderReplicated 0 — 내려가 있던 동안 쓴 블록의 1벌이 채워질 때까지 기다린다
+          readinessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  if [ -f /tmp/seen-ready ]; then
+                    exec 3<>/dev/tcp/127.0.0.1/{{ int $ports.datanodeIpc }}
+                    exit
+                  fi
+                  NNS={{ len .Values.global.hadoop.namenode.nodeNames }}
+                  DN="http://127.0.0.1:{{ int $ports.datanodeHttp }}/jmx?qry=Hadoop:service=DataNode,name="
+                  [ "$(curl -sf -m 3 "${DN}DataNodeInfo" | grep -o 'ActorState[^,]*RUNNING' | wc -l)" -eq "$NNS" ] || exit 1
+                  BR=$(curl -sf -m 3 "${DN}DataNodeActivity*" | grep -o '"BlockReportsNumOps" : [0-9]*' | grep -o '[0-9]*$')
+                  [ "${BR:-0}" -ge "$NNS" ] || exit 1
+                  for nn in {{ include "hadoop.addrList" (dict "root" $ "comp" "namenode" "port" $ports.namenodeHttp "sep" " ") }}; do
+                    FS=$(curl -sf -m 3 "http://${nn}/jmx?qry=Hadoop:service=NameNode,name=FSNamesystem") || continue
+                    echo "$FS" | grep -q '"tag.HAState" : "active"' || continue
+                    echo "$FS" | grep -q '"MissingBlocks" : 0,' && echo "$FS" | grep -q '"UnderReplicatedBlocks" : 0,' || exit 1
+                    touch /tmp/seen-ready
+                    exit 0
+                  done
+                  exit 1
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 15
+            failureThreshold: 3
+
+          livenessProbe:
+            tcpSocket:
+              port: ipc
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 5
+
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}-config
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/part-of: data-layer
+          app.kubernetes.io/name: hadoop
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.hadoop.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.hadoop.datanode.size }}
