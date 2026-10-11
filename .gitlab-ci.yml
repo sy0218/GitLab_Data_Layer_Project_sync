@@ -2,13 +2,14 @@
 # [.gitlab-ci.yml = CI/CD 파이프라인 정의]
 #   - CI/CD 흐름은 이 파일에서 정의
 #   - 실행 로직은 ".gitlab/ci/" or ".gitlab/cd/" 에서 관리
-#   - 설정값 / 시크릿은 GitLab CI/CD Variables에서 관리
+#   - 설정값은 아래 variables 에서 관리
+#   - 민감값은 (SSH 키 / Harbor 계정 / Webhook URL) 은 GitLab CI/CD Variabes 에서 관리
 #
 # [브랜치별 흐름]
 #   1) feature → "PR" → develop
 #       - lint → unit_test → build → integration_test → end_to_end_test
 #   2) feature → "MR" → develop
-#       - promote → code_sync → deploy → alert
+#       - promote → deploy → code_sync → alert
 # ================================================================
 
 
@@ -23,8 +24,8 @@ stages:
   - integration_test  # 통합 테스트
   - end_to_end_test   # ETE 테스트
   - promote           # 이미지 승격
-  - code_sync         # 서버 ↔ Git 코드 동기화
   - deploy            # 검증된 애플리케이션 서버 배포
+  - code_sync         # 서버 ↔ Git 코드 동기화
   - alert             # 성공/실패 알림
 
 
@@ -34,26 +35,69 @@ stages:
 variables:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
+  # -----------------------------------------
   # GitLab CI/CD Job 실행 Log 디렉토리
+  # -----------------------------------------
   GITLAB_LOG_DIR: "${CI_PROJECT_DIR}/.gitlab/logs"
 
+  # -----------------------------------------
   # GitLab CI/CD Job 실행 Scripts 경로
+  # -----------------------------------------
   GITLAB_SCRIPTS_DIR: "${CI_PROJECT_DIR}/.gitlab/scripts"
 
+  # -----------------------------------------
   # GitLab CI/CD Job 실행 Python 경로
+  # -----------------------------------------
   GITLAB_PYTHON_DIR: "${CI_PROJECT_DIR}/.gitlab/python"
 
-  # GitLab CI/CD 용 이미지 경로
+  # -----------------------------------------
+  # Harbor 서버 주소 / 프로젝트 경로
+  # -----------------------------------------
+  HARBOR_URL: "data-layer-harbor:80"
+  HARBOR_CICD_PROJECT: "gitlab-cicd"
+  HARBOR_DATA_LAYER_PROJECT: "data-layer"
+
+
+  # -----------------------------------------
+  # 1. GitLab CI/CD 용 이미지 경로
+  # 2. 애플리케이션 워크로드 이미지 경로
+  # -----------------------------------------
   CICD_IMAGE_BASE: "${HARBOR_URL}/${HARBOR_CICD_PROJECT}"
-  # 애플리케이션 워크로드 이미지 경로
   APP_IMAGE_BASE: "${HARBOR_URL}/${HARBOR_DATA_LAYER_PROJECT}"
 
+  # -----------------------------------------
   # GitLab buildkit (harbor 경로)
+  # -----------------------------------------
   BUILDKIT_IMAGE: "${CICD_IMAGE_BASE}/buildkit:latest"
 
+  # -----------------------------------------
   # ArgoCD
+  # -----------------------------------------
   ARGOCD_SERVER: "argocd-server.argocd.svc.cluster.local:80"
   ARGOCD_OPTS: "--grpc-web --plaintext"
+
+  # -----------------------------------------
+  # develop 브랜치 프로젝트 디렉토리 Path
+  # -----------------------------------------
+  DEVELOP_PROJECT_DIR: "/data_layer_project"
+
+  # -----------------------------------------
+  # 알림 채널 (teams, discord)
+  #   - 복수 가능
+  # -----------------------------------------
+  ALERT_CHANNELS: "discord"
+
+  # -----------------------------------------
+  # 실패 원인 분석 (LLM)
+  # -----------------------------------------
+  ALERT_LLM: "claude"                       # "claude" | "ollama"
+  ALERT_PROJECT_DIR: "/data_layer_project"  # LLM 이 건드리면 안 되는 서버 코드 경로
+  ANALYZER_TIMEOUT: "1800"                  # 분석 타임아웃 (초)
+  CLAUDE_MODEL: "claude-opus-5-5"
+  OLLAMA_MODEL: "gpt-oss:20b"               # 폐쇄망 전용
+  CLAUDE_EFFORT: "max"
+
+
 
 # ================================================================
 # 모든 Job 공통 설정
@@ -108,9 +152,6 @@ include:
   #- local: '.gitlab/ci/ingestion.yml'     # 수집 Layer CI/CD
   #- local: '.gitlab/ci/mapper.yml'        # 표준화 Layer CI/CD
   #- local: '.gitlab/ci/consumer.yml'      # 마트 적재 Layer CI/CD
-  
-  #- local: '.gitlab/cd/sync.yml'          # 서버 코드 동기화
-  #- local: '.gitlab/cd/deploy.yml'        # 서버 애플리케이션 배포
 
   # ================================================================
   # [GitLab CD]
@@ -118,7 +159,13 @@ include:
   # ------------------------------------
   # [Data Store]
   # ------------------------------------
-  - local: '.gitlab/cd/elasticsearch.yml' # 엘라스틱서치 CD
+  - local: '.gitlab/cd/elasticsearch.yml' # 엘라스틱서치 deploy
+
+
+  # ------------------------------------
+  # [공통]
+  # ------------------------------------
+  - local: '.gitlab/cd/sync.yml'          # 개발 서버 code sync
 
 
 # ================================================================
