@@ -1,0 +1,47 @@
+# ================================================================
+# [hadoop]
+#   - Data Store
+#   - CD 항목 (develop merge)
+#     → green 확인 → Harbor 에 해시 태그 확인 → ArgoCD 파라미터 설정 → sync → 롤링 완료 대기 → green 재확인
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 1. CD 에 필요한 이미지 준비 (merge 파이프라인 전용)
+# ----------------------------------------------------------------
+Hadoop:setup-cd-image:
+  stage: setup
+  extends: [.setup-image, .rules:hadoop:develop:mg]
+  needs: []
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. 배포 = ArgoCD
+#   → 시작 전 green: 첫 파드도 green 일 때만 내려가게
+#   → 끝난 뒤 green: 파드 Ready(Healthy) 와 HDFS green 은 다르다
+# ----------------------------------------------------------------
+Hadoop:deploy:
+  stage: deploy
+  extends: [.rules:hadoop:develop:mg]
+  needs: [Hadoop:setup-cd-image]
+  image: ${gitlab_cicd}
+  resource_group: argocd-hadoop
+  timeout: 90m
+  variables:
+    APP_IMAGE_DIR: "${CI_PROJECT_DIR}/data_pipeline/data_layer_hadoop"
+    APP_IMAGE_NAME: "hadoop"
+    ARGOCD_APP: "hadoop"
+    ARGOCD_WAIT_TIMEOUT: "3600"
+    HDFS_EXPECTED_DN: "3"
+    HDFS_GREEN_RETRIES: "6"
+  before_script:
+    - !reference [.log-file, before_script]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/*.sh
+    - sh "${GITLAB_SCRIPTS_DIR}/hdfs-green.sh"
+    - sh "${GITLAB_SCRIPTS_DIR}/argocd-deploy.sh"
+    - sh "${GITLAB_SCRIPTS_DIR}/hdfs-green.sh"
