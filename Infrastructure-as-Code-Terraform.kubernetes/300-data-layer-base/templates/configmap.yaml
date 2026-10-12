@@ -1,0 +1,78 @@
+# =====================================================
+# [공용 ConfigMap]
+#   - data-layer 서비스에서 공통으로 사용하는 환경변수.
+#     → 각 서비스는 envFrom으로 주입받는다.
+#   - 값의 원본: values.common.yaml
+#     → global.env 는 키 이름 그대로 옮겨 담고, 접속 주소는 global 원본에서 조립한다.
+# =====================================================
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: data-layer-env
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app.kubernetes.io/part-of: data-layer
+
+data:
+  # ---------------------------------------------------
+  # [global.env]
+  # ---------------------------------------------------
+  # 토픽 이름·튠 노브처럼 값 그대로인 키 → 추가/변경은 values.common.yaml 에서만 (이 파일은 그대로)
+  # 아래 섹션은 다른 차트와 같은 원본(노드 표·포트·clusterName·hosts)을 쓰는 키라 global.env 에 두지 않는다
+  {{- range $k, $v := .Values.global.env }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
+
+
+  # ---------------------------------------------------
+  # [Kafka / Messaging]
+  # ---------------------------------------------------
+  KAFKA_BOOTSTRAP: {{ include "datalayer.kafkaBootstrap" . | quote }}
+  KAFKA_BOOTSTRAP_PLAINTEXT: {{ include "datalayer.kafkaBootstrapPlaintext" . | quote }}
+
+  SCHEMA_REGISTRY_URL: {{ printf "http://schema-registry.%s:%d" (include "datalayer.svcSuffix" .) (int .Values.global.kafka.schemaRegistryPort) | quote }}
+  KAFKA_CONNECT_URL: {{ printf "http://cdc-connect.%s:%d" (include "datalayer.svcSuffix" .) (int .Values.global.kafka.connectPort) | quote }}
+
+
+  # ---------------------------------------------------
+  # [MinIO]
+  # ---------------------------------------------------
+  # 설정/스키마 오브젝트 저장소 → 데이터 레이크가 아니다. 버킷 이름은 global.minioBuckets(301-minio 의 hook Job 이 만든다)
+  CDM_OBJSTORE_ENDPOINT: {{ .Values.global.minioEndpoint | quote }}
+  CDM_OBJSTORE_BUCKET: {{ .Values.global.minioBuckets.config | quote }}
+
+
+  # ---------------------------------------------------
+  # [Iceberg]
+  # ---------------------------------------------------
+  # 데이터 레이크는 301-hadoop HDFS / 카탈로그는 303 PostgreSQL.
+  #   - 카탈로그 = 데이터가 어디에 있고, 어떤 구조이며, 어떻게 관리되는지 기록해 놓은 메타데이터 저장소
+  ICEBERG_WAREHOUSE: {{ printf "hdfs://%s%s" .Values.global.hadoop.nameservice .Values.global.hadoop.warehouse.path | quote }}
+  ICEBERG_CATALOG_URI: {{ include "datalayer.icebergCatalogUri" . | quote }}
+  ICEBERG_CATALOG_DB_NAME: {{ .Values.global.postgres.databases.icebergCatalog | quote }}
+
+
+  # ---------------------------------------------------
+  # [PostgreSQL]
+  # ---------------------------------------------------
+  PLATFORM_PG_DSN: {{ include "datalayer.postgresDsn" . | quote }}
+  COLLECTOR_DB_HOST: {{ include "datalayer.postgresHost" . | quote }}
+  COLLECTOR_DB_PORT: {{ .Values.global.postgres.port | quote }}
+  COLLECTOR_DB_NAME: {{ .Values.global.postgres.databases.collector | quote }}
+  COLLECTOR_DB_SCHEMA: {{ .Values.global.postgres.schema | quote }}
+
+
+  # ---------------------------------------------------
+  # [Neo4j]
+  # ---------------------------------------------------
+  PLATFORM_NEO4J_URI: {{ .Values.global.neo4jBoltUri | quote }}
+
+
+  # ---------------------------------------------------
+  # [UI]
+  # ---------------------------------------------------
+  # 외부 접근용 Ingress 주소
+  KAFKA_UI_URL: {{ printf "http://%s" .Values.global.hosts.kafkaUi | quote }}
+  AIRFLOW_UI_URL: {{ printf "http://%s" .Values.global.hosts.airflow | quote }}
+  GRAFANA_URL: {{ printf "http://%s" .Values.global.hosts.grafana | quote }}
