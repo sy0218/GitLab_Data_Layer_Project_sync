@@ -422,6 +422,8 @@ cd /project/Infrastructure-as-Code-Terraform.kubernetes
 ### 🔹1. 300-data-layer-base
 - **data-layer 워크로드 공용 오브젝트 프로비저닝**
   (`Namespace` 1 / `ConfigMap` 1 / `Secret` 2 / `ClusterRoleBinding` 1)
+- **값의 원본은 전부 `values.common.yaml`** → ConfigMap `data-layer-env` 63키 = `global.env` 45키(키 이름 그대로) + 접속 주소 18키(템플릿이 `global` 원본에서 조립), Secret = `global.secrets`
+- **값 변경 = `values.common.yaml` 수정 → `helm upgrade` → 읽는 워크로드 재기동(사람이)** → 다른 릴리스라 `checksum` 자동 롤아웃이 없다 (아래 '값 변경')
 
 ```bash
 # =====================================================
@@ -531,6 +533,29 @@ kubectl get clusterrolebinding data-layer-default-admin
 helm template data-layer-base 300-data-layer-base \
   -f values.common.yaml \
   | kubectl diff -f -
+
+
+# =====================================================
+# 값 변경 (예: global.env 의 TCP_SOCKET_MAX_CONN)
+# =====================================================
+
+# 1. values.common.yaml → global.env 수정
+# → 값은 따옴표 문자열 ("64") — 숫자로 두면 스키마가 막는다
+# → 새 키도 여기 한 줄 (템플릿 수정 없음, 필수로 고정하려면 300 values.schema.json 의 env.required 에도)
+
+# 2. 스키마 검증 + 라이브와 대조 → 바꾼 키만 diff 에 나와야 한다
+helm lint 300-data-layer-base -f values.common.yaml
+helm template data-layer-base 300-data-layer-base \
+  -f values.common.yaml \
+  | kubectl diff -f -
+
+# 3. 반영 → ConfigMap 만 바뀐다
+helm upgrade data-layer-base ./300-data-layer-base \
+  -f values.common.yaml \
+  -n default
+
+# 4. 읽는 워크로드 재기동 (envFrom 은 파드 시작 때만 읽는다)
+kubectl -n data-layer rollout restart deploy/<워크로드>
 ```
 
 ---
@@ -2351,6 +2376,7 @@ Service → Pod
 - **`data-layer` 네임스페이스를 `kubectl` 로 직접 수정하지 않는다** → Helm 3-way merge 가 다음 `upgrade` 에서 되돌리거나 충돌시킨다. 값 변경은 values/템플릿 → `helm upgrade`. 예외는 문서화된 수동 단계뿐(MinIO 시드, 커넥터/커넥션 등록, `--cascade=orphan` 재입양)
 - **이미지 태그는 불변** → `imagePullPolicy: IfNotPresent` 라 재사용하면 롤아웃이 조용히 아무 일도 안 한다. `global.imageTag` 를 올릴 때는 이름 인자 없이 **26종 전부** push
 - **접속 주소는 값이 아니라 파생값** → `KAFKA_BOOTSTRAP` · `COLLECTOR_DB_HOST` · `ICEBERG_WAREHOUSE` 등은 `_helpers.tpl` 이 `global` 원본(노드 표·clusterName·nameservice)에서 조립한다. 주소 문자열을 values 에 복사하지 않는다
+- **공용 환경변수 값은 `values.common.yaml` 의 `global.env` 한 곳** → 300 템플릿은 키 이름 그대로 옮겨 담기만 하고 값을 적지 않는다. 값은 따옴표 문자열만, 조립 키·Secret 키는 둘 수 없다 (스키마가 막는다)
 - **설정 ConfigMap 은 그것을 읽는 워크로드 차트가 소유** → 같은 릴리스면 `checksum/*` 어노테이션으로 `helm upgrade` 만으로 롤아웃, 다른 릴리스(300 의 `data-layer-env` 를 읽는 306 등)면 **사람이 재기동**
 - **`argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop`)의 배포 주체는 GitLab CD** → `helm install/upgrade` 를 섞지 않고, 수동은 `argocd app set/sync`. 이미지 태그는 `global.imageTag` 가 아니라 디렉토리 해시(앱 파라미터)
 - **OnDelete StatefulSet(kafka)** 은 `helm upgrade` 로 재기동되지 않는다 → 사람이 한 대씩 (URP 0 확인)
