@@ -207,6 +207,91 @@ global:
 
 
   # ---------------------------------------------------
+  # Shared Env (ConfigMap)
+  # ---------------------------------------------------
+  # 300-data-layer-base 가 키 이름 그대로 ConfigMap data-layer-env 에 넣는다 (인증정보는 아래 secrets → Secret)
+  # 값은 전부 따옴표 문자열 → 따옴표 없는 60.0 은 "60", 1000000 은 "1e+06" 으로 렌더된다 (스키마가 막는다)
+  # 접속 주소(KAFKA_BOOTSTRAP · DSN · *_URL 등)와 Secret 키는 두지 않는다 → 300 이 위 원본에서 조립한다 (두면 스키마가 막는다)
+  # 값을 바꾸면 helm upgrade data-layer-base 후 읽는 워크로드 재기동은 사람이 (다른 릴리스라 checksum 없음)
+  env:
+    # [Kafka]
+    KAFKA_UI_CLUSTER_NAME: "kraft-cluster"
+
+    # [Kafka Topics]
+    # Producer / Consumer 간 공통 Topic 규칙 → 토픽 생성은 301-kafka topics 목록이라 이름을 바꾸면 거기도 같은 커밋에
+    CDM_TOPIC: "cdm-topic"
+    CDM_DLQ_TOPIC: "dlq-cdm-topic"
+    CDM_CONSUMER_RDB_DLQ_TOPIC: "dlq-cdm-consumer-rdb"
+    CDM_CONSUMER_GRAPH_DLQ_TOPIC: "dlq-cdm-consumer-graph"
+    CDM_CONSUMER_WAREHOUSE_DLQ_TOPIC: "dlq-cdm-consumer-warehouse"
+    # raw 단계 DLQ 는 하나 → tcp-socket 의 TCP_SOCKET_DLQ_TOPIC 은 307 이 이 키를 valueFrom 으로 번역한다
+    DATA_QUALITY_DLQ_TOPIC: "dlq.raw"
+    LINEAGE_TOPIC: "lineage-topic"
+    LINEAGE_DLQ_TOPIC: "dlq-lineage"
+
+    # [Neo4j]
+    PLATFORM_NEO4J_DATABASE: "neo4j"
+
+    # [Data Quality]
+    # 305 DQ 적용이 app=<PREFIX> 라벨로 307 매퍼 파드를 찾는다 → 307 매퍼 라벨(app: cdm-mapper)과 같은 이름
+    DATA_QUALITY_MAPPER_PREFIX: "cdm-mapper"
+    # 타임아웃 사슬: 180 + 재기동 대기 60 = 240 < 305 proxyReadTimeout(300) → 하나를 올리면 같이
+    DATA_QUALITY_RESTART_DRAIN_TIMEOUT: "180"
+
+    # [Kafka Consumer → Mapper / CDM / Lineage]
+    # 공통 실행 설정 및 Kafka Consumer 설정
+    CDM_MAPPER_LOG_LEVEL: "INFO"
+    CDM_WORK_BATCH_SIZE: "500"
+    CDM_WORK_BATCH_TIME: "60.0"
+    CDM_TZ: "Asia/Seoul"
+
+    CDM_CONSUMER_RDB_GROUP: "cdm-consumer-rdb"
+    CDM_CONSUMER_RDB_BATCH_SIZE: "500"
+    CDM_CONSUMER_RDB_BATCH_TIME: "60.0"
+    CDM_CONSUMER_RDB_LOG_LEVEL: "INFO"
+
+    CDM_CONSUMER_GRAPH_GROUP: "cdm-consumer-graph"
+    CDM_CONSUMER_GRAPH_BATCH_SIZE: "500"
+    CDM_CONSUMER_GRAPH_BATCH_TIME: "60.0"
+    CDM_CONSUMER_GRAPH_LOG_LEVEL: "INFO"
+
+    CDM_CONSUMER_WAREHOUSE_GROUP: "cdm-consumer-warehouse"
+    CDM_CONSUMER_WAREHOUSE_BATCH_SIZE: "500"
+    CDM_CONSUMER_WAREHOUSE_BATCH_TIME: "60.0"
+    CDM_CONSUMER_WAREHOUSE_LOG_LEVEL: "INFO"
+
+    LINEAGE_GROUP: "cdm-lineage"
+    LINEAGE_LOG_LEVEL: "INFO"
+    LINEAGE_BATCH_SIZE: "500"
+    LINEAGE_BATCH_TIME: "60.0"
+
+    # [TCP Socket Collector]
+    # TCP 수집기 실행 및 연결 설정
+    TCP_SOCKET_BIND: "0.0.0.0"
+    TCP_SOCKET_ORIGIN: "socket.tcp"
+
+    TCP_SOCKET_MAX_CONN: "64"
+    TCP_SOCKET_MAX_LINE: "65536"
+    TCP_SOCKET_IDLE_TIMEOUT: "300"
+
+    TCP_SOCKET_STATS_INTERVAL: "300"
+    TCP_SOCKET_REFRESH_INTERVAL: "60"
+    TCP_SOCKET_LOG_LEVEL: "INFO"
+
+    # Collector Pod Label Selector
+    TCP_SOCKET_CONTAINER: "tcp-socket-collector"
+
+    # [Grafana]
+    # iframe Embed 및 익명 접근 설정
+    GF_SECURITY_ALLOW_EMBEDDING: "true"
+    GF_AUTH_ANONYMOUS_ENABLED: "true"
+    GF_AUTH_ANONYMOUS_ORG_ROLE: "Editor"
+
+    # [Airflow]
+    AIRFLOW_UID: "50000"
+
+
+  # ---------------------------------------------------
   # Shared Secrets
   # ---------------------------------------------------
   # 300-data-layer-base가 Kubernetes Secret으로 생성

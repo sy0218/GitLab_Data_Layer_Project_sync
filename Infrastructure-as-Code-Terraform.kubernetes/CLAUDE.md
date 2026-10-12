@@ -15,14 +15,15 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 - 이미지(`build_and_push.sh` 의 27종 — 단 elasticsearch·hadoop 은 MR CI 가 디렉토리 해시 태그로 따로 빌드)와 값 원천 문서(`.env` · `data_layer_airflow/airflow.env`)는 `/project/data_pipeline` 소유. 매니페스트·env 조립은 이 저장소 몫.
   노드 선행작업(디렉토리·hosts·containerd 레지스트리 신뢰·Longhorn OS 준비)은 `/project/Infrastructure-as-Code-Ansible` 담당.
 - **공통값의 단일 출처는 루트 `values.common.yaml` 의 `global.*`** — `namespace` `harborRegistry`(`data-layer-harbor:80`) `imageTag`(`v0.1.0`) `ingressClassName` `nodes` `kafka` `hadoop` `alloy` `prometheus`
-  `postgres` `minioEndpoint` `minioBuckets` `neo4jBoltUri` `hosts` `ingressVip` `secrets`. 차트 values.yaml 에는 `global` 이 없고 **모든 helm 명령에 `-f values.common.yaml`** 을 붙인다
+  `postgres` `minioEndpoint` `minioBuckets` `neo4jBoltUri` `hosts` `ingressVip` `env` `secrets`. 차트 values.yaml 에는 `global` 이 없고 **모든 helm 명령에 `-f values.common.yaml`** 을 붙인다
   (안 주면 `values.schema.json` 이 렌더 전에 막는다 — 스키마가 없는 301-hadoop 만 `nil pointer evaluating ... .hadoop` 으로 죽는다).
 - 스토어 위치: **Kafka = 301-kafka**(STS, hostNetwork, 오퍼레이터 없음) · **HDFS = 301-hadoop**(HA, hostNetwork — Iceberg 데이터 레이크 `/warehouse`) · **MinIO = 301-minio**(ClusterIP, 버킷 `config`·`airflow-logs`)
   · **Neo4j = 301-neo4j**(ClusterIP, `global.neo4jBoltUri`=`bolt://neo4j.data-layer.svc.cluster.local:7687`) · **Elasticsearch = 301-elasticsearch**(STS, hostNetwork — 소비자 없음) · **PostgreSQL = 103-cnpg + 303-postgres**(CNPG)
   · **Spark = 308-spark**(작업 창구 파드 하나, 클러스터 없음). 전부 K8s 안이다.
 - 파이프라인은 300 의 공용 ConfigMap `data-layer-env` 로 붙는데 **접속 주소는 값이 아니라 파생값**이다 — `KAFKA_BOOTSTRAP`(`global.kafka.brokers` × `ports.client` 노드 IP 목록 — 브로커는 Service 가 없다) ·
   `KAFKA_BOOTSTRAP_PLAINTEXT` · `SCHEMA_REGISTRY_URL` · `KAFKA_CONNECT_URL` · `COLLECTOR_DB_HOST`/`PLATFORM_PG_DSN`(`global.postgres.clusterName` → CNPG `-rw` FQDN) · `CDM_OBJSTORE_ENDPOINT/BUCKET`(`minioEndpoint`·`minioBuckets.config`) ·
-  `ICEBERG_WAREHOUSE`(`hdfs://<nameservice>/warehouse`)·`ICEBERG_CATALOG_URI/DB_NAME` · `PLATFORM_NEO4J_URI/DATABASE` · `KAFKA_UI_URL`·`AIRFLOW_UI_URL`·`GRAFANA_URL`. 주소 문자열을 values 에 복사하지 않는다.
+  `ICEBERG_WAREHOUSE`(`hdfs://<nameservice>/warehouse`)·`ICEBERG_CATALOG_URI/DB_NAME` · `PLATFORM_NEO4J_URI` · `KAFKA_UI_URL`·`AIRFLOW_UI_URL`·`GRAFANA_URL`. 주소 문자열을 values 에 복사하지 않는다.
+  주소가 아닌 값 키(토픽 이름·튠 노브 등 45개)는 `global.env` 에 키 이름 그대로 둔다 — 300 템플릿에 값을 적지 않는다(아래 'Helm 차트 규약').
 - **설정 ConfigMap 은 그것을 읽는 차트가 소유한다** — 301-hadoop `hadoop-config`·`hadoop-zookeeper-config`, 301-kafka `kafka-config`·`kafka-jmx-exporter`, 302 `alloy-config`·`prometheus-config`·`grafana-datasource`, 304 `airflow-pod-template`, 304-airflow-rsync `airflow-rsync-script`,
   307 `hdfs-client-config`, 308 `spark-defaults`·`spark-hadoop-config`. 300 은 공용 `data-layer-env`·Secret 만 소유한다. **301-elasticsearch·308-spark 는 공용 ConfigMap/Secret 을 아예 읽지 않는다.**
 
@@ -53,7 +54,7 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 ### 워크로드 — Helm 차트 (300 이후, 릴리스 네임스페이스 `data-layer`)
 
 - `300-data-layer-base` — **ns `data-layer` + ConfigMap `data-layer-env`(63키) + Secret `data-layer-secrets`(Opaque 8키) + Secret `<clusterName>-app-user`(basic-auth, `cnpg.io/reload`) + ClusterRoleBinding `data-layer-default-admin` 의 소유자.**
-  워크로드·이미지·values.yaml 없음(전부 `global`). `_helpers.tpl` 6종(`svcSuffix` · `kafkaBootstrap` · `kafkaBootstrapPlaintext` · `postgresHost` · `postgresDsn` · `icebergCatalogUri`).
+  워크로드·이미지·values.yaml 없음(전부 `global`). ConfigMap 63키 = `global.env` 45키(`range` 로 키 이름 그대로) + global 원본에서 조립·참조하는 18키, Secret 은 `global.secrets`. `_helpers.tpl` 6종(`svcSuffix` · `kafkaBootstrap` · `kafkaBootstrapPlaintext` · `postgresHost` · `postgresDsn` · `icebergCatalogUri`).
   ⚠ release 는 **`-n default`**(`data-layer` 는 이 차트가 만든다 — `--create-namespace` 는 "already exists" 충돌). ⚠ `helm uninstall` = **네임스페이스째 삭제**. 값 변경 후 소비 워크로드 재기동은 사람이(다른 릴리스라 checksum 없음).
 - `301-hadoop` — **Argo CD 로 배포**(Application `hadoop` — helm 으로 install/upgrade 하지 않는다). HDFS HA: ZooKeeper ×3 · JournalNode ×3 · NameNode ×2(+ZKFC) · DataNode ×3 = STS 4종이 `templates/hadoop-statefulset.yaml` 한 파일. hostNetwork(Service 없음) + 정적 local PV `hadoop-local` 11개(`claimRef` 로 ordinal ↔ `global.hadoop.<구성요소>.nodeNames[N]` 고정, NameNode 는 ap·s1).
   `Parallel` + **`RollingUpdate`** + Argo sync-wave ZooKeeper(0) → JournalNode(1) → NameNode(2) → DataNode(3) = 클러스터 전체에서 한 번에 1파드. **readiness 가 롤링 게이트**(JN·NN·DN 은 첫 Ready 뒤 `/tmp/seen-ready` 로 포트만): ZK = `srvr` Mode leader/follower · JN = 자기 `TxnsWritten` > 0(0 이면 `dfsadmin -rollEdits` 강제 — 재기동한 JN 은 새 segment 전까지 쓰기를 거부하는데 NameNode 쪽 상태만 보면 한가할 때 바로 통과해 다음 JN 에서 과반이 깨진다) · NN = HA 상태 + 세이프모드 off(preStop: Active 면 `haadmin -failover`, ZKFC preStop 이 넘어갈 때까지 대기) · DN = NameNode 전부 RUNNING + 블록 보고 + Missing/UnderReplicated 0.
@@ -99,7 +100,7 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
   상태는 Kafka 내부 토픽 3종(`storageTopics` — 바꾸면 커넥터가 사라진 것처럼 보이거나 스냅샷을 다시 뜬다). 커넥터 등록은 차트 밖(REST). startupProbe 300s(플러그인 스캔), `terminationGracePeriodSeconds` 90, `replicationFactor` ≤ 브로커 수.
 - `307-pipeline` — cdm-mapper 8종(`mapper.modules` range — 라벨 `app=cdm-mapper` + `cdm.mapper/module` 은 305 DQ 적용과의 계약) + 컨슈머 3종(`consumer.kinds` rdb/graph/warehouse — 이미지 + '코드가 읽는 이름 → 공용 키' valueFrom 번역표; warehouse 는 `hdfs: true` 로 `hdfs-client-config` 를 `/etc/hadoop/conf` 에 + `HADOOP_USER_NAME`=`global.hadoop.warehouse.user` + `checksum/hdfs-client`;
   graph 는 `NEO4J_*` ← `PLATFORM_NEO4J_*`) + `cdm-lineage-consumer` + tcp-socket-collector(hostNetwork, replicas 1 `Recreate`, `tcpSocket.nodeNames` nodeAffinity — 후보가 둘 이상이면 장비 쪽 대상 IP 가 전부를 커버해야 한다). PVC·probe 없음(이상 감지 = 컨슈머 lag).
-  타임아웃 사슬: 300 `DATA_QUALITY_RESTART_DRAIN_TIMEOUT`(180, 305 가 `gracePeriodSeconds` 로 실어 보낸다) + 재기동 대기 60 = 240 < 305 `proxyReadTimeout`(300) — 하나를 올리면 같이. `terminationGracePeriodSeconds`(300)는 사슬 밖.
+  타임아웃 사슬: `global.env.DATA_QUALITY_RESTART_DRAIN_TIMEOUT`(180, 305 가 `gracePeriodSeconds` 로 실어 보낸다) + 재기동 대기 60 = 240 < 305 `proxyReadTimeout`(300) — 하나를 올리면 같이. `terminationGracePeriodSeconds`(300)는 사슬 밖.
 - `308-spark` — Spark on K8s **작업 창구**: Deployment `spark-workbench` 1(`sleep infinity`, `kubectl exec` 로 spark-submit — Service·Ingress·PVC·hook 없음), executor 는 잡마다 파드(권한 = 300 바인딩). `nodeNames` nodeAffinity(`global.nodes` 검사).
   PySpark 코드는 읽기 전용 hostPath `/project/data_pipeline/data_layer_airflow/spark_jobs`(304 `repo.hostPath` 아래라 304-airflow-rsync 가 맞춘다, `type: Directory`). ConfigMap `spark-defaults` + `spark-hadoop-config`(307 `hdfs-client-config` 와 같은 내용의 사본) + `checksum/*`.
   카탈로그 `cdm` = 303 `iceberg_catalog` JDBC(계정은 `<clusterName>-app-user` secretKeyRef → 기동 시 `/tmp/spark-conf` 사본에 append), warehouse = `hdfs://<nameservice>/warehouse`(307 warehouse 컨슈머 pyiceberg 와 같은 곳 — `catalog` 이름이 다르면 서로 테이블이 안 보인다).
@@ -189,6 +190,8 @@ bin/start_server_configuration.sh <경로> etc_hosts
 - **접속 주소는 값이 아니라 파생값** — 원본(노드 표·clusterName·namespace·포트)에서 `_helpers.tpl` 이 조립한다. **`_helpers.tpl` 은 값 '변환'이 끼는 조합만**(FQDN, `urlquery` DSN, 표 → 목록); 단순 연결(레지스트리+태그)·정적 블록(라벨·envFrom)은 템플릿에 직접. 정본은 304 README '차트 규약'.
 - **공용 ConfigMap/Secret 의 키는 '읽는 이름'당 하나.** 다른 이름으로 읽는 워크로드는 300 에 사본 키를 두지 않고 자기 `env:` 에 `valueFrom` 으로 번역한다(301-minio `MINIO_ROOT_*`, 302 `GF_SERVER_ROOT_URL`, 305 `COLLECTOR_DB_USER/PASSWORD`, 306 `BOOTSTRAP_SERVERS`, 307 `*_PG_DSN`·`NEO4J_*`·`TCP_SOCKET_*`).
   종류별 튠 노브(`CDM_CONSUMER_<종류>_BATCH_*`·`*_LOG_LEVEL`)는 값이 같아도 독립 노브라 합치지 않는다. 사본 키를 지울 때는 **소비 차트 먼저 upgrade, 300 은 나중에**.
+- **300 공용 ConfigMap 의 값 키는 `global.env` 한 곳**(키 이름 = env 이름) — 추가·변경은 values.common.yaml 만 고친다(`configmap.yaml` 은 `range` 라 그대로, 필수로 고정하려면 300 스키마 `env.required` 에도).
+  값은 따옴표 문자열만(따옴표 없는 `60.0` → `"60"`, `1000000` → `"1e+06"` 으로 렌더된다 — 스키마가 string 강제). 조립 18키·Secret 8키는 `env` 에 두면 스키마 `false` 로 실패한다 → 주소는 `configmap.yaml` 에서 조립, 인증정보는 `global.secrets`.
 - **설정 ConfigMap 과 파드가 같은 릴리스면 `checksum/<이름>: {{ include ... | sha256sum }}`** 을 파드 템플릿에 심어 `helm upgrade` 만으로 롤아웃(302 · 304 · 304-airflow-rsync · 307 warehouse · 308 · 301-kafka — 브로커는 OnDelete 라 updateRevision 표시만 · 301-hadoop — Argo sync 만으로 RollingUpdate). 다른 릴리스(300 을 읽는 306 등)면 README 에 '사람이 재기동'.
 - **hook Job**: `spec.template` 불변은 `helm.sh/hook-delete-policy` 로 푼다 — `before-hook-creation,hook-succeeded`(301-kafka·hadoop·minio: 성공하면 스스로 사라짐) / `before-hook-creation`(304 `airflow-init`·400 `cdc-mssql-init`: 남는다).
   Argo 앱(301-hadoop)에서는 helm hook 이 PostSync 훅으로 바뀌어 매 sync 마다 돈다 — 예산의 바깥은 helm `--timeout` 대신 CD 의 `ARGOCD_WAIT_TIMEOUT`.
@@ -273,6 +276,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 | 301-elasticsearch `data.path` | Ansible `group_vars/elasticsearch.yml` 의 `elasticsearch_data_dir` |
 | 304 `repo.hostPath` · 304-airflow-rsync `repoPath`/`sync.excludes` · 308 `jobs.hostPath`(그 아래) | Ansible `group_vars/airflow.yml` 의 `airflow_repo_dir`/`airflow_repo_sync_excludes` |
 | `global.minioEndpoint` · `global.neo4jBoltUri` | 301-minio Service 이름/`ports.api` · 301-neo4j Service 이름/`ports.bolt`(저장소 안 커플링) |
+| `global.env` 토픽 이름 8키 · `DATA_QUALITY_MAPPER_PREFIX` | 301-kafka `topics`(hook Job 이 만드는 목록) · 307 매퍼 라벨 `app: cdm-mapper`(저장소 안 커플링) |
 | `global.imageTag` · 303 `imageTag` | `build_and_push.sh <TAG>`(303 은 `16.15-<TAG> postgres` 로 별도 push) |
 | `global.secrets.collectorCryptoKey` · 400 `secrets.cdcSourceDbPassword` | `data_pipeline/.env` · `data_layer_airflow/airflow.env`(값 원천 문서) |
 | 301-kafka `topics` · 307 `mapper.modules` · 308 `catalog`(`cdm`) · 400 Service 이름/포트/계정 | `data_pipeline` 의 kafka.conf TOPICS · 매퍼 모듈 파일 · `cdm_consumer_warehouse` 의 `SqlCatalog("cdm")` · Debezium 커넥터 JSON |
@@ -286,7 +290,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 ## 알려진 문서 잔재 (코드가 정본이다)
 
 - **304-airflow 의 `README.md`·`Chart.yaml` 은 태스크 로그를 WebHDFS 로 적고 있다** — 실제는 MinIO `s3://airflow-logs`(위 304 항목). 같은 README 의 `/my_project/...` 는 `/project/...`, 헬퍼 "2개"는 3개.
-- 300 `templates/NOTES.txt` 의 "MinIO/Neo4j → Ansible 로 노드에 구성"·"공통 설정 → values.yaml" 은 틀렸다(둘 다 차트, 300 에 values.yaml 없음). 300 README '추후 ArgoCD' 의 `/my_project/test/README.md` 는 존재하지 않는다(Argo 정본은 위 'Argo CD').
+- 300 `templates/NOTES.txt` 의 "MinIO/Neo4j → Ansible 로 노드에 구성" 은 틀렸다(둘 다 차트). 300 README '추후 ArgoCD' 의 `/my_project/test/README.md` 는 존재하지 않는다(Argo 정본은 위 'Argo CD').
 - **301-elasticsearch 의 `README.md`·`templates/NOTES.txt` 는 이관 전 상태다** — `OnDelete`·공용 `global.imageTag`·`build_and_push.sh`·`helm install` 로 적혀 있다. 실제는 RollingUpdate + 해시 태그 + Argo 배포(위 301-elasticsearch 항목).
 - 루트 README: kafka/minio 의 `helm install` 예시에 `--timeout` 이 없고, "26종" 은 27종이며, 'secrets.auto.tfvars' 절의 "일부러 gitignore 하지 않는다" 는 현재 루트 `.gitignore` 와 반대다. 302 README 의 "5개 잡" 은 6개.
 - `104-argocd/argocd.tf` 의 RBAC 주석 "조회/sync 만 (삭제/수정 불가)" 와 달리 정책에는 `update` 가 있다(`argocd app set` 에 필요).
