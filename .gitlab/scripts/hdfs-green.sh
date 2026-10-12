@@ -1,6 +1,7 @@
 #!/bin/sh
 # ================================================================
 # [HDFS GREEN 확인]
+#   1) Zookeeper   = 전부 응답 + leader 1 + 나머지 follower
 #   1) NameNode HA = Active 1대 + 나머지 Standby
 #   2) DataNode    = Live 수 일치
 #   3) HDFS 블록   = Missing 0 / UnderReplicated 0
