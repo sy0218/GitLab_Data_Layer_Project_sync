@@ -36,7 +36,6 @@ Hadoop:deploy:
     APP_IMAGE_NAME: "hadoop"
     ARGOCD_APP: "hadoop"
     ARGOCD_WAIT_TIMEOUT: "3600"
-    HDFS_EXPECTED_DN: "3"
     HDFS_GREEN_RETRIES: "6"
   before_script:
     - !reference [.log-file, before_script]
