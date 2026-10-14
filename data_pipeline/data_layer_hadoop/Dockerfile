@@ -63,3 +63,5 @@ RUN set -eux; \
 USER 1000:1000
 
 WORKDIR /opt/hadoop
+
+# 롤링 배포 검증 (2026-10-14) — 이미지 태그(디렉토리 해시) 갱신용
