@@ -11,7 +11,11 @@ FROM eclipse-temurin:11-jre-noble
 
 ARG HADOOP_VERSION=3.4.3
 ARG ZOOKEEPER_VERSION=3.9.5
-ARG APACHE_MIRROR=https://archive.apache.org/dist
+# 배포본 다운로드 = CDN 우선 → 없으면 archive
+#   - CDN(dlcdn) 은 빠르지만 최신 릴리스만 둔다 (ZooKeeper 3.9.5 는 이미 없다)
+#   - archive 는 전 버전이 있지만 수십 KB/s 로 제한된다 → Hadoop(515MB) 은 CI 잡 30분을 넘긴다
+ARG APACHE_CDN=https://dlcdn.apache.org
+ARG APACHE_ARCHIVE=https://archive.apache.org/dist
 
 ENV HADOOP_HOME=/opt/hadoop \
     HADOOP_CONF_DIR=/opt/hadoop/etc/hadoop \
@@ -36,19 +40,22 @@ RUN set -eux; \
     groupadd -g 1000 hadoop; \
     useradd -u 1000 -g hadoop -m -s /bin/bash hadoop; \
     \
+    # 배포본 받기: <경로> <저장 파일> — CDN 에 없으면 archive
+    fetch() { curl -fsSL -o "$2" "${APACHE_CDN}/$1" || curl -fsSL -o "$2" "${APACHE_ARCHIVE}/$1"; }; \
+    \
     # Hadoop 다운로드 및 SHA512 검증
-    curl -fsSLO "${APACHE_MIRROR}/hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz"; \
-    echo "$(curl -fsSL "${APACHE_MIRROR}/hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz.sha512" | grep -oE '[0-9a-f]{128}')  hadoop-${HADOOP_VERSION}.tar.gz" \
-        | sha512sum -c -; \
+    fetch "hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz" "hadoop-${HADOOP_VERSION}.tar.gz"; \
+    fetch "hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz.sha512" hadoop.sha512; \
+    echo "$(grep -oE '[0-9a-f]{128}' hadoop.sha512)  hadoop-${HADOOP_VERSION}.tar.gz" | sha512sum -c -; \
     tar -xzf "hadoop-${HADOOP_VERSION}.tar.gz" -C /opt \
         --exclude="hadoop-${HADOOP_VERSION}/share/doc" \
         --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/tools"; \
     mv "/opt/hadoop-${HADOOP_VERSION}" /opt/hadoop; \
     \
     # ZooKeeper 다운로드 및 SHA512 검증
-    curl -fsSLO "${APACHE_MIRROR}/zookeeper/zookeeper-${ZOOKEEPER_VERSION}/apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz"; \
-    echo "$(curl -fsSL "${APACHE_MIRROR}/zookeeper/zookeeper-${ZOOKEEPER_VERSION}/apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz.sha512" | grep -oE '[0-9a-f]{128}')  apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz" \
-        | sha512sum -c -; \
+    fetch "zookeeper/zookeeper-${ZOOKEEPER_VERSION}/apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz" "apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz"; \
+    fetch "zookeeper/zookeeper-${ZOOKEEPER_VERSION}/apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz.sha512" zookeeper.sha512; \
+    echo "$(grep -oE '[0-9a-f]{128}' zookeeper.sha512)  apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz" | sha512sum -c -; \
     tar -xzf "apache-zookeeper-${ZOOKEEPER_VERSION}-bin.tar.gz" -C /opt; \
     mv "/opt/apache-zookeeper-${ZOOKEEPER_VERSION}-bin" /opt/zookeeper; \
     \
@@ -57,9 +64,11 @@ RUN set -eux; \
     chown -R hadoop:hadoop /opt/hadoop /opt/zookeeper; \
     \
     # 다운로드 파일 정리
-    rm -f /tmp/*.tar.gz
+    rm -f /tmp/*.tar.gz /tmp/*.sha512
 
 # 일반 사용자로 실행 (hadoop = uid/gid 1000)
 USER 1000:1000
 
 WORKDIR /opt/hadoop
+
+# 롤링 배포 검증 (2026-10-14) — 이미지 태그(디렉토리 해시) 갱신용
