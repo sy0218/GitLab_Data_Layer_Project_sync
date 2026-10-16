@@ -1,0 +1,80 @@
+# ================================================================
+# [kafka]
+#   - Data Store
+#   - CI 항목
+#     → Dockerfile 정적 검사 (이미지 4종)
+#     → 차트 정적 검사 (helm lint + template)
+#     → 이미지 빌드 (디렉토리 해시 태그로 Harbor push, 이미지 4종)
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 0. 이미지 표 = <helm 파라미터>:<Harbor 이미지 이름>:<소스 디렉토리>
+#   → lint / build / deploy(cd/kafka.yml) 가 같은 표를 본다 (argocd-deploy.sh 의 APP_IMAGES)
+#   → 이미지마다 태그가 따로라 도구 이미지만 바뀌면 브로커는 롤링되지 않는다
+# ----------------------------------------------------------------
+.kafka:images:
+  variables:
+    APP_IMAGES: >-
+      imageTags.kafka:kafka:${CI_PROJECT_DIR}/data_pipeline/data_layer_kafka
+      imageTags.schemaRegistry:schema-registry:${CI_PROJECT_DIR}/data_pipeline/data_layer_kafka_schema_registry
+      imageTags.kafkaUi:kafka-ui:${CI_PROJECT_DIR}/data_pipeline/data_layer_kafka_ui
+      imageTags.kafkaExporter:kafka-exporter:${CI_PROJECT_DIR}/data_pipeline/data_layer_kafka_exporter
+
+# ----------------------------------------------------------------
+# 1. GitLab CI 에 필요한 이미지 준비
+# → 정적 검사 / 단위 테스트 / 통합테스트 / end_to_end 이미지 준비
+# ----------------------------------------------------------------
+Kafka:setup-cicd-image:
+  stage: setup
+  extends: [.setup-image, .rules:kafka:develop:mr]
+  needs: [mr:basic:buildkit_checking] # BuildKit 이미지 확인 후 실행
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. 정적 검사 = 도커 파일 문법 / 베스트 프랙티스 (이미지 4종)
+#   → Dockerfile 정적 검사는 에러 허용 X
+# ----------------------------------------------------------------
+Kafka:Hadolint:
+  stage: lint
+  extends: [.lint, .kafka:images, .rules:kafka:develop:mr]
+  needs: [Kafka:setup-cicd-image]
+  image: ${gitlab_cicd}   # Kafka:setup-cicd-image 의 SETUP_IMAGE_NAME
+  script:
+    - hadolint $(for spec in ${APP_IMAGES}; do echo "${spec##*:}/Dockerfile"; done)
+
+# ----------------------------------------------------------------
+# 3. 정적 검사 = helm 차트 문법 / values.schema.json 렌더
+#   → 이미지 4종 해시를 imageTags.* 로 넣어 렌더 (스키마가 필수로 막는다)
+# ----------------------------------------------------------------
+Kafka:helm-lint:
+  stage: lint
+  extends: [.lint, .kafka:images, .rules:kafka:develop:mr]
+  needs: [Kafka:setup-cicd-image]
+  image: ${gitlab_cicd}
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/dir-hash.sh
+    - SETS=$(for spec in ${APP_IMAGES}; do echo "--set-string ${spec%%:*}=$(sh "${GITLAB_SCRIPTS_DIR}/dir-hash.sh" "${spec##*:}")"; done)
+    - cd "${CI_PROJECT_DIR}/Infrastructure-as-Code-Terraform.kubernetes"
+    - helm lint 301-kafka -f values.common.yaml ${SETS}
+    - helm template kafka ./301-kafka -f values.common.yaml ${SETS} > /dev/null
+
+# ----------------------------------------------------------------
+# 4. 이미지 빌드 = 이미지 4종을 각 디렉토리 해시 태그로 Harbor push
+#   → 같은 태그가 Harbor 에 있으면 생략 (태그 불변) → 바뀐 이미지만 빌드된다
+#   → merge 후 CD 가 같은 해시로 ArgoCD 에 배포한다
+# ----------------------------------------------------------------
+Kafka:build:
+  stage: build
+  extends: [.buildkit, .kafka:images, .rules:kafka:develop:mr]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/dir-hash.sh "${GITLAB_SCRIPTS_DIR}"/build-app-image.sh
+    - |
+      for spec in ${APP_IMAGES}; do
+        rest=${spec#*:}
+        APP_IMAGE_NAME=${rest%%:*} APP_IMAGE_DIR=${rest#*:} sh "${GITLAB_SCRIPTS_DIR}/build-app-image.sh" || exit 1
+      done
