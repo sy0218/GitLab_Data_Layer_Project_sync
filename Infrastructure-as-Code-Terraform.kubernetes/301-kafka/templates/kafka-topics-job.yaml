@@ -1,6 +1,6 @@
 # ===============================================
 # [Kafka Topic Provisioning → Job]
-#   - Helm install/upgrade 후 한 번 실행하여 필수 토픽을 생성한다.
+#   - Argo 에선 PostSync 훅 (모든 리소스 Healthy 뒤, sync 마다) → 필수 토픽을 생성한다.
 #
 # - Kafka가 준비될 때까지 대기
 # - --if-not-exists → 기존 토픽은 변경하지 않음
@@ -34,8 +34,7 @@ spec:
   # 파드 재시도는 같은 deadline 안에서 이미지 풀·JVM 기동 비용만 다시 낸다.
   backoffLimit: 0
 
-  # 대기 예산은 반드시 이 순서다: 스크립트 780s < activeDeadlineSeconds 900s < helm --timeout 15m
-  # helm은 hook Job을 --timeout(기본 5m) 동안만 기다린다 — 설치/업그레이드는 반드시 --timeout을 준다.
+  # 대기 예산은 반드시 이 순서다: 스크립트 780s < activeDeadlineSeconds 900s < sync 타임아웃(ARGOCD_WAIT_TIMEOUT 3600s)
   activeDeadlineSeconds: 900
 
   template:
