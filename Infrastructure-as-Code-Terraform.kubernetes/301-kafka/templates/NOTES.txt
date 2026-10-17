@@ -66,7 +66,7 @@ Kafka UI / Schema Registry / Exporter
 - 남은 Broker의 RF 복제로 서비스를 유지한다.
 - 노드 교체/복구는 brokers 표를 수정하고 수동으로 진행한다.
 - updateStrategy=RollingUpdate → 설정/이미지가 바뀌면 큰 번호부터 한 대씩 자동 재기동한다.
-- 다음 브로커로 넘어가는 기준은 readiness 의 URP 0 (재기동한 브로커가 복제를 다 따라잡음)이다.
+- 다음 브로커로 넘어가는 기준은 readiness 의 ① URP 0(복제 따라잡음) + ② 겸용 노드의 쿼럼 Lag ≤ 5(메타데이터 따라잡음)이다.
 
 
 [배포 전제]

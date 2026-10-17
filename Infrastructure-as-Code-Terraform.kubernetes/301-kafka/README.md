@@ -10,7 +10,7 @@ systemd 설치(ADR 0)를 K8s 로 그대로 옮긴 것이다 — **오퍼레이�
 
 | 오브젝트 | 이름 | 역할 |
 |---|---|---|
-| StatefulSet | `kafka` (파드 `kafka-0..2`) | KRaft 브로커 3 — 앞 `controllers`(3)개는 controller+broker 겸용. **hostNetwork**, `updateStrategy: RollingUpdate`(readiness = 클러스터 URP 0) |
+| StatefulSet | `kafka` (파드 `kafka-0..2`) | KRaft 브로커 3 — 앞 `controllers`(3)개는 controller+broker 겸용. **hostNetwork**, `updateStrategy: RollingUpdate`(readiness = 클러스터 URP 0 + 쿼럼 Lag ≤ 5) |
 | ConfigMap | `kafka-config` | `server.properties.tpl` — 공통값은 `global.kafka` 에서 렌더, 파드별 값(node.id·roles·광고 IP)은 기동 스크립트가 치환. 파드 템플릿 `checksum/kafka-config` |
 | ConfigMap | `kafka-jmx-exporter` | 브로커 javaagent 의 `config.yaml` (`files/jmx-exporter.yaml` — 수집 MBean·변환 규칙). 파드 템플릿 `checksum/kafka-jmx` |
 | StorageClass | `kafka-local` | 프로비저너 없음, `WaitForFirstConsumer`, `Retain` — 정적 local PV 전용. `Delete=false`(Argo 앱을 지워도 남는다) |
@@ -46,18 +46,20 @@ kafka-0          kafka-1          kafka-2        ← 브로커 ID = 파드 ordin
   쿠버네티스가 빈 디스크로 브로커를 "복구"하면 `advertised.listeners`(노드 IP)와 데이터가 어긋난 브로커가 생긴다.
   남은 브로커 2대가 RF 3 복제본으로 서비스를 잇고(`min.insync.replicas=1` — 구 로컬 설치 계약의 승계, 가용성 우선),
   KRaft 쿼럼은 3 중 2 로 유지된다.
-- **`RollingUpdate` + readiness = 클러스터 URP 0.** 이미지·설정이 바뀌면 STS 가 kafka-2 → 1 → 0 순서로 한 대씩
+- **`RollingUpdate` + readiness ① 클러스터 URP 0.** 이미지·설정이 바뀌면 STS 가 kafka-2 → 1 → 0 순서로 한 대씩
   재기동하고, 새 파드가 Ready 여야 다음 파드를 내린다. readiness 가 포트만 보면 복제가 따라잡기 전에 다음 브로커를
   내려 파티션이 오프라인이 된다 → `kafka-topics.sh --describe --under-replicated-partitions` 가 **성공하고 빈 출력**이어야
   Ready 다(CLI 가 실패해도 출력은 비므로 `|| exit 1` 이 필수). 브로커 3대·RF 3 이라 모든 파티션이 재기동한 브로커에도 있어
   URP 0 = 그 브로커가 모든 ISR 에 복귀. 첫 Ready 뒤에는 `/tmp/seen-ready` 로 포트만 본다(CLI JVM 은 기동 직후에만).
   대가: 다른 브로커가 죽어 있으면 재기동한 브로커는 NotReady 로 남는다 — 브로커는 Service 가 없어 트래픽엔 영향이 없고,
   롤링이 거기서 멈추는 게 목적이다. 롤링 '시작 전' 상태는 STS 가 보지 않으므로 CD 잡의 `kafka-green.sh` 가 막는다.
-- **컨트롤러 전용 readiness 는 없다.** 3대 모두 `controller,broker` 겸용이라 한 JVM 이 메타데이터 로그 하나를 같이 쓴다.
-  브로커는 그 로그를 리더만큼 따라잡아야 요청을 받기 시작하므로, readiness 의 CLI 가 응답을 받았다는 것 자체가 그 노드의
-  컨트롤러 로그도 따라잡았다는 뜻이다(2026-10-17 롤링: 브로커마다 RUNNING 2~3초 뒤 Ready, 끝난 뒤 투표자 3대 Lag 0).
-  클러스터 단위 컨트롤러 상태(Active 1·Fenced 0)는 `kafka-green.sh` 가 배포 앞뒤로 본다. 컨트롤러 전용 노드
-  (`process.roles=controller`)를 따로 두게 되면 URP 검사를 할 수 없으니 그때는 별도 readiness 가 필요하다.
+- **readiness ② 겸용 노드는 KRaft 쿼럼도 따라잡아야 Ready.** URP 0 은 데이터(파티션 복제)만 보장한다. 컨트롤러 쪽은
+  `kafka-metadata-quorum.sh describe --replication` 에서 **내 노드 행이 Leader/Follower 이고 Lag ≤ 5** 여야 통과한다
+  (조회가 실패하면 = 쿼럼 리더가 없으면 NotReady). 0 이 아니라 5 인 이유 — 리더가 0.5초마다 NoOp 레코드를 써서, 0 으로 못 박으면
+  조회 시점에 따라 괜히 늦어진다. 내 노드만 보는 이유 — 다음에 어느 노드가 내려가도 리더 + 방금 따라잡은 나로 과반(3 중 2)이 남는다.
+  겸용이라 브로커가 응답한다는 것 자체가 사실상 따라잡았다는 뜻이지만(2026-10-17 롤링 뒤 투표자 3대 Lag 0), 추론 대신 검사로
+  못 박았다 — 비용은 재기동마다 CLI 한 번(약 1초). 브로커 전용 노드(ordinal ≥ `controllers`)는 투표자가 아니라 건너뛴다.
+  클러스터 단위(Active 1·Fenced 0)는 `kafka-green.sh` 가 배포 앞뒤로 본다 — JMX(9404)에 raft Lag 메트릭이 없어 Lag 는 readiness 에서만 본다.
 - **Strimzi 를 쓰지 않는다.** `hostNetwork`/`hostPort` 를 지원하지 않아(PodTemplate 에 필드 없음, upstream #3753·#7397
   기각) 외부 접속이 NodePort(30xxx + DNAT)로 갈라진다. 운영 편의(토픽 CR·업그레이드 조율)를 잃는 대신 노드 직결과
   단순성을 택했다 — 안전 롤링은 readiness 게이트가, 나머지 운영 작업은 아래 절차로 사람이 한다.
@@ -297,6 +299,7 @@ kubectl -n data-layer rollout status statefulset kafka
 
 - 원인: `kubectl -n data-layer describe pod kafka-N`(Events — ImagePull·readiness 실패), `logs kafka-N`,
   `kafka-topics.sh --describe --under-replicated-partitions`(어느 파티션이 덜 따라잡았나), `kafka-metadata-quorum.sh describe --replication`.
+  readiness 는 ① URP → ② 쿼럼 순서다 — URP 가 비었는데 NotReady 면 ②(내 행의 Status·Lag)에서 막힌 것이다.
 - 템플릿이 **없는 이미지**를 가리킨 채 막혔다면 파드만 지우지 말고 `argocd app terminate-op kafka` → 파라미터·차트를 고친다 →
   `kubectl -n data-layer delete statefulset kafka`(PVC·PV 는 남는다) → 다시 sync. `updateStrategy` 에 `rollingUpdate` 를 적지 않아
   partition 기본값이 비어 있어, 파드만 지우면 옛 revision 으로 다시 만들어질 수 있다. 게다가 롤링은 kafka-2 가 Ready 여야 넘어가는데

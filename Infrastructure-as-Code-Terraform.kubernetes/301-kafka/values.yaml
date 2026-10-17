@@ -16,7 +16,7 @@
 # - 노드 장애 시 다른 노드로 자동 이동하지 않음
 # - 남은 Broker가 복제본으로 서비스 유지
 # - 장애 복구는 brokers 표를 수정해 수동 처리
-# - RollingUpdate 로 한 대씩 자동 재기동 — readiness 가 URP 0(복제 따라잡음)을 확인해야 다음 브로커
+# - RollingUpdate 로 한 대씩 자동 재기동 — readiness 가 URP 0(복제)과 쿼럼 Lag(메타데이터)를 확인해야 다음 브로커
 # ===============================================
 kafka:
   # KRaft Cluster ID
