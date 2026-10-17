@@ -1,0 +1,257 @@
+# ===============================================
+# [Kafka → StatefulSet]
+#
+# - Broker를 고정된 Node + Local PV에서 실행
+# - hostNetwork로 Node IP를 Kafka 주소로 사용
+# - StatefulSet ordinal을 Broker ID로 사용
+# - Broker별 Local PV로 데이터/메타데이터를 고정
+# - podAntiAffinity로 Node당 Broker 1개 배치
+# - RollingUpdate + readiness(URP 0) → 한 대씩 자동 롤링
+# ===============================================
+
+apiVersion: apps/v1
+kind: StatefulSet
+
+metadata:
+  name: {{ .Values.global.kafka.name }}
+  namespace: {{ .Values.global.namespace }}
+  annotations:
+    # Argo sync wave: 브로커(0) → schema-registry·kafka-exporter(1) → kafka-ui(2) → 토픽 Job(PostSync)
+    # 앞 wave 가 Healthy(롤링 완료)여야 다음 wave → 도구는 브로커 3대가 다 돌아온 뒤에 갱신된다
+    argocd.argoproj.io/sync-wave: "0"
+  labels:
+    app: kafka
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/part-of: data-layer
+
+spec:
+  # Kafka Broker 수 = 설정된 Broker 목록 수
+  replicas: {{ len .Values.global.kafka.brokers }}
+
+  # Broker를 동시에 생성해 KRaft 초기 쿼럼 구성을 지원
+  podManagementPolicy: Parallel
+
+  # 한 대씩 자동 롤링 (큰 번호부터)
+  # → 다음 브로커로 넘어가는 기준 = 새 파드의 Ready (readinessProbe 가 URP 0 을 요구)
+  updateStrategy:
+    type: RollingUpdate
+
+  selector:
+    matchLabels:
+      app: kafka
+
+  template:
+    metadata:
+      labels:
+        app: kafka
+        app.kubernetes.io/name: kafka
+        app.kubernetes.io/part-of: data-layer
+
+      annotations:
+        # ConfigMap 변경 여부를 Pod Template에 반영
+        # 바뀌면 파드 템플릿이 바뀌어 한 대씩 롤링 재기동된다
+        checksum/kafka-config: {{ include (print $.Template.BasePath "/kafka-configmap.yaml") . | sha256sum }}
+        checksum/kafka-jmx: {{ include (print $.Template.BasePath "/kafka-configmap-jmx.yaml") . | sha256sum }}
+
+    spec:
+      # Pod IP 대신 Node IP를 Kafka 주소로 사용
+      hostNetwork: true
+
+      # hostNetwork에서도 Kubernetes DNS 사용
+      dnsPolicy: ClusterFirstWithHostNet
+
+      enableServiceLinks: false
+
+      # Kafka 종료 시 정상 shutdown을 기다리는 시간
+      terminationGracePeriodSeconds: {{ .Values.kafka.terminationGracePeriodSeconds }}
+
+      securityContext:
+        fsGroup: 0
+        fsGroupChangePolicy: OnRootMismatch
+
+      affinity:
+        podAntiAffinity:
+          # 동일 Node에 Kafka Broker가 2개 배치되지 않도록 보장
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: kafka
+              topologyKey: kubernetes.io/hostname
+
+      containers:
+        - name: kafka
+          image: {{ .Values.global.harborRegistry }}/data-layer/{{ .Values.kafka.imageName }}:{{ .Values.imageTags.kafka }}
+          imagePullPolicy: IfNotPresent
+
+          # StatefulSet ordinal을 Broker ID로 사용
+          # 예: kafka-0 → 0, kafka-1 → 1
+          # 앞쪽 Broker는 KRaft controller + broker로 동작
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              ORD="${POD_NAME##*-}"
+
+              if [ "$ORD" -lt "$CONTROLLERS" ]; then
+                ROLES="controller,broker"
+                LISTENERS="CLIENT://0.0.0.0:{{ .Values.global.kafka.ports.client }},INTERNAL://0.0.0.0:{{ .Values.global.kafka.ports.interBroker }},CONTROLLER://0.0.0.0:{{ .Values.global.kafka.ports.controller }}"
+              else
+                ROLES="broker"
+                LISTENERS="CLIENT://0.0.0.0:{{ .Values.global.kafka.ports.client }},INTERNAL://0.0.0.0:{{ .Values.global.kafka.ports.interBroker }}"
+              fi
+
+              CFG=/opt/kafka/config/server.properties
+
+              sed \
+                -e "s|__NODE_ID__|${ORD}|g" \
+                -e "s|__ROLES__|${ROLES}|g" \
+                -e "s|__LISTENERS__|${LISTENERS}|g" \
+                -e "s|__HOST_IP__|${HOST_IP}|g" \
+                /opt/kafka-config/server.properties.tpl > "$CFG"
+
+              echo "== kafka-${ORD} roles=${ROLES} advertised=${HOST_IP} =="
+
+              # 이미 포맷된 Local PV는 그대로 사용
+              /opt/kafka/bin/kafka-storage.sh format \
+                --ignore-formatted \
+                -t "$CLUSTER_ID" \
+                -c "$CFG"
+
+              export KAFKA_HEAP_OPTS="$BROKER_HEAP_OPTS"
+              export KAFKA_OPTS="$BROKER_JMX_AGENT"
+
+              exec /opt/kafka/bin/kafka-server-start.sh "$CFG"
+
+          env:
+            # StatefulSet Pod 이름
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+            # hostNetwork이므로 Node IP를 Kafka advertised 주소로 사용
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+
+            - name: CLUSTER_ID
+              value: {{ .Values.kafka.clusterId | quote }}
+
+            # 앞쪽 N개 Broker를 KRaft Controller로 사용
+            - name: CONTROLLERS
+              value: {{ .Values.global.kafka.controllers | quote }}
+
+            # Broker JVM Heap
+            - name: BROKER_HEAP_OPTS
+              value: "-Xms{{ .Values.kafka.heap }} -Xmx{{ .Values.kafka.heap }}"
+
+            # JMX Prometheus Exporter
+            - name: BROKER_JMX_AGENT
+              value: "-javaagent:/opt/jmx/jmx_prometheus_javaagent.jar={{ .Values.global.kafka.ports.jmx }}:/opt/jmx/config/config.yaml"
+
+          ports:
+            - name: client
+              containerPort: {{ .Values.global.kafka.ports.client }}
+            - name: inter-broker
+              containerPort: {{ .Values.global.kafka.ports.interBroker }}
+            - name: controller
+              containerPort: {{ .Values.global.kafka.ports.controller }}
+            - name: metrics
+              containerPort: {{ .Values.global.kafka.ports.jmx }}
+
+          volumeMounts:
+            # Kafka 로그 세그먼트
+            - name: data
+              mountPath: {{ .Values.global.kafka.data.path }}
+
+            # KRaft 메타데이터
+            - name: metadata
+              mountPath: {{ .Values.global.kafka.metadata.path }}
+
+            # Kafka 설정
+            - name: config
+              mountPath: /opt/kafka-config
+              readOnly: true
+
+            # JMX Exporter 설정
+            - name: jmx-config
+              mountPath: /opt/jmx/config
+              readOnly: true
+
+          resources:
+            {{- toYaml .Values.kafka.resources | nindent 12 }}
+
+          # 다음 브로커로 넘어가는 기준 = 클러스터 URP 0 (README '롤링 재기동' 의 수동 확인을 프로브로 옮긴 것)
+          #   - CLI 가 실패해도 출력은 비어 있다 → || exit 1 이 없으면 실패를 URP 0 으로 착각한다
+          #   - 첫 Ready 뒤에는 포트만 본다 (/tmp/seen-ready) → CLI JVM 은 기동 직후에만 뜬다
+          readinessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  if [ -f /tmp/seen-ready ]; then
+                    exec 3<>/dev/tcp/127.0.0.1/{{ .Values.global.kafka.ports.client }}
+                    exit
+                  fi
+                  URP=$(KAFKA_HEAP_OPTS=-Xmx128m timeout 20 /opt/kafka/bin/kafka-topics.sh \
+                        --bootstrap-server 127.0.0.1:{{ .Values.global.kafka.ports.client }} \
+                        --describe --under-replicated-partitions) || exit 1
+                  [ -z "$URP" ] || exit 1
+                  touch /tmp/seen-ready
+            periodSeconds: 10
+            # CLI JVM 기동 + 조회 — exec 기본 1초로는 못 버틴다 (안쪽 timeout 20 < 30)
+            timeoutSeconds: 30
+            failureThreshold: 3
+
+          # 초기 복구가 완료될 때까지 liveness 검사 지연
+          startupProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 10
+            failureThreshold: 36
+
+          # 정상 기동 후 Broker 장애 감지
+          livenessProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 60
+            failureThreshold: 5
+
+      volumes:
+        # Kafka 설정
+        - name: config
+          configMap:
+            name: {{ .Values.global.kafka.name }}-config
+
+        # JMX Exporter 설정
+        - name: jmx-config
+          configMap:
+            name: {{ .Values.global.kafka.name }}-jmx-exporter
+
+  # Broker별 PVC 생성
+  # 예: data-kafka-0, data-kafka-1
+  #     metadata-kafka-0, metadata-kafka-1
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/part-of: data-layer
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.kafka.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.global.kafka.data.size }}
+
+    - metadata:
+        name: metadata
+        labels:
+          app.kubernetes.io/part-of: data-layer
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.kafka.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.global.kafka.metadata.size }}

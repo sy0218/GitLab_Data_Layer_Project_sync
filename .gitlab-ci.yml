@@ -145,6 +145,7 @@ include:
   # ------------------------------------
   - local: '.gitlab/ci/elasticsearch.yml' # 엘라스틱서치 CI
   - local: '.gitlab/ci/hadoop.yml'        # 하둡 CI
+  - local: '.gitlab/ci/kafka.yml'         # 카프카 CI
 
   # ------------------------------------
   # [Data Pipeline]
@@ -161,6 +162,7 @@ include:
   # ------------------------------------
   - local: '.gitlab/cd/elasticsearch.yml' # 엘라스틱서치 deploy
   - local: '.gitlab/cd/hadoop.yml'        # 하둡 deploy
+  - local: '.gitlab/cd/kafka.yml'         # 카프카 deploy
 
   # ------------------------------------
   # [공통]

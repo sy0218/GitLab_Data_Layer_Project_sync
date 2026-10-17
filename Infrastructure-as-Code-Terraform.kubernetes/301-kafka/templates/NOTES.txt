@@ -1,0 +1,124 @@
+[Kafka 배포 완료]
+Release: {{ .Release.Name }}
+Chart  : {{ .Chart.Name }}-{{ .Chart.Version }}
+
+
+[구성]
+
+1. Kafka
+   - StatefulSet {{ .Values.global.kafka.name }}
+   - KRaft {{ .Values.global.kafka.controllers }} + hostNetwork
+   - Broker 수: {{ len .Values.global.kafka.brokers }}
+   - Broker ID = Pod ordinal = brokers 표 인덱스
+   - 데이터/메타데이터: 노드 로컬 정적 PV
+   - Topic: {{ len .Values.topics }}개 자동 생성
+   - Replication Factor: {{ .Values.global.kafka.replicationFactor }}
+   - Bootstrap: {{ include "kafka.bootstrap" . }}
+   - 설정 ConfigMap: {{ .Values.global.kafka.name }}-config / {{ .Values.global.kafka.name }}-jmx-exporter
+     (같은 릴리스 → 파드 템플릿 checksum, 바뀌면 RollingUpdate 로 한 대씩 재기동)
+
+2. Schema Registry
+   - Kafka 메시지 Schema 관리
+   - Deployment + Service
+   - Port: {{ .Values.global.kafka.schemaRegistryPort }}
+
+3. Kafka UI
+   - Topic / Message / Consumer Group 조회
+   - Deployment + Service + Ingress
+   - http://{{ .Values.global.hosts.kafkaUi }}
+
+4. Kafka Exporter
+   - Topic / Offset / Consumer Lag 메트릭 제공
+   - Deployment + Service
+   - Port: {{ .Values.kafkaExporterPort }}
+
+
+[구조]
+
+values.common.yaml
+    │
+    └── global.kafka.brokers
+             │
+             ▼
+    Kafka StatefulSet
+             │
+       ┌─────┼─────┐
+       ▼     ▼     ▼
+    kafka-0 kafka-1 kafka-2
+       │     │     │
+      PV    PV    PV
+       │     │     │
+      Node  Node  Node
+
+Kafka UI / Schema Registry / Exporter
+                │
+                ▼
+         KAFKA_BOOTSTRAP
+                │
+                ▼
+        Kafka Broker 직접 연결
+
+
+[장애 원칙]
+
+- Broker는 노드 + Local PV에 고정된다.
+- 노드 장애 시 다른 노드로 자동 이동하지 않는다.
+- 남은 Broker의 RF 복제로 서비스를 유지한다.
+- 노드 교체/복구는 brokers 표를 수정하고 수동으로 진행한다.
+- updateStrategy=RollingUpdate → 설정/이미지가 바뀌면 큰 번호부터 한 대씩 자동 재기동한다.
+- 다음 브로커로 넘어가는 기준은 readiness 의 URP 0 (재기동한 브로커가 복제를 다 따라잡음)이다.
+
+
+[배포 전제]
+
+- Ansible kafka_prereq 실행 완료
+  → {{ .Values.global.kafka.data.path }}
+  → {{ .Values.global.kafka.metadata.path }}
+
+- hostNetwork 포트가 노드에서 사용 가능해야 한다.
+  → {{ .Values.global.kafka.ports.client }}
+  → {{ .Values.global.kafka.ports.interBroker }}
+  → {{ .Values.global.kafka.ports.controller }}
+  → {{ .Values.global.kafka.ports.jmx }}
+
+- Harbor에 Kafka / Schema Registry / Kafka UI / Exporter 이미지가 있어야 한다.
+
+- 300-data-layer-base가 먼저 배포되어야 한다.
+  → 공용 ConfigMap / Secret / KAFKA_BOOTSTRAP 제공
+
+
+[확인]
+
+# StatefulSet / Pod
+kubectl -n {{ .Values.global.namespace }} get sts {{ .Values.global.kafka.name }} -o wide
+kubectl -n {{ .Values.global.namespace }} get pod -l app=kafka -o wide
+
+# PVC / PV
+kubectl -n {{ .Values.global.namespace }} get pvc -l app.kubernetes.io/part-of=data-layer
+kubectl get pv -l app.kubernetes.io/name=kafka
+
+# KRaft Quorum
+kubectl -n {{ .Values.global.namespace }} exec {{ .Values.global.kafka.name }}-0 -- \
+  /opt/kafka/bin/kafka-metadata-quorum.sh \
+  --bootstrap-server localhost:{{ .Values.global.kafka.ports.client }} \
+  describe --status
+
+# Topic
+kubectl -n {{ .Values.global.namespace }} exec {{ .Values.global.kafka.name }}-0 -- \
+  /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:{{ .Values.global.kafka.ports.client }} \
+  --list
+
+# 운영 도구
+kubectl -n {{ .Values.global.namespace }} rollout status \
+  deploy/schema-registry deploy/kafka-ui deploy/kafka-exporter
+
+
+[주의]
+
+- 값 변경은 helm upgrade로 관리한다.
+- bootstrap 주소는 global.kafka.brokers에서 자동 생성된다.
+- 300-data-layer-base의 KAFKA_BOOTSTRAP도 같은 원본을 사용한다.
+- Broker 추가/노드 교체는 global.kafka.brokers만 수정하고
+  해당 노드에 kafka_prereq를 먼저 실행한다.
+- helm uninstall 후에도 PVC와 Local PV의 실제 데이터는 Retain 정책으로 남는다.

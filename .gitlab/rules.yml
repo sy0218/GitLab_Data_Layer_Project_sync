@@ -35,6 +35,14 @@
     - data_pipeline/data_layer_hadoop/**/*
     - Infrastructure-as-Code-Terraform.kubernetes/301-hadoop/**/*
 
+  # 카프카 관련 소스
+  kafka: &changes-kafka
+    - data_pipeline/data_layer_kafka/**/*
+    - data_pipeline/data_layer_kafka_schema_registry/**/*
+    - data_pipeline/data_layer_kafka_ui/**/*
+    - data_pipeline/data_layer_kafka_exporter/**/*
+    - Infrastructure-as-Code-Terraform.kubernetes/301-kafka/**/*
+
 # ----------------------------------------------------------------
 # CI (feature → develop PR)
 #   - 변경된 컴포넌트만 CI ⤵
@@ -58,6 +66,10 @@
     - if: *if-mr-develop
       changes: *changes-hadoop
 
+.rules:kafka:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-kafka
 
 # ----------------------------------------------------------------
 # CD (develop Merge)
@@ -72,6 +84,11 @@
   rules:
     - if: *if-mg-develop
       changes: *changes-hadoop
+
+.rules:kafka:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-kafka
 
 # ----------------------------------------------------------------
 # CD (develop Merge)
