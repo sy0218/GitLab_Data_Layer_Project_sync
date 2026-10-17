@@ -82,6 +82,7 @@ Kafka UI / Schema Registry / Exporter
   → {{ .Values.global.kafka.ports.jmx }}
 
 - Harbor에 Kafka / Schema Registry / Kafka UI / Exporter 이미지가 있어야 한다.
+  → MR CI 가 디렉토리 해시 태그로 빌드 (imageTags.* = Argo 앱 파라미터)
 
 - 300-data-layer-base가 먼저 배포되어야 한다.
   → 공용 ConfigMap / Secret / KAFKA_BOOTSTRAP 제공
@@ -116,9 +117,9 @@ kubectl -n {{ .Values.global.namespace }} rollout status \
 
 [주의]
 
-- 값 변경은 helm upgrade로 관리한다.
+- 배포는 Argo CD(Application kafka) — 값 변경은 MR → merge → CD 가 반영한다 (helm upgrade 를 섞지 않는다).
 - bootstrap 주소는 global.kafka.brokers에서 자동 생성된다.
 - 300-data-layer-base의 KAFKA_BOOTSTRAP도 같은 원본을 사용한다.
 - Broker 추가/노드 교체는 global.kafka.brokers만 수정하고
   해당 노드에 kafka_prereq를 먼저 실행한다.
-- helm uninstall 후에도 PVC와 Local PV의 실제 데이터는 Retain 정책으로 남는다.
+- Argo 앱을 지워도 PV·StorageClass(Delete=false)와 PVC(StatefulSet 소유)가 남아 재설치 시 데이터가 이어진다.
