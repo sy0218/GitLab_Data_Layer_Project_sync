@@ -14,7 +14,7 @@ sync-wave 0 이 이 순서를 대신 지킨다.
 
 **설정 ConfigMap 은 이 차트가 소유하지 않는다.** 301-kafka 의 `kafka-config`·`kafka-jmx-exporter`, 302-monitoring 의 `alloy-config`·
 `prometheus-config`·`grafana-datasource` 는 그것을 읽는 차트가 소유한다 — 설정과 파드가 **같은 릴리스**여야 파드 템플릿에
-`checksum/*` 을 심을 수 있기 때문이다(302 는 `helm upgrade` 만으로 롤아웃, 301 브로커는 OnDelete 라 사람이 재기동).
+`checksum/*` 을 심을 수 있기 때문이다(302 는 `helm upgrade` 만으로 롤아웃, 301 브로커는 Argo sync 만으로 RollingUpdate).
 이 차트의 ConfigMap 은 `data-layer-env` 하나이고, 그 값을 바꾸면 읽는 워크로드(다른 릴리스)는 사람이 재기동한다.
 
 301~307 은 오브젝트 이름으로 참조하므로 소유 차트가 바뀌어도 계약(이름·키)은 그대로다.
