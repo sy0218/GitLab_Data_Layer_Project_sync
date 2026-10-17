@@ -754,7 +754,7 @@ kubectl -n data-layer delete pvc -l app.kubernetes.io/name=hadoop
 ### 🔹3. 301-kafka
 - **Kafka(KRaft) 3-Broker + 운영 도구 3종 → hostNetwork + 정적 Local PV**
 - **ArgoCD 관리 → develop merge 후 GitLab CD 가 배포 (`helm install/upgrade` 를 쓰지 않는다)**
-- **RollingUpdate → kafka-2 → 1 → 0 한 대씩, readiness = 클러스터 URP 0 이 게이트** · sync-wave 브로커(0) → schema-registry·exporter(1) → kafka-ui(2) → 토픽 Job(PostSync) (→ `301-kafka/README.md` '롤링 재기동')
+- **RollingUpdate → kafka-2 → 1 → 0 한 대씩, readiness = 클러스터 URP 0 + 쿼럼 Lag ≤ 5 가 게이트** · sync-wave 브로커(0) → schema-registry·exporter(1) → kafka-ui(2) → 토픽 Job(PostSync) (→ `301-kafka/README.md` '롤링 재기동')
 
 ```bash
 # =====================================================
@@ -2401,5 +2401,5 @@ Service → Pod
 - **공용 환경변수 값은 `values.common.yaml` 의 `global.env` 한 곳** → 300 템플릿은 키 이름 그대로 옮겨 담기만 하고 값을 적지 않는다. 값은 따옴표 문자열만, 조립 키·Secret 키는 둘 수 없다 (스키마가 막는다)
 - **설정 ConfigMap 은 그것을 읽는 워크로드 차트가 소유** → 같은 릴리스면 `checksum/*` 어노테이션으로 `helm upgrade` 만으로 롤아웃, 다른 릴리스(300 의 `data-layer-env` 를 읽는 306 등)면 **사람이 재기동**
 - **`argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka`)의 배포 주체는 GitLab CD** → `helm install/upgrade` 를 섞지 않고, 수동은 `argocd app set/sync`. 이미지 태그는 `global.imageTag` 가 아니라 디렉토리 해시(앱 파라미터 — kafka 는 이미지 4종이라 `imageTags.*` 4개)
-- **RollingUpdate StatefulSet(elasticsearch·hadoop·kafka)** 은 CD 의 sync 만으로 한 대씩 재기동된다 → 다음 파드로 넘어가는 기준은 readinessProbe (ES green · HDFS 의 JN 동기화/NN HA/DN 블록 복제 · Kafka 클러스터 URP 0). 시작 전·후 상태는 CD 잡이 검사한다 (`hdfs-green.sh` · `kafka-green.sh`)
+- **RollingUpdate StatefulSet(elasticsearch·hadoop·kafka)** 은 CD 의 sync 만으로 한 대씩 재기동된다 → 다음 파드로 넘어가는 기준은 readinessProbe (ES green · HDFS 의 JN 동기화/NN HA/DN 블록 복제 · Kafka 클러스터 URP 0 + KRaft 쿼럼 Lag). 시작 전·후 상태는 CD 잡이 검사한다 (`hdfs-green.sh` · `kafka-green.sh`)
 - **커밋** → `type(scope): subject`, 한국어 명령형 50자, scope 는 스택 번호 ([COMMIT_CONVENTION.md](COMMIT_CONVENTION.md)). Terraform apply 뒤 tfstate 변경분도 같은 흐름에서 커밋

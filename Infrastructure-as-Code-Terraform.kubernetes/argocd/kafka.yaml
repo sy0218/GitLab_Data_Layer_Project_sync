@@ -1,7 +1,7 @@
 # ===============================================
 # [ArgoCD Application → 301-kafka]
 #   - 자동 sync 없음 → GitLab CD 가 sync 를 트리거한다
-#   - 롤링은 STS RollingUpdate 가 한다 (readiness = URP 0 이어야 다음 브로커)
+#   - 롤링은 STS RollingUpdate 가 한다 (readiness = URP 0 + 쿼럼 따라잡음이어야 다음 브로커)
 #   - 차트 안 순서: 브로커(0) → schema-registry·exporter(1) → kafka-ui(2) → 토픽 Job(PostSync)
 # ===============================================
 apiVersion: argoproj.io/v1alpha1
