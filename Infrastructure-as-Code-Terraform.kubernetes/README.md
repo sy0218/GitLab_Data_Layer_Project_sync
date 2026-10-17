@@ -1420,7 +1420,7 @@ kubectl -n data-layer get cm grafana-datasource \
 - **CNPG 기반 PostgreSQL 클러스터 배포**
   - `Cluster`와 `Database`를 선언하면 **CNPG Operator가 Pod / PVC / 복제 / Failover를 관리**한다.
   - PostgreSQL 인스턴스 2개(`Primary 1 + Replica 1`)를 배치한다.
-  - 외부 접속은 MetalLB VIP `192.168.56.241:5432`를 사용한다.
+  - 외부 접속은 MetalLB VIP `192.168.0.241:5432`를 사용한다.
 
 - **DB 초기화**
   - `postInitApplicationSQL` → Extension / Schema / Table / Hypertable 생성
@@ -2078,7 +2078,7 @@ kubectl -n data-layer port-forward svc/cdc-mysql 13306:3306
 | hostNetwork 포트 | 노드에서 유일해야 한다 → `ss -lnt` 로 설치 전 확인 | 엔지니어 | 포트 충돌로 파드 CrashLoop |
 | 이미지 | `200-harbor` apply 뒤 `build_and_push.sh <TAG>` 27종 전부 (태그 = `global.imageTag`, 303 은 `16.15-<TAG>` · `argocd/` 3차트는 MR CI 가 디렉토리 해시로) | 엔지니어 (0단계 참조) | `ImagePullBackOff` |
 | MinIO `config` 버킷 | 버킷은 `301-minio` hook Job 이 만들고, **설정 시드만** `mc pipe` 로 1회 주입 (`301-minio/README.md` '버킷') | 엔지니어 | 305/307 이 DQ 규칙·스키마를 못 읽는다 |
-| 접속 PC `hosts` | `data-layer-*` 이름 → `192.168.56.240` | 엔지니어 | 브라우저 접속 불가 |
+| 접속 PC `hosts` | `data-layer-*` 이름 → `192.168.0.240` | 엔지니어 | 브라우저 접속 불가 |
 
 > hostNetwork 포트 목록 → Kafka `9092/9093/9094/9404`, Hadoop `8020/9870/8485/8480/8019/9866/9867/9864/2181/2888/3888/7000`, Elasticsearch `9200/9300`, Alloy `12345`, tcp-socket-collector(런타임 DB 값).
 
@@ -2136,8 +2136,8 @@ metallb_chart_version = "0.16.1"        # frrk8s.enabled=false 필수 (L2 만 �
 
 # 102-ingress
 ingress_nginx_chart_version = "4.15.1"
-ingress_vip      = "192.168.56.240"     # values.common.yaml global.ingressVip / Ansible ingress_vip 와 동일
-postgres_vip     = "192.168.56.241"     # 303-postgres values externalIp 와 동일
+ingress_vip      = "192.168.0.240"      # values.common.yaml global.ingressVip / Ansible ingress_vip 와 동일
+postgres_vip     = "192.168.0.241"      # 303-postgres values externalIp 와 동일
 ingress_replicas = 2
 
 # 103-cnpg
@@ -2187,7 +2187,7 @@ harbor_admin_password = "..."           # Ansible buildkit_registry_password 와
 ## 접속 방식
 
 ```text
-브라우저 → VIP 192.168.56.240:80 → ingress-nginx (replica 2) → Host 헤더로 분기 → 각 Service
+브라우저 → VIP 192.168.0.240:80 → ingress-nginx (replica 2) → Host 헤더로 분기 → 각 Service
 ```
 
 | 서비스 | 접속 주소 | 노출 방식 | 스택 (정본) |
@@ -2199,7 +2199,7 @@ harbor_admin_password = "..."           # Ansible buildkit_registry_password 와
 | Grafana | http://data-layer-grafana | Ingress | `302-monitoring` (`global.hosts.grafana`) |
 | Airflow | http://data-layer-airflow | Ingress | `304-airflow` (`global.hosts.airflow`) |
 | Data API | http://data-layer-api | Ingress (`proxy-body-size` 50m · `proxy-read-timeout` 300) | `305-api` (`global.hosts.api`) |
-| PostgreSQL | 192.168.56.241:5432 | **전용 MetalLB VIP** (`-external` LoadBalancer, primary 를 따라간다) | `303-postgres` (`externalIp`, 풀은 `102-ingress`) |
+| PostgreSQL | 192.168.0.241:5432 | **전용 MetalLB VIP** (`-external` LoadBalancer, primary 를 따라간다) | `303-postgres` (`externalIp`, 풀은 `102-ingress`) |
 | Kafka | 노드 IP:9092 | **hostNetwork** (브로커가 광고하는 주소 = 노드 IP, Service 없음) | `301-kafka` (`global.kafka.brokers`) |
 | HDFS | 노드 IP:8020 / Web UI :9870 (ap·s1) | **hostNetwork** | `301-hadoop` (`global.hadoop`) |
 | Elasticsearch | 노드 IP:9200 | **hostNetwork** (+ 내부 ClusterIP) | `301-elasticsearch` |
@@ -2327,7 +2327,7 @@ kubectl -n data-layer get pod -l app=airflow-rsync
 ```text
 사용자
  ↓
-VIP 192.168.56.240:80        ← MetalLB 가 살아 있는 노드로 옮긴다
+VIP 192.168.0.240:80        ← MetalLB 가 살아 있는 노드로 옮긴다
  ↓
 ingress-nginx (replica 2, required podAntiAffinity → 서로 다른 노드)
  ↓  Host 헤더로 분기

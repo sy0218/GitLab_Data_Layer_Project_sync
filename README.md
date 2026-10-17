@@ -250,7 +250,7 @@ data_pipeline
 | 공통 설정 | 관리 포인트 |
 |---|---|
 | **노드 정보** | `ap / s1 / s2` + IP |
-| **Ingress VIP** | `192.168.56.240` |
+| **Ingress VIP** | `192.168.0.240` |
 | **Harbor 주소** | `data-layer-harbor:80` |
 | **이미지 Tag** | `global.imageTag` = `build_and_push.sh <TAG>` |
 | **Local PV 경로** | Ansible 디렉토리 ↔ Helm 경로 일치 |
