@@ -1,19 +1,22 @@
-Elasticsearch 배포 완료 → Release {{ .Release.Name }} / Chart {{ .Chart.Name }}-{{ .Chart.Version }}
+Elasticsearch 배포 완료 → Release {{ .Release.Name }} / Chart {{ .Chart.Name }}-{{ .Chart.Version }} (배포 = Argo CD 앱 elasticsearch)
 
 [구성]
-- StatefulSet : elasticsearch ×{{ len .Values.nodeNames }} (hostNetwork, OnDelete, 힙 {{ .Values.heap }}) → 노드 {{ join " / " .Values.nodeNames }}
+- StatefulSet : elasticsearch ×{{ len .Values.nodeNames }} (hostNetwork, RollingUpdate, 힙 {{ .Values.heap }}) → 노드 {{ join " / " .Values.nodeNames }}
 - PV          : elasticsearch-<노드> ({{ .Values.data.path }}, {{ .Values.data.size }}, {{ .Values.storageClass }}) → PVC data-elasticsearch-N 에 고정
 - Service     : elasticsearch (ClusterIP {{ .Values.ports.http }} HTTP) → transport {{ .Values.ports.transport }} 는 노드 IP 직결
+- 이미지      : elasticsearch:{{ .Values.imageTag }} (data_layer_elasticsearch 디렉토리 해시 — MR CI 가 빌드, Argo 파라미터)
 
 [접속]
 - 클러스터 내부 : http://elasticsearch.{{ .Values.global.namespace }}.svc.cluster.local:{{ .Values.ports.http }} (보안 off, HTTP 평문)
 - 노드 직결     : http://<노드 IP>:{{ .Values.ports.http }}
 
 [확인]
+argocd app get elasticsearch --show-params
 kubectl -n {{ .Values.global.namespace }} get pod,pv,pvc -l app.kubernetes.io/name=elasticsearch -o wide
 curl -s '{{ include "elasticsearch.nodeIp" (dict "root" . "name" (index .Values.nodeNames 0)) }}:{{ .Values.ports.http }}/_cluster/health?pretty'   # status green, number_of_nodes {{ len .Values.nodeNames }}
 
 [주의]
-- updateStrategy OnDelete → 설정·이미지 변경 후 파드를 한 대씩 지우며 green 을 확인한다
+- 변경은 MR → merge → CD 가 반영한다 (helm install/upgrade/uninstall 을 섞지 않는다)
+- RollingUpdate → 큰 번호부터 한 대씩, 새 파드가 green 을 만들어야 다음 파드로 (시작 전 green 은 CD 잡이 확인)
 - 노드가 죽으면 그 파드는 옮겨 가지 않는다 → 남은 2대가 replica 로 서비스를 잇는다 (README '노드 장애')
-- helm uninstall 은 PVC 를 남긴다 → 재설치 전 PVC 삭제 (PV Retain 이라 디스크 데이터는 그대로)
+- Argo 앱을 지워도 PV·StorageClass(Delete=false)와 PVC(StatefulSet 소유)가 남아 다시 sync 하면 같은 디스크에 붙는다
