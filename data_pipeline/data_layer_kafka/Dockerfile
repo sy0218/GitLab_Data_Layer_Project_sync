@@ -10,7 +10,7 @@ ARG JMX_EXPORTER_VERSION=1.0.1
 
 # JMX Agent 설치를 위해 root 사용
 # 설치 후 다시 appuser로 실행
-USER root
+USER 0
 
 # JMX Prometheus Java Agent 설치
 # Broker JVM 내부에서 JMX Metric을 Prometheus 형식으로 노출
@@ -20,4 +20,4 @@ ADD https://repo1.maven.org/maven2/io/prometheus/jmx/jmx_prometheus_javaagent/${
 # appuser가 Agent JAR을 읽을 수 있도록 권한 설정
 RUN chmod 0644 /opt/jmx/jmx_prometheus_javaagent.jar
 
-USER appuser
+USER 1000:1000
