@@ -21,3 +21,5 @@ ADD https://repo1.maven.org/maven2/io/prometheus/jmx/jmx_prometheus_javaagent/${
 RUN chmod 0644 /opt/jmx/jmx_prometheus_javaagent.jar
 
 USER 1000:1000
+
+# 롤링 배포 검증 (2026-10-17) — 이미지 태그(디렉토리 해시) 갱신용
