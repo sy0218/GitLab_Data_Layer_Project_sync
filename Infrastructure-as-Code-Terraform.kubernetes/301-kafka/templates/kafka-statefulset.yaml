@@ -6,7 +6,7 @@
 # - StatefulSet ordinal을 Broker ID로 사용
 # - Broker별 Local PV로 데이터/메타데이터를 고정
 # - podAntiAffinity로 Node당 Broker 1개 배치
-# - RollingUpdate + readiness(URP 0) → 한 대씩 자동 롤링
+# - RollingUpdate + readiness(URP 0 + 쿼럼 따라잡음) → 한 대씩 자동 롤링
 # ===============================================
 
 apiVersion: apps/v1
@@ -32,7 +32,7 @@ spec:
   podManagementPolicy: Parallel
 
   # 한 대씩 자동 롤링 (큰 번호부터)
-  # → 다음 브로커로 넘어가는 기준 = 새 파드의 Ready (readinessProbe 가 URP 0 을 요구)
+  # → 다음 브로커로 넘어가는 기준 = 새 파드의 Ready (readinessProbe 가 URP 0 + 쿼럼 Lag 를 요구)
   updateStrategy:
     type: RollingUpdate
 
@@ -182,9 +182,9 @@ spec:
           resources:
             {{- toYaml .Values.kafka.resources | nindent 12 }}
 
-          # 다음 브로커로 넘어가는 기준 = 클러스터 URP 0 (README '롤링 재기동' 의 수동 확인을 프로브로 옮긴 것)
-          #   - CLI 가 실패해도 출력은 비어 있다 → || exit 1 이 없으면 실패를 URP 0 으로 착각한다
-          #   - 첫 Ready 뒤에는 포트만 본다 (/tmp/seen-ready) → CLI JVM 은 기동 직후에만 뜬다
+          # 다음 브로커로 넘어가는 기준 = ① 클러스터 URP 0 + ② (겸용 노드) 내 노드가 쿼럼을 따라잡음
+          # - CLI 가 실패해도 출력은 비어 있다 → || exit 1 이 없으면 실패를 통과로 착각한다
+          # - 최초 Ready 이후에는 포트만 본다 (/tmp/seen-ready) → CLI JVM 은 기동 직후에만 뜬다
           readinessProbe:
             exec:
               command:
@@ -195,13 +195,28 @@ spec:
                     exec 3<>/dev/tcp/127.0.0.1/{{ .Values.global.kafka.ports.client }}
                     exit
                   fi
-                  URP=$(KAFKA_HEAP_OPTS=-Xmx128m timeout 20 /opt/kafka/bin/kafka-topics.sh \
+
+                  # ① 데이터 — 클러스터 URP 0 (재기동한 브로커가 모든 ISR 에 복귀)
+                  URP=$(KAFKA_HEAP_OPTS=-Xmx128m timeout 12 /opt/kafka/bin/kafka-topics.sh \
                         --bootstrap-server 127.0.0.1:{{ .Values.global.kafka.ports.client }} \
                         --describe --under-replicated-partitions) || exit 1
                   [ -z "$URP" ] || exit 1
+
+                  # ② 컨트롤러 — 겸용 노드만 (브로커 전용은 투표자가 아니다)
+                  #    내 행이 Leader/Follower + Lag ≤ 5 (리더가 0.5초마다 NoOp 을 써서 0 으로 못 박으면 괜히 늦어진다)
+                  ORD="${POD_NAME##*-}"
+                  if [ "$ORD" -lt "$CONTROLLERS" ]; then
+                    Q=$(KAFKA_HEAP_OPTS=-Xmx128m timeout 12 /opt/kafka/bin/kafka-metadata-quorum.sh \
+                        --bootstrap-server 127.0.0.1:{{ .Values.global.kafka.ports.client }} \
+                        describe --replication) || exit 1
+                    echo "$Q" | awk -v id="$ORD" \
+                      '$1 == id && ($7 == "Leader" || $7 == "Follower") && $4 <= 5 { ok = 1 } END { exit !ok }' || exit 1
+                  fi
+
                   touch /tmp/seen-ready
+
             periodSeconds: 10
-            # CLI JVM 기동 + 조회 — exec 기본 1초로는 못 버틴다 (안쪽 timeout 20 < 30)
+            # CLI JVM 2개(각 약 1초) — 안쪽 timeout 합(12 + 12) < 30 을 지킨다
             timeoutSeconds: 30
             failureThreshold: 3
 
