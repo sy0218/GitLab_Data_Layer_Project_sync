@@ -331,7 +331,7 @@ ansible-playbook --syntax-check k8s_ansible.yml
 # Terraform / Helm 검증
 cd /project/Infrastructure-as-Code-Terraform.kubernetes
 terraform -chdir=100-base validate
-helm lint 301-kafka -f values.common.yaml
+helm lint 301-minio -f values.common.yaml   # argocd/ 등록 차트(301-elasticsearch·hadoop·kafka)는 이미지 해시를 넣어야 한다 → 각 README
 ```
 
 ---
