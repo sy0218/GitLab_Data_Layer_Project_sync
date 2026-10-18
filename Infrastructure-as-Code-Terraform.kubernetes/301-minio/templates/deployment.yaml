@@ -97,13 +97,16 @@ spec:
               cpu: "10m"
               memory: "64Mi"
 
-          # S3 API 요청 처리 가능 여부 확인
+          # /minio/health/ready 는 초기화 전에도 200 → 게이트로 부적합
+          # /minio/health/cluster 는 쓰기 쿼럼이 준비돼야 200 → S3 사용 가능 기준
+          # MinIO가 최대 10초 후 503을 반환하므로 timeout은 10초보다 길게 설정
           readinessProbe:
             httpGet:
-              path: /minio/health/ready
+              path: /minio/health/cluster
               port: api
             initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 12
             failureThreshold: 6
 
           # 프로세스 정상 동작 여부 확인
