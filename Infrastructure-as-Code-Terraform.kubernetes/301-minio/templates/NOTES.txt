@@ -1,0 +1,20 @@
+MinIO 배포 완료 → Release {{ .Release.Name }} / Chart {{ .Chart.Name }}-{{ .Chart.Version }}
+
+[구성]
+- Deployment : minio (단일 인스턴스, Recreate)
+- PVC        : minio-data ({{ .Values.storage.size }}, {{ .Values.storage.storageClass }})
+- Service    : minio ({{ .Values.ports.api }} S3 API)
+- Job        : minio-buckets (post-install/upgrade hook → 버킷{{ range $k, $n := .Values.global.minioBuckets }} {{ $n }}{{ with index $.Values.expireDays $k }}[ILM {{ . }}일]{{ end }}{{ end }})
+
+[접속]
+- 클러스터 내부 전용
+- S3 API: http://minio.{{ .Values.global.namespace }}.svc.cluster.local:{{ .Values.ports.api }}
+
+[확인]
+kubectl -n {{ .Values.global.namespace }} get pod,pvc,svc -l app=minio -o wide
+kubectl -n {{ .Values.global.namespace }} logs job/minio-buckets     # 실패했을 때만 남아 있다(성공하면 삭제)
+
+[주의]
+- Node 장애 시 자동 재기동은 Longhorn nodeDownPodDeletionPolicy 설정 필요
+- 버킷은 Job 이 만들지만 config 의 설정 시드는 README '버킷' 의 mc pipe(한 번)
+- helm uninstall 시 PVC 삭제 → MinIO 데이터도 삭제될 수 있음
