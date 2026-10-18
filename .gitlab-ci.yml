@@ -143,9 +143,10 @@ include:
   # ------------------------------------
   # [Data Store]
   # ------------------------------------
-  - local: '.gitlab/ci/elasticsearch.yml' # 엘라스틱서치 CI
-  - local: '.gitlab/ci/hadoop.yml'        # 하둡 CI
-  - local: '.gitlab/ci/kafka.yml'         # 카프카 CI
+  - local: '.gitlab/ci/elasticsearch.yml' # elasticsearch CI
+  - local: '.gitlab/ci/hadoop.yml'        # hadoop        CI
+  - local: '.gitlab/ci/kafka.yml'         # kafka         CI
+  - local: '.gitlab/ci/minio.yml'         # minio         CI
 
   # ------------------------------------
   # [Data Pipeline]
@@ -160,9 +161,10 @@ include:
   # ------------------------------------
   # [Data Store]
   # ------------------------------------
-  - local: '.gitlab/cd/elasticsearch.yml' # 엘라스틱서치 deploy
-  - local: '.gitlab/cd/hadoop.yml'        # 하둡 deploy
-  - local: '.gitlab/cd/kafka.yml'         # 카프카 deploy
+  - local: '.gitlab/cd/elasticsearch.yml' # elasticsearch deploy
+  - local: '.gitlab/cd/hadoop.yml'        # hadoop        deploy
+  - local: '.gitlab/cd/kafka.yml'         # kafka         deploy
+  - local: '.gitlab/cd/minio.yml'         # minio         deploy
 
   # ------------------------------------
   # [공통]
