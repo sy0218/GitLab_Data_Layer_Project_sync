@@ -1,0 +1,32 @@
+# ===============================================
+# [ArgoCD Application → 301-minio]
+# - 자동 Sync 없음 → GitLab CD가 Sync 실행
+# - 단일 MinIO → Recreate 방식, Ready 상태를 배포 기준으로 사용
+# - 차트 배포 순서: PVC·Service → Deployment → 버킷 생성 Job
+# ===============================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: minio
+  namespace: argocd
+  annotations:
+    # App 배포 순서 (App-of-Apps에서 사용)
+    argocd.argoproj.io/sync-wave: "1"
+
+spec:
+  project: default
+
+  source:
+    repoURL: https://gitlab.com/sw444149/data_layer_project.git
+    targetRevision: develop
+    path: Infrastructure-as-Code-Terraform.kubernetes/301-minio
+
+    # imageTag는 GitLab CD가 배포 시 주입
+    helm:
+      releaseName: minio
+      valueFiles:
+        - ../values.common.yaml
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: data-layer
