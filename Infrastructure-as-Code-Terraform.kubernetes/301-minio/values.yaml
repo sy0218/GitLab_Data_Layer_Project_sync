@@ -34,3 +34,8 @@ tolerationSeconds: 60
 
 expireDays:
   airflowLogs: 30    # Airflow Task 로그: 30일 후 자동 삭제
+
+
+# MinIO 이미지 태그(imageTag)는 여기 두지 않는다
+# → CD 가 ArgoCD 앱 파라미터로 넣는다: --helm-set-string imageTag=<data_layer_minio 디렉토리 해시>
+# → 직접 helm 을 쓸 때도: --set-string imageTag=$(sh .gitlab/scripts/dir-hash.sh data_pipeline/data_layer_minio)

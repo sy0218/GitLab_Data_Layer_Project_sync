@@ -52,7 +52,7 @@ spec:
         - name: buckets
 
           # MinIO와 동일한 이미지 사용 (mc 포함)
-          image: {{ .Values.global.harborRegistry }}/data-layer/minio:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/minio:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           command:

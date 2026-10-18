@@ -4,12 +4,12 @@
   "description": "이 차트가 실제로 참조하는 키만 required 로 선언한다(values.common.yaml 을 -f 로 주지 않으면 렌더 전에 실패). global 에는 다른 차트용 키도 함께 들어오므로 additionalProperties 를 막지 않는다.",
   "type": "object",
   "additionalProperties": true,
-  "required": ["global", "ports", "storage", "tolerationSeconds", "expireDays"],
+  "required": ["global", "ports", "storage", "tolerationSeconds", "expireDays", "imageTag"],
   "properties": {
     "global": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["namespace", "harborRegistry", "imageTag", "minioBuckets"],
+      "required": ["namespace", "harborRegistry", "minioBuckets"],
       "properties": {
         "namespace": {
           "type": "string",
@@ -21,11 +21,6 @@
           "type": "string",
           "description": "스킴 없는 레지스트리 주소",
           "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?(:[0-9]+)?$"
-        },
-        "imageTag": {
-          "type": "string",
-          "description": "공용 이미지 태그 — build_and_push.sh 에 준 태그와 같아야 한다",
-          "minLength": 1
         },
         "minioBuckets": {
           "type": "object",
@@ -65,6 +60,11 @@
       "type": "object",
       "description": "버킷별 ILM 만료 일수 — 키는 global.minioBuckets 의 키(없는 키면 렌더가 실패). 로그처럼 계속 쌓이는 버킷만 두고, 빼면 Job 이 ILM 을 걷어낸다",
       "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
+    "imageTag": {
+      "type": "string",
+      "description": "MinIO 전용 이미지 태그 — values.yaml 에 두지 않는다. CD 가 ArgoCD 파라미터(--helm-set-string)로 data_pipeline/data_layer_minio 디렉토리 해시 12자리(.gitlab/scripts/dir-hash.sh)를 넣는다",
+      "pattern": "^[0-9a-f]{12}$"
     }
   }
 }
