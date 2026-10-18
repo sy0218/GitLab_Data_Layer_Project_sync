@@ -13,6 +13,12 @@ kind: PersistentVolumeClaim
 metadata:
   name: minio-data
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    # Argo sync wave: PVC·Service(0) → Deployment(1) → 버킷 Job(PostSync)
+    # → longhorn SC 는 Immediate 라 PVC 혼자 Bound(Healthy) 된다
+    argocd.argoproj.io/sync-wave: "0"
+    # Argo 앱을 지워도 남긴다 → STS 차트와 달리 이 PVC 는 템플릿이라 Argo 가 지울 수 있고, longhorn 은 reclaim Delete
+    argocd.argoproj.io/sync-options: Delete=false
   labels:
     app: minio
     app.kubernetes.io/name: minio

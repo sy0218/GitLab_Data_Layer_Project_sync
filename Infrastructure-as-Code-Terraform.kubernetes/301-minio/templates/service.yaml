@@ -8,6 +8,9 @@ kind: Service
 metadata:
   name: minio
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    # 파드가 필요 없는 오브젝트라 PVC 와 함께 먼저
+    argocd.argoproj.io/sync-wave: "0"
   labels:
     app: minio
     app.kubernetes.io/name: minio

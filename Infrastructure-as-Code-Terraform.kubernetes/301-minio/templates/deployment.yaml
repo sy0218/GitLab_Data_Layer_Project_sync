@@ -13,6 +13,9 @@ kind: Deployment
 metadata:
   name: minio
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    # PVC 가 Bound 된 뒤
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     app: minio
     app.kubernetes.io/name: minio
