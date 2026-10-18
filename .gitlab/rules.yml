@@ -42,6 +42,11 @@
     - data_pipeline/data_layer_kafka_ui/**/*
     - data_pipeline/data_layer_kafka_exporter/**/*
     - Infrastructure-as-Code-Terraform.kubernetes/301-kafka/**/*
+  
+  # MinIO 관련 소스
+  minio: &changes-minio
+    - data_pipeline/data_layer_minio/**/*
+    - Infrastructure-as-Code-Terraform.kubernetes/301-minio/**/*
 
 # ----------------------------------------------------------------
 # CI (feature → develop PR)
@@ -71,6 +76,11 @@
     - if: *if-mr-develop
       changes: *changes-kafka
 
+.rules:minio:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-minio
+
 # ----------------------------------------------------------------
 # CD (develop Merge)
 #   - 변경된 컴포넌트만 CD → 이미지 승격 / 배포
@@ -89,6 +99,11 @@
   rules:
     - if: *if-mg-develop
       changes: *changes-kafka
+
+.rules:minio:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-minio
 
 # ----------------------------------------------------------------
 # CD (develop Merge)
