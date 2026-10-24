@@ -1,0 +1,23 @@
+# ===================================================
+# [301-rustfs]
+#
+# RustFS 3노드 EC 2+1 구성 → 클러스터 내부 전용 S3 스토리지
+#
+# [설계]
+# - 정적 local PV: 파드와 노드의 스토리지를 고정한다.
+# - EC 2+1: 데이터 2조각 + 복구용 1조각으로 노드 1대 장애를 허용한다.
+# - Headless Service: 노드 간 통신에 DNS를 사용한다.
+# - 용도: 설정 / 스키마 및 Airflow 로그 저장 (Iceberg 데이터는 HDFS 사용)
+#
+# [의존성]
+# - 300-data-layer-base: 공용 Secret 및 S3 자격증명
+# - 각 노드: /data/rustfs 디렉터리 사전 생성 필요
+# - Harbor: RustFS + mc 이미지 사전 등록 필요
+# ===================================================
+apiVersion: v2
+name: rustfs
+description: "RustFS 3노드 EC 2+1 → 정적 local PV 기반 오브젝트 스토리지"
+type: application
+
+# 차트 버전 (변경 시 명시적으로 증가)
+version: 0.1.0

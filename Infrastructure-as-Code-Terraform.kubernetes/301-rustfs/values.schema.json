@@ -1,0 +1,193 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "rustfs values",
+  "description": "이 차트가 실제로 참조하는 키만 required 로 선언한다(values.common.yaml 을 -f 로 주지 않으면 렌더 전에 실패). global 에는 다른 차트용 키도 함께 들어오므로 additionalProperties 를 막지 않는다.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "global",
+    "nodeNames",
+    "ports",
+    "storageClass",
+    "data",
+    "storageClassStandard",
+    "resources",
+    "expireDays",
+    "imageTag"
+  ],
+  "properties": {
+    "global": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "namespace",
+        "harborRegistry",
+        "nodes",
+        "objstore"
+      ],
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "RFC 1123 라벨 — 소유자는 300-data-layer-base",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        },
+        "harborRegistry": {
+          "type": "string",
+          "description": "스킴 없는 레지스트리 주소",
+          "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?(:[0-9]+)?$"
+        },
+        "nodes": {
+          "type": "array",
+          "description": "클러스터 노드 표 — nodeNames 가 여기 있는 이름인지 렌더 때 확인한다",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+              }
+            }
+          }
+        },
+        "objstore": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "endpoint",
+            "buckets"
+          ],
+          "properties": {
+            "endpoint": {
+              "type": "string",
+              "description": "이 차트의 Service 주소와 같아야 한다(다르면 소비자가 엉뚱한 곳을 본다)",
+              "pattern": "^https?://.+"
+            },
+            "buckets": {
+              "type": "object",
+              "description": "버킷 Job 이 전부 만드는 버킷 — 키는 역할(config·airflowLogs), 값은 이름",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "string",
+                "description": "S3 버킷 이름 중 이 저장소 규칙 — 소문자/숫자/하이픈 3~63자, 점 금지",
+                "pattern": "^[a-z0-9][-a-z0-9]{1,61}[a-z0-9]$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "nodeNames": {
+      "type": "array",
+      "description": "rustfs-N ↔ nodeNames[N] 고정표 = EC 드라이브 3개. RustFS 는 풀 단위로만 늘어나 개수를 바꾸면 기존 데이터와 맞지 않는다(증설은 새 풀 설계)",
+      "minItems": 3,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+      }
+    },
+    "ports": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "api"
+      ],
+      "properties": {
+        "api": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    "storageClass": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "size"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "노드 로컬 디렉토리 — Ansible group_vars/rustfs.yml 의 rustfs_data_dir 와 같아야 한다",
+          "pattern": "^/"
+        },
+        "size": {
+          "type": "string",
+          "pattern": "^[0-9]+(Ei|Pi|Ti|Gi|Mi|Ki)$"
+        }
+      }
+    },
+    "storageClassStandard": {
+      "type": "string",
+      "description": "RUSTFS_STORAGE_CLASS_STANDARD — 드라이브 3개면 EC:1(데이터 2 + 복구 1). parity 는 드라이브 수의 절반 이하",
+      "pattern": "^EC:[0-9]+$"
+    },
+    "resources": {
+      "type": "object",
+      "description": "requests + limits.memory — limits 는 저장소 규약의 예외(values.yaml 주석 참고)",
+      "additionalProperties": false,
+      "required": [
+        "requests",
+        "limits"
+      ],
+      "properties": {
+        "requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cpu",
+            "memory"
+          ],
+          "properties": {
+            "cpu": {
+              "type": "string",
+              "pattern": "^[0-9]+(m)?$"
+            },
+            "memory": {
+              "type": "string",
+              "pattern": "^[0-9]+(Ei|Pi|Ti|Gi|Mi|Ki)$"
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "memory"
+          ],
+          "properties": {
+            "memory": {
+              "type": "string",
+              "pattern": "^[0-9]+(Ei|Pi|Ti|Gi|Mi|Ki)$"
+            }
+          }
+        }
+      }
+    },
+    "expireDays": {
+      "type": "object",
+      "description": "버킷별 ILM 만료 일수 — 키는 global.objstore.buckets 의 키(없는 키면 렌더가 실패). 로그처럼 계속 쌓이는 버킷만 두고, 빼면 Job 이 만료 규칙을 걷어낸다",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "imageTag": {
+      "type": "string",
+      "description": "RustFS 전용 이미지 태그 — values.yaml 에 두지 않는다. CD 가 ArgoCD 파라미터(--helm-set-string)로 data_pipeline/data_layer_rustfs 디렉토리 해시 12자리(.gitlab/scripts/dir-hash.sh)를 넣는다",
+      "pattern": "^[0-9a-f]{12}$"
+    }
+  }
+}
