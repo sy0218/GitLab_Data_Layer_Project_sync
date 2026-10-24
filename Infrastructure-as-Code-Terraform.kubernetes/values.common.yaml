@@ -166,19 +166,18 @@ global:
 
 
   # ---------------------------------------------------
-  # MinIO (301-minio → 클러스터 내부 전용 ClusterIP)
+  # Object Storage (301-rustfs → ClusterIP)
   # ---------------------------------------------------
-  # S3 Endpoint = 301-minio 의 Service `minio` FQDN + ports.api. 소비자가 전부 파드라 Service DNS 로 충분하다.
-  # 소형 오브젝트(설정·스키마 config, Airflow 태스크 로그 airflow-logs)만 — Iceberg 데이터 파일은 301-hadoop HDFS(global.hadoop.nameservice)로 간다.
-  # 이름/포트는 301-minio 차트(templates/service.yaml · values.yaml ports.api)와 같은 커밋 규칙이다.
-  minioEndpoint: "http://minio.data-layer.svc.cluster.local:9000"
+  # 객체 저장소
+  # 설정 / 스키마와 Airflow 로그만 저장하며, Iceberg 데이터는 HDFS에 저장한다.
+  objstore:
+    # 클러스터 내부 파드가 사용하는 S3 API Endpoint
+    endpoint: "http://minio.data-layer.svc.cluster.local:9000"
 
-  # 버킷 이름 → 소비자가 셋(300 CDM_OBJSTORE_BUCKET / 304 태스크 로그 s3://<airflowLogs> · 301-minio hook Job 이 전부를 생성)이라 global 이다.
-  # 키(config/airflowLogs)는 301-minio values expireDays 의 키와 같다(ILM 만료는 그 차트만의 노브라 여기 없다).
-  # 이름을 바꾸면 Job 은 새 버킷을 만들 뿐 옛 버킷/내용물은 옮기지 않는다(config 시드는 301-minio README '버킷').
-  minioBuckets:
-    config: "config"
-    airflowLogs: "airflow-logs"
+    # 공통 버킷 → 300/301/304에서 동일하게 사용
+    buckets:
+      config: "config"
+      airflowLogs: "airflow-logs"
 
 
   # ---------------------------------------------------
@@ -297,9 +296,11 @@ global:
   # 300-data-layer-base가 Kubernetes Secret으로 생성
   # 운영 환경에서는 SealedSecrets / SOPS 사용
   secrets:
-    # MinIO
-    minioUser: "data_layer"
-    minioPassword: "data_layer123!"
+    
+    # Object Storage
+    # 301-rustfs 의 루트 자격증명이자 클라이언트 자격증명(RustFS 규칙: 접근 키 3자·비밀 키 8자 이상)
+    objstoreAccessKey: "data_layer"
+    objstoreSecretKey: "data_layer123!"
 
     # PostgreSQL
     postgresUser: "data_layer"
