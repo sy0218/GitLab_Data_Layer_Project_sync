@@ -19,7 +19,7 @@
 |---|---|---|---|
 | `100 ~ 200` | `Storage` / `LoadBalancer` / `Ingress` / 커스텀 `Operator` / `Argo CD` / `Harbor` | **`Terraform`** | 플랫폼 기반을 구성하고 버전/설정을 고정 |
 | `300 이후` | `Data Pipeline` 애플리케이션 | **`Helm`** | 애플리케이션을 패키징하고 지속적으로 배포/업데이트 |
-| `argocd/` 에 등록된 차트 | 현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` | **`Argo CD`** + GitLab CD | `develop` merge 커밋을 그대로 클러스터에 반영 (이미지 태그 주입 · 롤링 완료 대기) |
+| `argocd/` 에 등록된 차트 | 현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` | **`Argo CD`** + GitLab CD | `develop` merge 커밋을 그대로 클러스터에 반영 (이미지 태그 주입 · 롤링 완료 대기) |
 
 ---
 
@@ -82,7 +82,7 @@ Infrastructure-as-Code-Terraform.kubernetes/
 ├── 301-elasticsearch/      # Elasticsearch 3노드 (hostNetwork + Local PV) ← ArgoCD 관리
 ├── 301-hadoop/             # HDFS HA (ZooKeeper, JournalNode, NameNode+ZKFC, DataNode) ← ArgoCD 관리
 ├── 301-kafka/              # Kafka(KRaft) 클러스터 및 운영 도구 (Schema Registry, UI, Exporter) ← ArgoCD 관리
-├── 301-neo4j/              # 그래프 DB (Neo4j Community 단일 인스턴스 + Longhorn PVC)
+├── 301-neo4j/              # 그래프 DB (Neo4j Community 단일 인스턴스 + Longhorn PVC) ← ArgoCD 관리
 ├── 301-rustfs/             # 내부 전용 S3 (RustFS 3노드 EC 2+1 + Local PV) ← ArgoCD 관리
 ├── 302-monitoring/         # 모니터링 스택 (Alloy, Prometheus, Grafana)
 ├── 303-postgres/           # PostgreSQL 클러스터 구성 (CNPG, 2인스턴스)
@@ -146,7 +146,7 @@ docker login data-layer-harbor:80           # 사전: /etc/docker/daemon.json �
 - 모든 워크로드는 `data-layer-harbor:80/data-layer/<name>:<tag>` 를 pull 한다
 - 여기서 쓴 태그를 `values.common.yaml` 의 `global.imageTag` 에 **그대로** 넣는다
   (예외: `303-postgres/values.yaml` 의 `imageTag` 는 `16.15-<tag>` 형식 → CNPG 가 태그에서 PG 버전을 읽는다. `build_and_push.sh 16.15-<tag> postgres` 로 따로 push)
-  (예외: `argocd/` 등록 차트(`301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs`)는 MR CI 가 소스 디렉토리 해시를 태그로 push 하고 CD 가 ArgoCD 파라미터로 넣는다 → `104-argocd` 'CD 흐름')
+  (예외: `argocd/` 등록 차트(`301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j`)는 MR CI 가 소스 디렉토리 해시를 태그로 push 하고 CD 가 ArgoCD 파라미터로 넣는다 → `104-argocd` 'CD 흐름')
 - `[주의]` `imagePullPolicy: IfNotPresent` 라서 **태그 재사용 금지**
 
 ---
@@ -156,7 +156,7 @@ docker login data-layer-harbor:80           # 사전: /etc/docker/daemon.json �
 **번호 순서대로** 배포합니다. 
 - 플랫폼(`100~200`)은 → `Terraform`
 - 데이터 레이어 워크로드(`300 이후`)는 → `Helm`
-- 그중 `argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs`)는 → `ArgoCD` (develop merge 후 GitLab CD 가 sync)
+- 그중 `argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j`)는 → `ArgoCD` (develop merge 후 GitLab CD 가 sync)
 
 ```bash
 # Terraform 스택
@@ -321,12 +321,12 @@ kubectl get crd | grep cnpg.io
 feature → MR(develop)
   CI  : helm lint/template → 이미지 빌드 → Harbor push  <name>:<디렉토리 해시 12자리>   (이미 있으면 생략)
 merge → develop
-  CD  : 사전 상태 확인 (ES = green / HDFS = hdfs-green.sh / Kafka = kafka-green.sh / RustFS = rustfs-green.sh)
+  CD  : 사전 상태 확인 (ES = green / HDFS = hdfs-green.sh / Kafka = kafka-green.sh / RustFS = rustfs-green.sh / Neo4j = 없음)
         → Harbor 에 <해시> 태그 존재 확인              (없으면 중단 — 이미지가 여럿이면 전부)
         → argocd app set  <앱> --helm-set-string imageTag=<해시>   (kafka = imageTags.* 4개)
         → argocd app sync <앱> --revision <merge SHA>   (develop 이 앞서가도 검증한 커밋만)
-        → argocd app wait <앱> --health                 (STS 롤링 완료까지)
-        → 사후 상태 확인 (HDFS = hdfs-green.sh / Kafka = kafka-green.sh / RustFS = rustfs-green.sh)
+        → argocd app wait <앱> --health                 (STS 롤링 완료까지 · Neo4j 는 readiness 의 첫 쿼리 성공까지)
+        → 사후 상태 확인 (HDFS = hdfs-green.sh / Kafka = kafka-green.sh / RustFS = rustfs-green.sh / Neo4j = 없음 — wait 가 곧 확인)
 ```
 
 | Application | 차트 | 이미지 소스 (태그 = 디렉토리 해시) | CD 잡 |
@@ -335,6 +335,7 @@ merge → develop
 | `hadoop` | `301-hadoop` | `data_pipeline/data_layer_hadoop` | `.gitlab/cd/hadoop.yml` |
 | `kafka` | `301-kafka` | `data_pipeline/data_layer_kafka{,_schema_registry,_ui,_exporter}` (4종 — 표는 `.gitlab/ci/kafka.yml` 의 `.kafka:images`) | `.gitlab/cd/kafka.yml` |
 | `rustfs` | `301-rustfs` | `data_pipeline/data_layer_rustfs` (RustFS 1.0.3 + `mc`) | `.gitlab/cd/rustfs.yml` |
+| `neo4j` | `301-neo4j` | `data_pipeline/data_layer_neo4j` (`neo4j:5.26.30-community` FROM 한 줄) | `.gitlab/cd/neo4j.yml` |
 
 > 태그 = 소스 디렉토리 해시 → **내용이 같으면 태그도 같다** → 재빌드도, 롤링도 일어나지 않는다. `resource_group` 으로 같은 앱의 배포는 한 번에 하나.
 > sync 타임아웃 = `ARGOCD_WAIT_TIMEOUT` → helm hook 은 Argo 에서 PostSync 훅이 되어 모든 리소스 Healthy 뒤에 돈다 → 훅이 있는 앱(`301-hadoop` 의 `hadoop-dirs` · `301-kafka` 의 `kafka-topics` · `301-rustfs` 의 `rustfs-buckets`)은 sync 가 롤링 전체를 기다린다.
@@ -356,9 +357,11 @@ kubectl apply -f argocd/elasticsearch.yaml
 kubectl apply -f argocd/hadoop.yaml
 kubectl apply -f argocd/kafka.yaml
 kubectl apply -f argocd/rustfs.yaml
+kubectl apply -f argocd/neo4j.yaml
 → imageTag 가 없어 첫 렌더는 실패(ComparisonError)가 정상 → 첫 CD 잡이 넣는다
 → CD 잡이 앱을 찾아야 하므로 그 차트의 첫 MR 을 merge 하기 **전에** 등록한다
 → 클러스터에 아직 없는 앱(kafka · rustfs 처음)은 CD 의 사전 상태 확인이 실패한다 → 첫 설치만 MR 단계에서 손으로 1회 (301-kafka/README.md '첫 설치')
+→ 사전 확인이 없는 neo4j 는 등록만 돼 있으면 merge CD 가 설치까지 하지만, 첫 기동 문제를 merge 전에 보려고 같은 절차로 손으로 설치했다
 
 [검증]
 # 1. 컴포넌트 Running (server / repo-server / application-controller / applicationset-controller / redis)
@@ -372,6 +375,7 @@ argocd app get elasticsearch --show-params
 argocd app get hadoop --show-params
 argocd app get kafka --show-params
 argocd app get rustfs --show-params
+argocd app get neo4j --show-params
 ```
 
 - `[주의]` **`argocd/*.yaml` 을 다시 `kubectl apply` 해도 CD 가 넣은 파라미터는 남는다** (파일에 없는 필드는 안 건드림) → 지워지는 건 앱을 지웠다 다시 만들거나 `kubectl replace` 할 때 → 렌더 실패 → 해당 앱의 최근 deploy 잡 **Retry** 로 복구
@@ -1232,9 +1236,9 @@ ss -lnt | grep -E ':(9200|9300)$'
 ---
 
 ### 🔹6. 301-neo4j (Graph DB)
-- **Neo4j 단일 인스턴스(Community)**
-- **Deployment(Recreate) + Longhorn RWO PVC**
-- **장애 시 Pod 재스케줄 + Longhorn 볼륨 재연결**
+- **Neo4j 단일 인스턴스(Community) → 307 graph 컨슈머의 적재 대상**
+- **ArgoCD 관리 → develop merge 후 GitLab CD 가 배포 (`helm install/upgrade` 를 쓰지 않는다)**
+- **Deployment(Recreate) + Longhorn RWO PVC** → 장애 시 파드가 다른 노드에서 같은 볼륨을 붙여 재기동 (→ `301-neo4j/README.md` · `RUNBOOK.md`)
 
 ```bash
 # =====================================================
@@ -1242,67 +1246,66 @@ ss -lnt | grep -E ':(9200|9300)$'
 # =====================================================
 
 # 1. Longhorn 준비
-# → StorageClass longhorn
+# → StorageClass longhorn (Immediate — sync-wave 0 의 PVC 가 파드 없이 Bound 된다)
 # → 3노드 Instance Manager Ready
-# → Local PV가 아니므로 노드 디렉토리 생성 불필요
+# → Local PV 가 아니므로 노드 디렉토리 생성 불필요
 
 # 2. Harbor 이미지 준비
-# → neo4j 이미지 빌드 및 Push
-# → build_and_push.sh <TAG> neo4j
+# → MR CI 가 data_layer_neo4j 디렉토리 해시(12자리)를 태그로 빌드/Push (neo4j:5.26.30-community)
+# → global.imageTag 를 쓰지 않는다 (imageTag 는 ArgoCD 앱 파라미터)
 
 # 3. 300-data-layer-base 선행 배포
-# → Neo4j 계정은 Secret에서 주입
-# → 사용자명은 neo4j 고정
-# → NEO4J_AUTH로 조립
+# → Neo4j 계정은 공용 Secret 의 PLATFORM_NEO4J_USER/PASSWORD (사용자명 neo4j 고정 → NEO4J_AUTH 로 조립)
+# → 300 이 같은 계정과 PLATFORM_NEO4J_URI 를 307 graph 컨슈머에 제공
 
-# 4. 접속 주소
-# → ClusterIP Service의 내부 DNS 사용
-# → 300에서 PLATFORM_NEO4J_URI로 제공
-# → 307 Graph Consumer가 사용
+# 4. 104-argocd 설치 + argocd/neo4j.yaml 등록
+# → 클러스터에 Neo4j 가 없을 때의 첫 설치 → 301-neo4j/README.md '첫 설치'
 
 
 # =====================================================
-# 1. Helm 배포
+# 1. 배포 (ArgoCD — 104-argocd 'CD 흐름')
 # =====================================================
 
-# 공통 설정 검증
-helm lint 301-neo4j -f values.common.yaml
+# imageTag 는 schema 필수라 직접 넣는다
+HASH=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_neo4j)
+helm lint 301-neo4j -f values.common.yaml --set-string imageTag=$HASH
 
 # 렌더링 확인
-helm template neo4j 301-neo4j -f values.common.yaml
+helm template neo4j 301-neo4j -f values.common.yaml --set-string imageTag=$HASH
 
-# Neo4j 배포
-helm install neo4j ./301-neo4j \
-  -f values.common.yaml \
-  -n data-layer
+# 배포 = develop merge → CD 잡 (app set → sync → wait — 앞뒤 상태 확인 없음)
+# 수동이 필요하면 CD 잡과 같은 3단계
+argocd app set  neo4j --helm-set-string imageTag=$HASH
+argocd app sync neo4j
+argocd app wait neo4j --health
+
+# 순서 = sync-wave: PVC(0, Bound 까지 대기) → Service·Deployment(1)
+# 이미지·파드 템플릿이 바뀌면 Recreate → 기존 파드 종료 후 새 파드 (짧은 중단)
+# Healthy = readiness 의 첫 쿼리 성공 → 600초 안에 안 되면 Degraded 로 CD 실패
 
 
 # =====================================================
 # 2. 배포 상태 확인
 # =====================================================
 
-helm -n data-layer ls
-helm -n data-layer status neo4j
+# ArgoCD 는 helm template 으로 렌더해 적용한다 → helm ls 에 neo4j 릴리스는 없다
+argocd app get neo4j --show-params
 
-→ STATUS = deployed
+→ Sync Status = Synced / Health Status = Healthy / imageTag = 배포한 해시
 
 
 # =====================================================
 # 3. Pod / PVC 확인
 # =====================================================
 
-# Pod / PVC / Service 상태 확인
-# → Pod 1개
-# → PVC 1개
-# → ClusterIP로 내부 접근
+# Pod 1개 / PVC 1개 / ClusterIP 로 내부 접근
 kubectl -n data-layer get pod,pvc,svc -l app=neo4j -o wide
 
 → Pod 1/1 Running
-→ PVC Bound
+→ PVC Bound (longhorn 20Gi)
 → Service 7687 / 7474
 
 # Longhorn 볼륨 상태 확인
-# → 볼륨 Attached + Healthy 확인
 kubectl -n longhorn-system get volumes.longhorn.io \
   -o custom-columns=NAME:.metadata.name,STATE:.status.state,ROBUSTNESS:.status.robustness,NODE:.status.currentNodeID
 
@@ -1310,11 +1313,11 @@ kubectl -n longhorn-system get volumes.longhorn.io \
 
 
 # =====================================================
-# 4. 접속 확인
+# 4. 접속 확인 (readiness 와 같은 확인)
 # =====================================================
 
-# 컨테이너 내부에서 Neo4j 연결 확인
-# → 환경변수는 컨테이너 내부에서 확장
+# readiness = 첫 Ready 전 컨슈머 계정으로 RETURN 1 → 통과하면 /tmp/seen-ready (그 뒤로는 Bolt 포트만)
+kubectl -n data-layer exec deploy/neo4j -- ls /tmp/seen-ready
 kubectl -n data-layer exec deploy/neo4j -- \
   sh -c 'cypher-shell -u "$PLATFORM_NEO4J_USER" -p "$PLATFORM_NEO4J_PASSWORD" "RETURN 1"'
 
@@ -1333,7 +1336,7 @@ kubectl -n data-layer port-forward svc/neo4j 7474:7474 7687:7687
 # =====================================================
 
 # URI 변경 후 Consumer 재기동
-# → 300 변경은 자동 롤아웃되지 않음
+# → 300 은 helm 이고 변경은 자동 롤아웃되지 않음
 helm upgrade data-layer-base ./300-data-layer-base \
   -f values.common.yaml \
   -n default
@@ -1356,11 +1359,12 @@ kubectl -n data-layer exec deploy/cdm-consumer-graph -- \
 # → Longhorn PVC를 새 Node에 재연결
 kubectl -n data-layer get pod -l app=neo4j -o wide -w
 
-→ 다른 Node에서 Running
+→ 다른 Node에서 Running → 첫 쿼리 성공 후 1/1
 → 동일 PVC 연결
 
 # 예상 복구 시간은 Node 장애 감지 + Pod 퇴거 + 볼륨 재연결에 따라 결정
-# → 검증·판정·복구 절차는 301-neo4j/RUNBOOK.md
+# → 검증·판정·복구 절차는 301-neo4j/RUNBOOK.md (ap 에 떠 있으면 cordon 후 옮기고 시작)
+# [주의] Argo 앱을 지워도 PVC 는 남는다(Delete=false) → kubectl delete pvc 는 그래프 데이터 삭제
 ```
 
 ---
@@ -2278,9 +2282,10 @@ harbor_admin_password = "..."           # Ansible buildkit_registry_password 와
 | 결과 | 차트 |
 |---|---|
 | 네임스페이스째 삭제 (301~400 전부) | `300-data-layer-base` |
-| PVC 삭제 = **데이터 소실** (longhorn reclaim Delete / CNPG Cluster CR 삭제) | `301-neo4j` · `302-monitoring` · `303-postgres` |
+| PVC 삭제 = **데이터 소실** (longhorn reclaim Delete / CNPG Cluster CR 삭제) | `302-monitoring` · `303-postgres` |
 | PVC 잔존 → **재설치 전에 PVC 삭제 필수** (pv-protection 이 Retain PV 를 붙잡는다 — 디스크 데이터는 그대로) | `301-hadoop` · `301-elasticsearch` (Argo 앱이지만 이관 전 helm 릴리스 기록이 남아 있다) |
 | `helm uninstall` 대상 아님 — Argo 앱 삭제 시 PV·StorageClass(`Delete=false`)와 PVC 가 남아 재설치 때 그대로 붙는다 | `301-kafka` · `301-rustfs` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
+| `helm uninstall` 대상 아님 — Argo 앱을 지워도 PVC(`Delete=false`)가 남아 다시 sync 하면 같은 볼륨에 붙는다. `kubectl delete pvc` 는 **데이터 소실**(longhorn reclaim Delete) | `301-neo4j` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
 | PVC 잔존 (초기화하려면 삭제) | `400-test-rdb` |
 | 안전 (PVC 없음 — hook Job 은 남는다) | `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` · `307-pipeline` · `308-spark` |
 
@@ -2377,7 +2382,7 @@ Service → Pod
  ↓
 103              ← CNPG 오퍼레이터. 303 helm install 의 전제 (helm template 은 CRD 를 검증하지 않는다)
  ↓
-104              ← Argo CD. argocd/ 에 등록하는 차트(현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs)의 전제 → 토큰 발급 · Application 등록
+104              ← Argo CD. argocd/ 에 등록하는 차트(현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j)의 전제 → 토큰 발급 · Application 등록
  ↓
 200              ← 여기까지 플랫폼 (Terraform) → 이미지 빌드/push (0단계)
  ↓
@@ -2406,7 +2411,7 @@ Service → Pod
 ```
 
 - hook Job(`airflow-init` · `cdc-mssql-init`)은 release manifest 가 아니라 `helm uninstall` 이 지우지 않는다 → `kubectl delete job` 을 함께 (Argo 앱의 `kafka-topics` · `hadoop-dirs` · `rustfs-buckets` 는 PostSync 훅이라 성공하면 Argo 가 지운다)
-- 정적 Local PV 차트 중 hadoop·elasticsearch 는 (helm uninstall 했다면) 재설치 전에 **PVC 를 먼저 삭제**, kafka·rustfs 는 앱을 지워도 PV·PVC 가 남아 그대로 다시 붙는다 → `Released` PV 는 `claimRef.uid` 만 patch 로 비운다
+- 정적 Local PV 차트 중 hadoop·elasticsearch 는 (helm uninstall 했다면) 재설치 전에 **PVC 를 먼저 삭제**, kafka·rustfs 는 앱을 지워도 PV·PVC 가 남아 그대로 다시 붙는다 → `Released` PV 는 `claimRef.uid` 만 patch 로 비운다 (neo4j 는 longhorn PVC 가 `Delete=false` 로 남는다)
 
 ---
 </br>
@@ -2419,6 +2424,7 @@ Service → Pod
 - **접속 주소는 값이 아니라 파생값** → `KAFKA_BOOTSTRAP` · `COLLECTOR_DB_HOST` · `ICEBERG_WAREHOUSE` 등은 `_helpers.tpl` 이 `global` 원본(노드 표·clusterName·nameservice)에서 조립한다. 주소 문자열을 values 에 복사하지 않는다
 - **공용 환경변수 값은 `values.common.yaml` 의 `global.env` 한 곳** → 300 템플릿은 키 이름 그대로 옮겨 담기만 하고 값을 적지 않는다. 값은 따옴표 문자열만, 조립 키·Secret 키는 둘 수 없다 (스키마가 막는다)
 - **설정 ConfigMap 은 그것을 읽는 워크로드 차트가 소유** → 같은 릴리스면 `checksum/*` 어노테이션으로 `helm upgrade` 만으로 롤아웃, 다른 릴리스(300 의 `data-layer-env` 를 읽는 306 등)면 **사람이 재기동**
-- **`argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs`)의 배포 주체는 GitLab CD** → `helm install/upgrade` 를 섞지 않고, 수동은 `argocd app set/sync`. 이미지 태그는 `global.imageTag` 가 아니라 디렉토리 해시(앱 파라미터 — kafka 는 이미지 4종이라 `imageTags.*` 4개)
+- **`argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j`)의 배포 주체는 GitLab CD** → `helm install/upgrade` 를 섞지 않고, 수동은 `argocd app set/sync`. 이미지 태그는 `global.imageTag` 가 아니라 디렉토리 해시(앱 파라미터 — kafka 는 이미지 4종이라 `imageTags.*` 4개)
 - **RollingUpdate StatefulSet(elasticsearch·hadoop·kafka·rustfs)** 은 CD 의 sync 만으로 한 대씩 재기동된다 → 다음 파드로 넘어가는 기준은 readinessProbe (ES green · HDFS 의 JN 동기화/NN HA/DN 블록 복제 · Kafka 클러스터 URP 0 + KRaft 쿼럼 Lag · RustFS 잠금·쓰기 쿼럼 + `minReadySeconds` 30). 시작 전·후 상태는 CD 잡이 검사한다 (`hdfs-green.sh` · `kafka-green.sh` · `rustfs-green.sh`)
+- **`301-neo4j` 는 Recreate Deployment(단일 인스턴스)** → 이미지·파드 템플릿이 바뀐 sync 는 파드를 내렸다 올린다(짧은 중단). readiness 가 컨슈머 계정 쿼리(첫 Ready 전 `RETURN 1`)라 `argocd app wait --health` 가 곧 확인이다 → CD 잡에 앞뒤 상태 확인이 없다
 - **커밋** → `type(scope): subject`, 한국어 명령형 50자, scope 는 스택 번호 ([COMMIT_CONVENTION.md](COMMIT_CONVENTION.md)). Terraform apply 뒤 tfstate 변경분도 같은 흐름에서 커밋
