@@ -147,6 +147,7 @@ include:
   - local: '.gitlab/ci/hadoop.yml'        # 하둡 CI
   - local: '.gitlab/ci/kafka.yml'         # 카프카 CI
   - local: '.gitlab/ci/rustfs.yml'        # RustFS CI
+  - local: '.gitlab/ci/neo4j.yml'         # Neo4j CI
 
   # ------------------------------------
   # [Data Pipeline]
@@ -165,6 +166,7 @@ include:
   - local: '.gitlab/cd/hadoop.yml'        # 하둡 deploy
   - local: '.gitlab/cd/kafka.yml'         # 카프카 deploy
   - local: '.gitlab/cd/rustfs.yml'        # RustFS deploy
+  - local: '.gitlab/cd/neo4j.yml'         # Neo4j deploy
 
   # ------------------------------------
   # [공통]
