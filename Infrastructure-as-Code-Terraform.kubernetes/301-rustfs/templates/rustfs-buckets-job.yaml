@@ -1,0 +1,122 @@
+# ===============================================
+# [버킷 부트스트랩 Job]
+# - Helm 설치/업그레이드 시 버킷 생성 및 ILM 설정
+# - 기존 버킷은 삭제하지 않음
+# - RustFS Ready까지 대기 후 실행
+# - post-install / post-upgrade Hook으로 실행
+# ===============================================
+
+{{- /* expireDays 키 오타를 렌더링 시 검증 */}}
+{{- range $k, $_ := .Values.expireDays }}
+{{- if not (hasKey $.Values.global.objstore.buckets $k) }}
+{{- fail (printf "301-rustfs expireDays.%s — global.objstore.buckets 에 없는 키다" $k) }}
+{{- end }}
+{{- end }}
+
+apiVersion: batch/v1
+kind: Job
+
+metadata:
+  name: rustfs-buckets
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: rustfs-buckets
+    app.kubernetes.io/name: rustfs
+    app.kubernetes.io/component: buckets
+    app.kubernetes.io/part-of: data-layer
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "10"
+    # 기존 Job 삭제 후 새로 실행, 성공한 Job은 삭제
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+
+spec:
+  # 실패하면 재시작하지 않고 Job 실패 처리
+  backoffLimit: 0
+
+  # Job 최대 실행 시간
+  activeDeadlineSeconds: 480
+
+  template:
+    metadata:
+      labels:
+        app: rustfs-buckets
+        app.kubernetes.io/name: rustfs
+        app.kubernetes.io/part-of: data-layer
+
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+
+      containers:
+        - name: buckets
+
+          # RustFS와 동일한 이미지 사용 (mc 포함)
+          image: {{ .Values.global.harborRegistry }}/data-layer/rustfs:{{ .Values.imageTag }}
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              # RustFS Ready까지 최대 420초 대기
+              URL="http://rustfs.{{ .Values.global.namespace }}.svc.cluster.local:{{ .Values.ports.api }}"
+              END=$(( $(date +%s) + 420 ))
+
+              until mc alias set local "$URL" \
+                "$CDM_OBJSTORE_ACCESS_KEY" \
+                "$CDM_OBJSTORE_SECRET_KEY" >/dev/null 2>&1 \
+                && mc ls local >/dev/null 2>&1; do
+
+                [ "$(date +%s)" -ge "$END" ] && {
+                  echo "rustfs not ready: $URL — abort"
+                  exit 1
+                }
+
+                echo "waiting rustfs $URL"
+                sleep 10
+              done
+
+              # 버킷 생성 + ILM 정책 적용
+              {{- range $key, $name := .Values.global.objstore.buckets }}
+              {{- $days := index $.Values.expireDays $key }}
+              mc mb -p "local/{{ $name }}"
+
+              {{- if $days }}
+              # 지정 기간 후 오브젝트 자동 삭제
+              printf '%s' '{"Rules":[{"ID":"expire","Status":"Enabled","Filter":{"Prefix":""},"Expiration":{"Days":{{ int $days }}}}]}' \
+                | mc ilm import "local/{{ $name }}"
+              {{- else }}
+              # expireDays가 없으면 기존 ILM 정책 제거
+              if mc ilm export "local/{{ $name }}" >/dev/null 2>&1; then
+                mc ilm rule rm --all --force "local/{{ $name }}"
+              fi
+              {{- end }}
+
+              {{- end }}
+
+              # 최종 버킷 목록 확인
+              mc ls local
+
+          env:
+            # mc 설정 파일 위치 → 이미지 사용자(uid 10001)는 root 가 아니라 쓰기 가능한 /tmp 로 둔다
+            - name: MC_CONFIG_DIR
+              value: /tmp/.mc
+
+            # 공용 Secret에서 RustFS 접속 정보 주입
+            - name: CDM_OBJSTORE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: data-layer-secrets
+                  key: CDM_OBJSTORE_ACCESS_KEY
+
+            - name: CDM_OBJSTORE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: data-layer-secrets
+                  key: CDM_OBJSTORE_SECRET_KEY
+
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "32Mi"
