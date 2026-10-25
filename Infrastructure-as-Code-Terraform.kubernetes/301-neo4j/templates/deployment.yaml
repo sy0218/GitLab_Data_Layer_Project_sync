@@ -19,6 +19,10 @@ kind: Deployment
 metadata:
   name: neo4j
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    # Argo sync wave: PVC(0) → Service·Deployment(1)
+    # 앞 wave 가 Healthy(PVC Bound = Longhorn 볼륨 준비)여야 다음 wave → 볼륨이 생긴 뒤에 파드를 만든다
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     app: neo4j
     app.kubernetes.io/name: neo4j

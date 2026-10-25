@@ -8,6 +8,9 @@ kind: Service
 metadata:
   name: neo4j
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    # Deployment 와 같은 wave → 전체 순서는 deployment.yaml
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     app: neo4j
     app.kubernetes.io/name: neo4j
