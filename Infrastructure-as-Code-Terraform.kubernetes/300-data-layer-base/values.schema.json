@@ -15,8 +15,7 @@
         "namespace",
         "kafka",
         "postgres",
-        "minioEndpoint",
-        "minioBuckets",
+        "objstore",
         "hadoop",
         "neo4jBoltUri",
         "hosts",
@@ -142,18 +141,29 @@
             }
           }
         },
-        "minioEndpoint": {
-          "type": "string",
-          "pattern": "^https?://.+",
-          "description": "301-minio 의 ClusterIP Service FQDN(http://minio.<ns>.svc.cluster.local:<ports.api>) — CDM_OBJSTORE_ENDPOINT 가 된다(설정 버킷 전용, Iceberg 데이터 파일은 301-hadoop HDFS). 소비자가 전부 파드라 노드 IP 를 넣지 않는다"
-        },
-        "minioBuckets": {
+        "objstore": {
           "type": "object",
           "additionalProperties": true,
-          "description": "버킷 이름 정본 — 301-minio 의 hook Job 이 전부 만든다. 이 차트는 config 만 읽는다(CDM_OBJSTORE_BUCKET)",
-          "required": ["config"],
+          "description": "오브젝트 스토리지 공통 설정 → 제품이 바뀌어도 키 이름은 유지한다",
+          "required": ["endpoint", "buckets"],
           "properties": {
-            "config": { "type": "string", "pattern": "^[a-z0-9][-a-z0-9]{1,61}[a-z0-9]$" }
+            "endpoint": {
+              "type": "string",
+              "pattern": "^https?://.+",
+              "description": "클러스터 내부 S3 Endpoint → 파드는 Service DNS로 접근한다"
+            },
+            "buckets": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "공통 버킷 설정 → 이 차트는 config 버킷만 사용한다",
+              "required": ["config"],
+              "properties": {
+                "config": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][-a-z0-9]{1,61}[a-z0-9]$"
+                }
+              }
+            }
           }
         },
         "hadoop": {
@@ -300,8 +310,8 @@
           "description": "Secret data-layer-secrets 의 원천 — 키 오타가 조용히 기본값으로 남지 않도록 추가 키를 막는다",
           "additionalProperties": false,
           "required": [
-            "minioUser",
-            "minioPassword",
+            "objstoreAccessKey",
+            "objstoreSecretKey",
             "postgresUser",
             "postgresPassword",
             "neo4jUser",
@@ -312,13 +322,15 @@
             "dataLayerApiKey"
           ],
           "properties": {
-            "minioUser": {
+            "objstoreAccessKey": {
               "type": "string",
-              "minLength": 1
+              "description": "오브젝트 스토리지 Access Key (3자 이상)",
+              "minLength": 3
             },
-            "minioPassword": {
+            "objstoreSecretKey": {
               "type": "string",
-              "minLength": 1
+              "description": "오브젝트 스토리지 Secret Key (8자 이상)",
+              "minLength": 8
             },
             "postgresUser": {
               "type": "string",

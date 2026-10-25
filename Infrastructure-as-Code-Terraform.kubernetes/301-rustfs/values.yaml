@@ -1,0 +1,44 @@
+# ===============================================
+# [301-rustfs 전용 설정]
+# → 공통값(global.*)은 values.common.yaml에서 관리 (endpoint·버킷 이름·자격증명은 global.objstore · global.secrets)
+# ===============================================
+
+# 파드 배치 노드 → 개수 = replicas = EC 드라이브 수, 순서 = 파드 ordinal (rustfs-N ↔ nodeNames[N])
+# 3개 고정(스키마) → RustFS 는 풀 단위로만 늘어나 기존 풀의 드라이브 수를 바꾸면 기동하지 못한다. 증설은 새 풀 설계
+# global.nodes 에 없는 이름은 렌더 실패
+nodeNames: ["ap", "s1", "s2"]
+
+# S3 API 포트 → 노드 간 RPC 도 같은 포트를 쓴다 (파드 네트워크라 노드 포트와 겹치지 않는다)
+ports:
+  api: 9000
+
+# 정적 Local PV용 StorageClass
+storageClass: "rustfs-local"
+
+# 노드 로컬 데이터 디렉토리
+# → Ansible rustfs_prereq 가 root:root 2770 으로 만든다 (group_vars/rustfs.yml 과 글자 그대로 같아야 한다)
+data:
+  path: "/data/rustfs"
+  size: "20Gi"
+
+# EC parity → RUSTFS_STORAGE_CLASS_STANDARD
+# 드라이브 3개의 기본값과 같은 EC:1(데이터 2 + 복구 1)을 명시해 '노드 1대 장애 허용'이라는 의도를 남긴다 (4대 풀이 되면 EC:2)
+storageClassStandard: "EC:1"
+
+# 메모리 상한 → 이 저장소에서 limits 를 거는 첫 예외 (다른 차트는 requests 만)
+# - 파드 1개 OOM 은 EC 2+1 이 버티지만, 노드 메모리가 바닥나면 같은 노드의 Kafka·etcd 가 흔들린다 (ADR 부하 때 10GB+ 관측)
+# - RustFS 는 cgroup 의 memory.max 를 읽어 메모리 기반 설정을 맞춘다 → 상한을 알고 그 안에서 동작한다
+resources:
+  requests:
+    cpu: "100m"
+    memory: "256Mi"
+  limits:
+    memory: "1Gi"
+
+# 버킷 ILM 만료 일수 → 키는 global.objstore.buckets 의 키 (없는 키면 렌더 실패), 빠진 버킷은 만료 없음
+expireDays:
+  airflowLogs: 30
+
+# RustFS 이미지 태그(imageTag)는 여기 두지 않는다
+# → CD 가 ArgoCD 앱 파라미터로 넣는다: --helm-set-string imageTag=<data_layer_rustfs 디렉토리 해시>
+# → 직접 helm 을 쓸 때도: --set-string imageTag=$(sh .gitlab/scripts/dir-hash.sh data_pipeline/data_layer_rustfs)

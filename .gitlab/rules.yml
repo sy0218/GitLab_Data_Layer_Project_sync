@@ -43,6 +43,11 @@
     - data_pipeline/data_layer_kafka_exporter/**/*
     - Infrastructure-as-Code-Terraform.kubernetes/301-kafka/**/*
 
+  # RustFS 관련 소스
+  rustfs: &changes-rustfs
+    - data_pipeline/data_layer_rustfs/**/*
+    - Infrastructure-as-Code-Terraform.kubernetes/301-rustfs/**/*
+
 # ----------------------------------------------------------------
 # CI (feature → develop PR)
 #   - 변경된 컴포넌트만 CI ⤵
@@ -71,6 +76,11 @@
     - if: *if-mr-develop
       changes: *changes-kafka
 
+.rules:rustfs:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-rustfs
+
 # ----------------------------------------------------------------
 # CD (develop Merge)
 #   - 변경된 컴포넌트만 CD → 이미지 승격 / 배포
@@ -89,6 +99,11 @@
   rules:
     - if: *if-mg-develop
       changes: *changes-kafka
+
+.rules:rustfs:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-rustfs
 
 # ----------------------------------------------------------------
 # CD (develop Merge)

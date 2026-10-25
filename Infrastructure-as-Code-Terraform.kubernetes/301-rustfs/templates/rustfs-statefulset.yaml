@@ -1,0 +1,154 @@
+# ===================================================
+# [RustFS StatefulSet → 3노드 EC 2+1]
+# → 정적 local PV로 파드와 노드를 고정하고, EC로 노드 1대 장애를 허용
+#
+# [핵심]
+# → Parallel: 3개 파드를 동시에 생성해 초기 클러스터 구성 교착 방지
+# → RollingUpdate: Readiness 통과 후 다음 파드 업데이트
+# → minReadySeconds: Ready 상태가 30초 유지된 후 업데이트 진행
+# → Readiness: 요청 수신 가능 여부를 확인해 Service 트래픽 제어
+# ===================================================
+{{- $last := sub (len .Values.nodeNames) 1 }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rustfs
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: rustfs
+    app.kubernetes.io/name: rustfs
+    app.kubernetes.io/part-of: data-layer
+
+spec:
+  replicas: {{ len .Values.nodeNames }}
+  serviceName: rustfs-headless
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  minReadySeconds: 30
+
+  selector:
+    matchLabels:
+      app: rustfs
+
+  template:
+    metadata:
+      labels:
+        app: rustfs
+        app.kubernetes.io/name: rustfs
+        app.kubernetes.io/part-of: data-layer
+
+    spec:
+      enableServiceLinks: false
+
+      # 비루트 사용자 유지 → 그룹 권한으로 데이터 디렉터리에 접근
+      securityContext:
+        fsGroup: 0
+        fsGroupChangePolicy: OnRootMismatch
+
+      # 노드당 파드 1개 배치 → 데이터 조각의 노드 집중 방지
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: rustfs
+              topologyKey: kubernetes.io/hostname
+
+      containers:
+        - name: rustfs
+          image: {{ .Values.global.harborRegistry }}/data-layer/rustfs:{{ .Values.imageTag }}
+          imagePullPolicy: IfNotPresent
+
+          # 기본 entrypoint 대신 RustFS 바이너리 직접 실행
+          command: ["/usr/bin/rustfs"]
+
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+            # 현재 파드의 클러스터 내부 DNS 주소 지정
+            - name: RUSTFS_LOCAL_ENDPOINT_HOST
+              value: "$(POD_NAME).rustfs-headless.{{ .Values.global.namespace }}.svc.cluster.local"
+
+            # 분산 스토리지 드라이브 주소 → StatefulSet 파드 전체 지정
+            - name: RUSTFS_VOLUMES
+              value: "http://rustfs-{0...{{ $last }}}.rustfs-headless.{{ .Values.global.namespace }}.svc.cluster.local:{{ .Values.ports.api }}/data"
+
+            - name: RUSTFS_ADDRESS
+              value: ":{{ .Values.ports.api }}"
+
+            - name: RUSTFS_STORAGE_CLASS_STANDARD
+              value: {{ .Values.storageClassStandard | quote }}
+
+            # 내부 전용 → 웹 콘솔 비활성화, mc로 관리
+            - name: RUSTFS_CONSOLE_ENABLE
+              value: "false"
+
+            # 로그를 stdout으로 출력 → kubectl logs 및 로그 수집기가 수집 (빈 값이 핵심 — 지우면 이미지 기본값 /logs 파일로 간다)
+            - name: RUSTFS_OBS_LOG_DIRECTORY
+              value: ""
+
+            # 공용 Secret의 클라이언트 자격증명을 서버 환경변수로 매핑
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: data-layer-secrets
+                  key: CDM_OBJSTORE_ACCESS_KEY
+
+            - name: RUSTFS_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: data-layer-secrets
+                  key: CDM_OBJSTORE_SECRET_KEY
+
+          ports:
+            - name: api
+              containerPort: {{ .Values.ports.api }}
+
+          volumeMounts:
+            - name: data
+              mountPath: /data
+
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+
+          # 초기 기동 유예 → 최대 약 5분간 startupProbe 실패 허용
+          startupProbe:
+            httpGet:
+              path: /health
+              port: api
+            periodSeconds: 10
+            failureThreshold: 30
+
+          # 요청 수신 가능 여부 확인 → 실패 시 Service 엔드포인트에서 제외
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: api
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          # 프로세스 생존 확인 → 실패가 누적되면 컨테이너 재시작 (동료와 무관한 /health — /health/ready 로 바꾸면 1대 장애 때 멀쩡한 파드까지 재시작)
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: api
+            periodSeconds: 60
+            failureThreshold: 5
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: rustfs
+          app.kubernetes.io/part-of: data-layer
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ .Values.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.data.size }}
