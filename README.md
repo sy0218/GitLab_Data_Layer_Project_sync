@@ -9,7 +9,7 @@
 ## 🤔 아키텍처 의사 결정 (ADR)
 
 - **📨 브론즈 + 실버 레이어의 메시징 큐 아키텍처 결정 (Kafka vs RabbitMQ) → [`📘 정리 문서`](./docs/adr/kafka_vs_rabbitmq_adr.md)**
-- **🐘**
+- **📦 데이터 저장소 계층 아키텍처 결정 (HDFS + Object Storage vs Object Storage 단일) → [`📘 정리 문서`](./docs/adr/storage_architecture_adr.md)**
 
 ---
 
