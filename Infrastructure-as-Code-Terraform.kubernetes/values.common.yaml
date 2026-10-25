@@ -171,13 +171,19 @@ global:
   # 객체 저장소
   # 설정 / 스키마와 Airflow 로그만 저장하며, Iceberg 데이터는 HDFS에 저장한다.
   objstore:
-    # 클러스터 내부 파드가 사용하는 S3 API Endpoint
+    # 클러스터 내부 파드가 사용하는 S3 API Endpoint = 301-rustfs Service `rustfs` FQDN + ports.api
+    # → 이름/포트는 301-rustfs 와 같은 커밋 (어긋나면 301-rustfs 렌더가 fail)
+    # → 바꾸면 helm upgrade data-layer-base + 읽는 워크로드(304·305·307) 재기동
     endpoint: "http://rustfs.data-layer.svc.cluster.local:9000"
 
     # 공통 버킷 → 300/301/304에서 동일하게 사용
+    # → 키는 301-rustfs expireDays 의 키와 짝 (없는 키면 렌더 fail)
+    # → 이름을 바꾸면 새 빈 버킷이 생길 뿐 객체는 옮겨지지 않는다 (config 는 301-rustfs README '버킷' 으로 다시 시드)
     buckets:
       config: "config"
       airflowLogs: "airflow-logs"
+      # Harbor 이미지 tar 백업 → data_pipeline/scripts/harbor_backup.sh 의 BUCKET 과 같은 이름 (만료 없음 — expireDays 에 넣지 않는다)
+      harborBackup: "harbor-backup"
 
 
   # ---------------------------------------------------
@@ -296,9 +302,9 @@ global:
   # 300-data-layer-base가 Kubernetes Secret으로 생성
   # 운영 환경에서는 SealedSecrets / SOPS 사용
   secrets:
-    
     # Object Storage
     # 301-rustfs 의 루트 자격증명이자 클라이언트 자격증명(RustFS 규칙: 접근 키 3자·비밀 키 8자 이상)
+    # → 롤링으로 못 바꾼다 (노드 간 RPC 서명 키가 이 값에서 나온다) → 301-rustfs RUNBOOK §7 의 3대 동시 재시작
     objstoreAccessKey: "data_layer"
     objstoreSecretKey: "data_layer123!"
 

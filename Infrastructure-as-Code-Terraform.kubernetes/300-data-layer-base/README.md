@@ -33,7 +33,7 @@ sync-wave 0 이 이 순서를 대신 지킨다.
   (301-hadoop 의 fs.defaultFS 와 같은 원본). 주소 문자열을 values 에 적어 두지 않으므로
   301·303 과 어긋날 방법이 없다(구 "같은 커밋 규칙" 이 필요 없어졌다).
 - **공용 키는 '읽는 이름'당 하나다.** 같은 값을 다른 이름으로 읽는 워크로드(lineage·tcp-socket 의 `*_PG_DSN`,
-  tcp-socket 의 `TCP_SOCKET_DLQ_TOPIC`, Grafana 의 `GF_SERVER_ROOT_URL`, MinIO 서버의 `MINIO_ROOT_*`, 305 의 `COLLECTOR_DB_USER/PASSWORD`)는
+  tcp-socket 의 `TCP_SOCKET_DLQ_TOPIC`, Grafana 의 `GF_SERVER_ROOT_URL`, RustFS 서버의 `RUSTFS_ACCESS_KEY/SECRET_KEY`, 305 의 `COLLECTOR_DB_USER/PASSWORD`)는
   여기 사본 키를 늘리지 않고 자기 차트의 `env:` 에서 `valueFrom` 으로 번역한다 — 300 을 바꿀 때 사본이 어긋날 방법이 없다.
   같은 이유로 사본 키를 지울 때는 **소비 차트를 먼저 upgrade 하고 300 을 나중에** 한다.
 - `values.schema.json` 이 이 차트가 참조하는 global 키만 required 로 선언한다 — 구 "환경 의존 변수는

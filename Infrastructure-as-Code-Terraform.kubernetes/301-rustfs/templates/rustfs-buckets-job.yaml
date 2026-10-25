@@ -1,9 +1,9 @@
 # ===============================================
 # [버킷 부트스트랩 Job]
-# - Helm 설치/업그레이드 시 버킷 생성 및 ILM 설정
+# - sync 마다 버킷 생성 및 ILM 설정
 # - 기존 버킷은 삭제하지 않음
 # - RustFS Ready까지 대기 후 실행
-# - post-install / post-upgrade Hook으로 실행
+# - post-install / post-upgrade Hook → Argo CD 에서는 PostSync 훅 (리소스 전부 Healthy 뒤에 실행)
 # ===============================================
 
 {{- /* expireDays 키 오타를 렌더링 시 검증 */}}

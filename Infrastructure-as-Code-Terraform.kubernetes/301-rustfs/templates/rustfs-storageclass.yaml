@@ -12,7 +12,7 @@ kind: StorageClass
 metadata:
   name: {{ .Values.storageClass }}
   annotations:
-    # ArgoCD 앱을 지워도 PV 는 남긴다
+    # ArgoCD 앱을 지워도 남긴다 (PV 와 함께 디스크 쪽 오브젝트 보존)
     argocd.argoproj.io/sync-options: Delete=false
   labels:
     app.kubernetes.io/part-of: data-layer

@@ -74,7 +74,7 @@ Agent / Application
 │   Python 워커(수집 3경로 / 매퍼 / 컨슈머 / 계보 / 관리 API) + Dockerfile ──▶ Harbor 에 push
 │
 ├ 클러스터 ────── Infrastructure-as-Code-Terraform.kubernetes/
-│   300~400  Helm 차트     워크로드   Kafka / HDFS / MinIO / Neo4j / Elasticsearch / PostgreSQL / 모니터링 / Airflow / API / CDC / 파이프라인 / Spark / 테스트 RDB
+│   300~400  Helm 차트     워크로드   Kafka / HDFS / RustFS / Neo4j / Elasticsearch / PostgreSQL / 모니터링 / Airflow / API / CDC / 파이프라인 / Spark / 테스트 RDB
 │   100~200  Terraform     플랫폼    Longhorn / MetalLB / ingress-nginx / CNPG / Argo CD / Harbor
 │
 └ 노드 ────────── Infrastructure-as-Code-Ansible/
@@ -114,7 +114,7 @@ data_pipeline
 - Ansible → Terraform/Helm → Application 단방향 의존
 - 번호 = 적용 순서
 - 인프라/애플리케이션 설정은 values/ConfigMap → **설정 값/민감 값 중앙화**
-- 파이프라인 설정은 **MinIO config**에서 관리
+- 파이프라인 설정은 **RustFS `config` 버킷**에서 관리
 
 ---
 </br>
@@ -144,7 +144,7 @@ data_pipeline
 ---
 
 ### 수동 작업
-- `301-minio` 배포 후 → `MinIO config` 버킷 `Seed`
+- `301-rustfs` 배포 후 → `RustFS config` 버킷 `Seed`
 - `306/400` 배포 후 → `Debezium Connector` / `Airflow Connection` 등록
 
 ---
@@ -215,7 +215,7 @@ data_pipeline
    │   ├─ PostgreSQL
    │   ├─ Kafka
    │   ├─ Hadoop
-   │   ├─ MinIO
+   │   ├─ RustFS
    │   ├─ Elasticsearch
    │   └─ Neo4j
    │
@@ -233,10 +233,11 @@ data_pipeline
 
 > **핵심 = 데이터 복제를 누가 책임지는가?**
 
-- 애플리케이션 자체 복제 → `hostNetwork` + `Local PV`
-  - `Kafka` / `HDFS` / `Elasticsearch`
+- 애플리케이션 자체 복제 → `Local PV`
+  - `Kafka` / `HDFS` / `Elasticsearch` → `hostNetwork`
+  - `RustFS` → EC 2+1, 파드 네트워크
 - 스토리지에서 복제 → `Longhorn`
-  - `MinIO` / `Neo4j`
+  - `Neo4j`
 - `DB` 자체 복제 → `CNPG`
   - `PostgreSQL`
 
@@ -257,7 +258,7 @@ data_pipeline
 | **DAG 경로** | `/project/data_pipeline/data_layer_airflow` |
 | **Kafka Topic / Mapper** | Topic 16개 + Mapper 8개 |
 | **Iceberg Catalog** | `cdm` |
-| **도메인 / DQ 설정** | MinIO `config` = 런타임 원천 |
+| **도메인 / DQ 설정** | RustFS `config` = 런타임 원천 |
 
 ### 핵심
 
@@ -271,7 +272,7 @@ data_pipeline
 
 - 같은 인프라 값은 3개 저장소에서 동일하게 유지
 - 특히 `Node` / `VIP` / `Harbor` / `Tag` / `Path` / `Kafka` 계약은 불일치하면 배포/실행 오류 발생
-- 도메인 설정과 `DQ Schema`는 `MinIO`가 운영 원천
+- 도메인 설정과 `DQ Schema`는 `RustFS`가 운영 원천
 - `Git`의 `config/`, `schemas/`는 초기 `Seed`
 - 즉, 코드보다 저장소 간 `Configuration Contract`를 맞추는 것이 핵심
 
@@ -331,7 +332,7 @@ ansible-playbook --syntax-check k8s_ansible.yml
 # Terraform / Helm 검증
 cd /project/Infrastructure-as-Code-Terraform.kubernetes
 terraform -chdir=100-base validate
-helm lint 301-minio -f values.common.yaml   # argocd/ 등록 차트(301-elasticsearch·hadoop·kafka)는 이미지 해시를 넣어야 한다 → 각 README
+helm lint 301-neo4j -f values.common.yaml   # argocd/ 등록 차트(301-elasticsearch·hadoop·kafka·rustfs)는 이미지 해시를 넣어야 한다 → 각 README
 ```
 
 ---
