@@ -32,3 +32,7 @@ storage:
 # → Node 장애 감지 후 60초 뒤 다른 노드에서 재기동
 # → 강제 삭제 정책은 Longhorn에서 관리
 tolerationSeconds: 60
+
+# Neo4j 이미지 태그(imageTag)는 여기 두지 않는다
+# → CD 가 ArgoCD 앱 파라미터로 넣는다: --helm-set-string imageTag=<data_layer_neo4j 디렉토리 해시>
+# → 직접 helm 을 쓸 때도: --set-string imageTag=$(sh .gitlab/scripts/dir-hash.sh data_pipeline/data_layer_neo4j)

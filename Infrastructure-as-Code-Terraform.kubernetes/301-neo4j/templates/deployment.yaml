@@ -61,7 +61,7 @@ spec:
 
       containers:
         - name: neo4j
-          image: {{ .Values.global.harborRegistry }}/data-layer/neo4j:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/neo4j:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           # 공용 envFrom 을 쓰지 않는다 → NEO4J_ 접두 env 를 서버가 자기 설정으로 읽고, 앱 env 는 필요 없다
