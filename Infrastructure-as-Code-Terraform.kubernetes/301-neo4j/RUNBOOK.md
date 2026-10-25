@@ -69,7 +69,8 @@ kubectl get pod -A -o wide --no-headers | awk -v n=<대상노드> '$8==n'       
 ```
 
 - **`ap` 는 절대 죽이지 않는다** — 단일 control-plane + etcd 이고, 작업 셸도 거기 있다.
-  Neo4j 가 ap 에 있으면 `kubectl -n data-layer delete pod -l app=neo4j` 로 먼저 옮긴다.
+  Neo4j 가 ap 에 있으면 먼저 옮긴다 — 파드만 지우면 스케줄러가 다시 ap 로 보낼 수 있다(이미지가 있고 여유가 가장 큰 노드 — 2026-10-25 재시작 리허설에서도 ap 로 돌아왔다).
+  `kubectl cordon ap && kubectl -n data-layer delete pod -l app=neo4j` → 새 파드가 다른 노드에서 1/1 인지 확인 → `kubectl uncordon ap`(떠 있는 파드는 그대로 남는다).
 - replica 는 2개뿐이다. 죽일 노드가 replica 를 하나 갖고 있어도 남은 1개로 이어진다(degraded).
 - **s2 를 죽이면 Harbor(컴포넌트 7개 전부)가 함께 죽는다** → 그동안 이미지 pull 이 안 된다. 옮겨 갈 노드에 neo4j 이미지가 캐시돼 있지 않으면
   새 파드가 `ImagePullBackOff` 로 멈춘다 — 페일오버 실패가 아니라 테스트 조건 문제다. 먼저 후보 노드에 이미지가 있는지 본다:
@@ -114,7 +115,7 @@ kubectl -n longhorn-system logs -l app=longhorn-manager -c longhorn-manager -f |
 > 설정만으로 Longhorn 이 스스로 지우지는 않는다. 즉 toleration 만료(60s)가 지나야 비로소 Longhorn 차례가 온다.
 
 볼륨이 `degraded`(replica 1/2)로 10분간 머무는 것은 **정상**이다. 서비스에는 영향이 없다. Neo4j 는 새 노드에서 기동하며 트랜잭션 로그를 복구한다 —
-startupProbe 가 그동안 기다린다.
+startupProbe 가 그동안 기다리고, 끝나면 readiness 가 컨슈머 계정 쿼리(`RETURN 1`)로 Ready 를 판정한다(`Running 0/1` 동안은 Service 엔드포인트가 없다).
 
 ## 4. 복구
 
