@@ -1,0 +1,25 @@
+{{- $n := len .Values.nodeNames }}
+{{- $parity := .Values.storageClassStandard | trimPrefix "EC:" | atoi }}
+{{- $ns := .Values.global.namespace -}}
+RustFS 배포 완료 → Release {{ .Release.Name }} / Chart {{ .Chart.Name }}-{{ .Chart.Version }} (배포 = Argo CD 앱 rustfs)
+
+[구성]
+- StatefulSet : rustfs ×{{ $n }} (EC {{ sub $n $parity }}+{{ $parity }}, 파드 네트워크, RollingUpdate, limits.memory {{ .Values.resources.limits.memory }}) → 노드 {{ join " / " .Values.nodeNames }}
+- PV          : rustfs-<노드> ({{ .Values.data.path }}, {{ .Values.data.size }}, {{ .Values.storageClass }}) → PVC data-rustfs-N 에 고정
+- Service     : rustfs (ClusterIP {{ .Values.ports.api }} S3 API) · rustfs-headless (노드 간 DNS, publishNotReadyAddresses)
+- Job         : rustfs-buckets (PostSync 훅 → 버킷{{ range $k, $b := .Values.global.objstore.buckets }} {{ $b }}{{ with index $.Values.expireDays $k }}[ILM {{ . }}일]{{ end }}{{ end }})
+- 이미지      : rustfs:{{ .Values.imageTag }} (data_layer_rustfs 디렉토리 해시 — MR CI 가 빌드, Argo 파라미터)
+
+[접속]
+- 클러스터 내부 전용 : {{ .Values.global.objstore.endpoint }} (콘솔 없음 — 관리는 파드 안 mc, 사람은 port-forward)
+
+[확인]
+argocd app get rustfs --show-params
+kubectl -n {{ $ns }} get pod,pvc -l app.kubernetes.io/name=rustfs -o wide
+kubectl -n {{ $ns }} exec rustfs-0 -- curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:{{ .Values.ports.api }}/minio/health/cluster   # 200 = 쓰기 쿼럼
+
+[주의]
+- 변경은 MR → merge → CD 가 반영한다 (helm install/upgrade/uninstall 을 섞지 않는다)
+- 노드 1대가 빠져도 읽기·쓰기 유지, 2대면 정지 → 롤링 시작 전 {{ $n }}대 Ready 는 CD 잡(rustfs-green.sh)이 확인
+- config 버킷의 내용물(설정·스키마)은 Job 이 넣지 않는다 → README '버킷' 의 mc pipe 시드
+- Argo 앱을 지워도 PV·StorageClass(Delete=false)와 PVC(StatefulSet 소유)가 남아 다시 sync 하면 같은 디스크에 붙는다
