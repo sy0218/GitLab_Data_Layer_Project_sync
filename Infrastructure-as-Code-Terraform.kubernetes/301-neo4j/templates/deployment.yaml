@@ -117,11 +117,28 @@ spec:
               cpu: "100m"
               memory: "2Gi"
 
-          # 드라이버가 붙는 Bolt 포트가 열리면 트래픽 수신 (HTTP 가 아니라 Bolt 를 보는 이유 — 컨슈머가 붙는 포트)
+          # Ready = 실제 DB 쿼리가 가능한지 확인 (Bolt 포트는 기본 DB 기동이 실패해도 열린다 → 포트만으로는 부족)
+          # - 최초: 컨슈머 계정으로 Cypher 쿼리 성공 여부 확인
+          # - 이후: Bolt 포트만 확인 → 매번 cypher-shell JVM을 띄우지 않음
+          # - ALTER USER 로 비밀번호를 먼저 바꿔도 떠 있는 파드는 Ready 유지 (재시작하면 그때의 Secret 값으로 다시 쿼리 검사)
           readinessProbe:
-            tcpSocket:
-              port: bolt
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  if [ -f /tmp/seen-ready ]; then
+                    exec 3<>/dev/tcp/127.0.0.1/{{ .Values.ports.bolt }}
+                    exit
+                  fi
+
+                  timeout 20 cypher-shell -a bolt://127.0.0.1:{{ .Values.ports.bolt }} \
+                    -u "$PLATFORM_NEO4J_USER" -p "$PLATFORM_NEO4J_PASSWORD" 'RETURN 1' > /dev/null || exit 1
+
+                  touch /tmp/seen-ready
             periodSeconds: 10
+            # cypher-shell 상한(timeout 20초) < probe 제한 30초 → kubelet 이 먼저 끊지 않는다
+            timeoutSeconds: 30
             failureThreshold: 6
 
           # 복구(트랜잭션 로그 재생)가 끝날 때까지 liveness 검사 지연
