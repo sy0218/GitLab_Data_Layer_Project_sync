@@ -17,7 +17,7 @@ Chart  : {{ .Chart.Name }}-{{ .Chart.Version }}
 
 3. Secret
    - data-layer-secrets
-     → DB / MinIO / API 인증 정보
+     → DB / 오브젝트 스토리지(RustFS) / API 인증 정보
 
    - {{ .Values.global.postgres.clusterName }}-app-user
      → PostgreSQL 애플리케이션 계정
@@ -39,11 +39,12 @@ kubectl get clusterrolebinding \
 
 [배포 순서]
 이 Chart를 먼저 배포한 후
-Kafka / MinIO / PostgreSQL / Neo4j 워크로드를 배포한다.
+Kafka / RustFS / PostgreSQL / Neo4j 워크로드를 배포한다.
 
-- Kafka       → 301-kafka
+- Kafka       → 301-kafka (Argo CD)
+- RustFS      → 301-rustfs (Argo CD)
 - PostgreSQL  → 303-postgres (CNPG)
-- MinIO/Neo4j → Ansible로 노드에 구성
+- Neo4j       → 301-neo4j
 
 
 [설정 관리]
