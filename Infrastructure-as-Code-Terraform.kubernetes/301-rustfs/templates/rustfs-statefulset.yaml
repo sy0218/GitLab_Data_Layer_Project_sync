@@ -132,7 +132,7 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 3
 
-          # 프로세스 생존 확인 → 실패가 누적되면 컨테이너 재시작 (동료와 무관한 /health — /health/ready 로 바꾸면 1대 장애 때 멀쩡한 파드까지 재시작)
+          # 프로세스 생존 확인 → 실패가 누적되면 컨테이너 재시작 (동료와 무관한 /health — 쿼럼을 보는 /health/ready 로 바꾸면 동료 장애가 멀쩡한 파드의 재시작으로 번진다)
           livenessProbe:
             httpGet:
               path: /health
