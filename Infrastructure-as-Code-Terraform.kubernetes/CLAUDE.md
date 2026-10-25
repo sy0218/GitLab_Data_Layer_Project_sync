@@ -10,9 +10,9 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 
 - **Terraform 은 100~200 여섯 스택뿐**(100-base · 101-metallb · 102-ingress · 103-cnpg · 104-argocd · 200-harbor). **300 이후는 전부 Helm 차트** 15개
   (300 · 301-elasticsearch/hadoop/kafka/rustfs/neo4j · 302 · 303 · 304-airflow · 304-airflow-rsync · 305 · 306 · 307 · 308-spark · 400).
-- **배포 경로는 둘** — 기본은 사람이 `helm install/upgrade`. `argocd/<앱>.yaml` 에 Application 이 있는 차트(**현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs**)만 Argo CD 가 배포하고, sync 는 develop merge 후 GitLab CD 잡이 건다(아래 'Argo CD').
+- **배포 경로는 둘** — 기본은 사람이 `helm install/upgrade`. `argocd/<앱>.yaml` 에 Application 이 있는 차트(**현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j**)만 Argo CD 가 배포하고, sync 는 develop merge 후 GitLab CD 잡이 건다(아래 'Argo CD').
 - 이 디렉토리는 GitLab 모노레포 `gitlab.com/sw444149/data_layer_project`(기본 브랜치 `develop`)의 하위 디렉토리다. CI/CD 정의는 저장소 루트 `.gitlab-ci.yml` · `.gitlab/`(`ci/` · `cd/` · `scripts/` · `rules.yml`).
-- 이미지(`build_and_push.sh` 의 27종 — 단 Argo 앱 이미지 — elasticsearch·hadoop·kafka 4종(kafka·schema-registry·kafka-ui·kafka-exporter)·rustfs — 은 MR CI 가 디렉토리 해시 태그로 따로 빌드)와 값 원천 문서(`.env` · `data_layer_airflow/airflow.env`)는 `/project/data_pipeline` 소유. 매니페스트·env 조립은 이 저장소 몫.
+- 이미지(`build_and_push.sh` 의 27종 — 단 Argo 앱 이미지 — elasticsearch·hadoop·kafka 4종(kafka·schema-registry·kafka-ui·kafka-exporter)·rustfs·neo4j — 은 MR CI 가 디렉토리 해시 태그로 따로 빌드)와 값 원천 문서(`.env` · `data_layer_airflow/airflow.env`)는 `/project/data_pipeline` 소유. 매니페스트·env 조립은 이 저장소 몫.
   노드 선행작업(디렉토리·hosts·containerd 레지스트리 신뢰·Longhorn OS 준비)은 `/project/Infrastructure-as-Code-Ansible` 담당.
 - **공통값의 단일 출처는 루트 `values.common.yaml` 의 `global.*`** — `namespace` `harborRegistry`(`data-layer-harbor:80`) `imageTag`(`v0.1.0`) `ingressClassName` `nodes` `kafka` `hadoop` `alloy` `prometheus`
   `postgres` `objstore` `neo4jBoltUri` `hosts` `ingressVip` `env` `secrets`. 차트 values.yaml 에는 `global` 이 없고 **모든 helm 명령에 `-f values.common.yaml`** 을 붙인다
@@ -85,10 +85,16 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
   **`imageTag` 는 차트 로컬 값**(스키마 required `^[0-9a-f]{12}$`) — `data_pipeline/data_layer_rustfs`(공식 `rustfs/rustfs:1.0.3` + `pgsty/mc` 의 정적 `mc` 다단계 복사, `RUN mc --version` 가드) 디렉토리 해시. CD 잡은 배포 앞뒤로 `.gitlab/scripts/rustfs-green.sh`(렌더의 `RUSTFS_VOLUMES` 에서 노드 주소를 펼쳐 노드별 `/health/ready` + `/minio/health/cluster`) — 1대가 이미 빠진 채 롤링을 시작하면 2대 정지가 된다.
   hook Job `rustfs-buckets`(PostSync, 같은 이미지의 `mc` — `MC_CONFIG_DIR=/tmp/.mc`)가 `global.objstore.buckets` 전부 `mb -p` + ILM(`ilm import` = 통째 교체; 420s < 480 < `ARGOCD_WAIT_TIMEOUT` 3600; global 에 없는 `expireDays` 키는 렌더 실패). `config` 내용물 시드는 `mc pipe` 수동(README '버킷'). 노드 디렉토리는 Ansible `rustfs_prereq`(root:root 2770 — uid 10001 + fsGroup 0). PV·SC 는 `Delete=false`, PVC 는 STS 소유 → 앱을 지워도 데이터가 남는다.
   판정·장애 절차는 `RUNBOOK.md`. ⚠ 자격증명 교체는 롤링으로 못 한다 — 1.0.3 은 노드 간 RPC 서명 키를 루트 자격증명에서 만든다(`RUSTFS_RPC_SECRET` 미설정 시) → 300 upgrade 뒤 3대 동시 재시작(RUNBOOK §7).
-- `301-neo4j` — Deployment 1(`Recreate`) + PVC `neo4j-data`(`longhorn` 20Gi) + ClusterIP `neo4j`(bolt 7687 / http 7474). Ingress 없음(Browser 는 port-forward). Community 라 앱 복제 없음 → Longhorn 복제 + `tolerationSeconds` 60(100-base 의 `nodeDownPodDeletionPolicy` 가 페일오버 전제). 페일오버 검증·판정은 `RUNBOOK.md`(301-minio 에서 옮김 — neo4j 로는 미실행).
+- `301-neo4j` — **Argo CD 로 배포**(Application `neo4j` — 처음부터 Argo 로 설치해 helm 릴리스 기록이 없다, 2026-10-25). Deployment 1(`Recreate`) + PVC `neo4j-data`(`longhorn` 20Gi) + ClusterIP `neo4j`(bolt 7687 / http 7474). Ingress 없음(Browser 는 port-forward).
+  Community 라 앱 복제 없음 → Longhorn 복제 + `tolerationSeconds` 60(100-base 의 `nodeDownPodDeletionPolicy` 가 페일오버 전제). 페일오버 검증·판정은 `RUNBOOK.md`(301-minio 에서 옮김 — 노드 장애로는 미실행, ap 비우기는 `cordon` 후 파드 삭제).
+  Argo sync-wave PVC(0) → Service·Deployment(1) — PVC 의 Healthy = Bound 이고 `longhorn` 이 `Immediate` 라 파드 없이 Bound 된다(`WaitForFirstConsumer` 면 교착). **PVC 에 `Delete=false`** — STS 소유가 아닌 템플릿 PVC 라 앱 삭제(기본 연쇄)가 지우면 reclaim Delete 로 데이터 소실.
+  **readiness = 첫 Ready 전 `cypher-shell -a bolt://127.0.0.1:<bolt> … 'RETURN 1'`**(`PLATFORM_NEO4J_*`, 안쪽 `timeout` 20 < `timeoutSeconds` 30) → `/tmp/seen-ready` 뒤 bash `/dev/tcp` 포트만 — 5.26.30 은 기본 DB 기동이 실패해도 Bolt 를 연다(TCP 로는 못 쓰는 DB 가 Ready).
+  seen-ready 라 `ALTER USER` 를 먼저 해도 떠 있는 파드는 Ready 유지, 재기동한 파드는 그때의 Secret 으로 다시 쿼리한다. startup·liveness 는 TCP(liveness 에 인증을 넣으면 비밀번호 불일치 때 재시작 루프).
+  **`imageTag` 는 차트 로컬 값**(스키마 required `^[0-9a-f]{12}$`) — `data_pipeline/data_layer_neo4j`(`neo4j:5.26.30-community` FROM 한 줄) 디렉토리 해시. **CD 잡에 앞뒤 상태 확인이 없다**(지킬 쿼럼이 없고 시작 전 검사는 복구 배포를 막는다 — readiness 가 쿼리라 `app wait --health` 가 곧 green).
+  `ARGOCD_WAIT_TIMEOUT` 900(sync·wait 각각 → 잡 40m) > `progressDeadlineSeconds` 600(넘으면 Degraded → wait 즉시 실패). 2026-10-25 첫 설치: PVC Bound 3초 뒤 Deployment 생성, 재시작 리허설 12초 만에 Ready, merge CD 는 재시작 없이 인수.
   env 는 `secretKeyRef`(`PLATFORM_NEO4J_USER/PASSWORD` → `NEO4J_AUTH`); **`global.secrets.neo4jUser` 는 `"neo4j"` 고정**(아니면 렌더 `fail`). 비밀번호는 빈 볼륨 첫 기동에만 반영(이후는 `ALTER USER`). `ports.bolt` ↔ `global.neo4jBoltUri` 같은 커밋.
-  소비자는 307 graph 컨슈머(300 `PLATFORM_NEO4J_*` 경유) — URI 변경 시 `helm upgrade data-layer-base` + graph 컨슈머 재기동은 사람이. hook 없음. `resources.requests` 유지(메모리 2Gi = heap+pagecache 와 함께 조정). ⚠ `helm uninstall` 은 PVC 삭제 = 데이터 소실.
-- `301-elasticsearch` — **Argo CD 로 배포**(301-hadoop · 301-kafka · 301-rustfs 와 넷, Application `elasticsearch` — helm 으로 install/upgrade 하지 않는다). STS `elasticsearch` ×`len(nodeNames)`(ap/s1/s2), hostNetwork(9200/9300) + 정적 local PV `elasticsearch-local`(`/data/elasticsearch` 20Gi, Retain, `claimRef` 고정) + ClusterIP `elasticsearch`:9200 만. `Parallel` + required podAntiAffinity.
+  소비자는 307 graph 컨슈머(300 `PLATFORM_NEO4J_*` 경유) — URI 변경 시 `helm upgrade data-layer-base` + graph 컨슈머 재기동은 사람이. hook 없음. `resources.requests` 유지(메모리 2Gi = heap+pagecache 와 함께 조정). ⚠ `kubectl delete pvc neo4j-data` = 데이터 소실.
+- `301-elasticsearch` — **Argo CD 로 배포**(301-hadoop · 301-kafka · 301-rustfs · 301-neo4j 와 다섯, Application `elasticsearch` — helm 으로 install/upgrade 하지 않는다). STS `elasticsearch` ×`len(nodeNames)`(ap/s1/s2), hostNetwork(9200/9300) + 정적 local PV `elasticsearch-local`(`/data/elasticsearch` 20Gi, Retain, `claimRef` 고정) + ClusterIP `elasticsearch`:9200 만. `Parallel` + required podAntiAffinity.
   **`RollingUpdate`(hostNetwork 3차트 모두 — readiness 가 게이트)** — readinessProbe 가 green 을 요구해 새 파드가 green 이 돼야 다음 파드로 넘어간다. preStop 이 `cluster.routing.allocation.enable=primaries` + `_flush`(내려간 동안 replica 재복사 방지), 새 파드 readiness 가 첫 green 전에 해제. `terminationGracePeriodSeconds`(180) > preStop. 시작 전 green 은 STS 가 안 보므로 CD 잡이 검사한다.
   **`imageTag` 는 차트 로컬 값이고 values.yaml 에 없다**(스키마 `required`, `^[0-9a-f]{12}$`) — `data_pipeline/data_layer_elasticsearch` 디렉토리 해시를 CD 가 Argo 파라미터로 넣는다. `global.imageTag` 를 안 쓰고, `helm lint/template` 에도 `--set-string imageTag=<해시>` 필수.
   ConfigMap 없음(점 이름 env 가 곧 설정, `xpack.security.enabled=false`). 장애는 ES 복제(마스터 과반 + replica 1 — `number_of_replicas` 0 금지)로, 파드는 노드를 옮기지 않는다. 노드 디렉토리는 Ansible `elasticsearch_prereq`(root:root 2770) = values `data.path`.
@@ -136,14 +142,14 @@ terraform -chdir=100-base init && terraform -chdir=100-base plan
 terraform -chdir=100-base fmt -check && terraform -chdir=100-base validate
 
 # Helm 차트 (300 이후) — 항상 -f values.common.yaml, 릴리스 네임스페이스는 data-layer (300 만 default)
-helm lint 301-neo4j -f values.common.yaml                                   # 문법 + values.schema.json
-helm template neo4j ./301-neo4j -f values.common.yaml                       # 렌더 확인 (클러스터 접근 없음)
-helm template neo4j ./301-neo4j -f values.common.yaml | kubectl diff -f -   # 라이브와 대조
-helm template neo4j ./301-neo4j -f values.common.yaml | kubectl apply --dry-run=server -f -   # API 서버 검증 (CR 을 가진 303 은 필수)
+helm lint 305-api -f values.common.yaml                                     # 문법 + values.schema.json
+helm template api ./305-api -f values.common.yaml                           # 렌더 확인 (클러스터 접근 없음)
+helm template api ./305-api -f values.common.yaml | kubectl diff -f -       # 라이브와 대조
+helm template api ./305-api -f values.common.yaml | kubectl apply --dry-run=server -f -       # API 서버 검증 (CR 을 가진 303 은 필수)
 helm install data-layer-base ./300-data-layer-base -f values.common.yaml -n default          # 300 만 default
 helm install airflow ./304-airflow -f values.common.yaml -n data-layer --timeout 10m         # hook Job 예산 (아래 표)
 
-# Argo 앱 차트 (301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs) — imageTag 가 필수라 해시를 직접 넣는다 (경로는 이 디렉토리 기준)
+# Argo 앱 차트 (301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j) — imageTag 가 필수라 해시를 직접 넣는다 (경로는 이 디렉토리 기준)
 HASH=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_elasticsearch)
 helm lint 301-elasticsearch -f values.common.yaml --set-string imageTag=$HASH
 argocd app get elasticsearch --show-params                                  # Synced/Healthy + 주입된 imageTag (배포는 CD 잡)
@@ -159,6 +165,10 @@ HASH=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_rustfs)   #
 helm lint 301-rustfs -f values.common.yaml --set-string imageTag=$HASH
 argocd app get rustfs --show-params
 kubectl -n data-layer exec rustfs-0 -- sh -c 'for i in 0 1 2; do curl -s -o /dev/null -w "rustfs-$i %{http_code}\n" http://rustfs-$i.rustfs-headless.data-layer.svc.cluster.local:9000/health/ready; done'   # CD 의 rustfs-green 과 같은 확인 (노드에선 클러스터 DNS 가 안 풀려 파드 안에서)
+HASH=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_neo4j)    # 301-neo4j — 이미지 1개(neo4j FROM 한 줄)
+helm lint 301-neo4j -f values.common.yaml --set-string imageTag=$HASH
+argocd app get neo4j --show-params
+kubectl -n data-layer exec deploy/neo4j -- sh -c 'cypher-shell -u "$PLATFORM_NEO4J_USER" -p "$PLATFORM_NEO4J_PASSWORD" "RETURN 1"'   # readiness 의 첫 쿼리와 같은 확인 (CD 는 앞뒤 확인 없음)
 
 # 이미지 빌드/push (200-harbor apply 뒤, 300번대 설치 전 — Terraform/Helm 밖 수동 단계)
 /project/data_pipeline/scripts/build_and_push.sh <TAG>              # 27종 전부 → data-layer-harbor:80/data-layer/<name>:<TAG>
@@ -174,8 +184,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 | 차트 | 릴리스 이름 | 비고 |
 |---|---|---|
 | 300-data-layer-base | `data-layer-base` | `-n default`, `--create-namespace` 금지 |
-| 301-elasticsearch / 301-hadoop / 301-kafka / 301-rustfs | Argo 앱 `elasticsearch` / `hadoop` / `kafka` / `rustfs` | helm 으로 배포하지 않는다 — develop merge 후 CD 잡 |
-| 301-neo4j | `neo4j` | hook 없음, 기본 timeout |
+| 301-elasticsearch / 301-hadoop / 301-kafka / 301-rustfs / 301-neo4j | Argo 앱 `elasticsearch` / `hadoop` / `kafka` / `rustfs` / `neo4j` | helm 으로 배포하지 않는다 — develop merge 후 CD 잡 |
 | 302-monitoring / 303-postgres | `monitoring` / `postgres` | 303 은 103 apply 이후 |
 | 304-airflow | `airflow` | `--timeout 10m`, `--wait`/`--atomic` 금지 |
 | 304-airflow-rsync | `airflow-rsync` | `source.nodeName` 의 원본 디렉토리·개인키가 hostPath 라 없으면 파드가 안 뜬다 |
@@ -218,7 +227,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 - **hook Job**: `spec.template` 불변은 `helm.sh/hook-delete-policy` 로 푼다 — `before-hook-creation,hook-succeeded`(301-kafka·hadoop·rustfs: 성공하면 스스로 사라짐) / `before-hook-creation`(304 `airflow-init`·400 `cdc-mssql-init`: 남는다).
   Argo 앱(301-hadoop · 301-kafka · 301-rustfs)에서는 helm hook 이 PostSync 훅으로 바뀌어 매 sync 마다 돈다 — 예산의 바깥은 helm `--timeout` 대신 CD 의 `ARGOCD_WAIT_TIMEOUT`.
   대기 예산은 **스크립트 루프 < `activeDeadlineSeconds` < helm `--timeout`** 으로 닫고 명령에 `--timeout` 을 적어 둔다(기본 5m). 실패 로그를 남기려면 `backoffLimit: 0` + `restartPolicy: Never` 한 쌍(400 mssql 만 3+OnFailure 예외). hook 리소스는 `helm uninstall` 이 지우지 않는다 — 남은 Job 은 `kubectl delete job`.
-- **`helm uninstall` 의 결과는 차트마다 다르다 — README '주의' 를 먼저 읽는다.** 네임스페이스째(300) / PVC 삭제 = 데이터 소실(301-neo4j · 302 · 303) / PVC 잔존(400) / 안전(304 · 304-airflow-rsync · 305 · 306 · 307 · 308). 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs 는 Argo 앱이라 `helm uninstall` 대상이 아니다(ES·hadoop 은 이관 전 helm 릴리스 기록이 남아 있어 uninstall 하면 Argo 관리 오브젝트가 지워진다, kafka·rustfs 는 처음부터 Argo 로 설치해 기록이 없다). Argo 앱 삭제(`argocd app delete`, 기본 연쇄)는 PV·StorageClass(`Delete=false`)와 PVC(STS 소유)를 남긴다.
+- **`helm uninstall` 의 결과는 차트마다 다르다 — README '주의' 를 먼저 읽는다.** 네임스페이스째(300) / PVC 삭제 = 데이터 소실(302 · 303) / PVC 잔존(400) / 안전(304 · 304-airflow-rsync · 305 · 306 · 307 · 308). 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j 는 Argo 앱이라 `helm uninstall` 대상이 아니다(ES·hadoop 은 이관 전 helm 릴리스 기록이 남아 있어 uninstall 하면 Argo 관리 오브젝트가 지워진다, kafka·rustfs·neo4j 는 처음부터 Argo 로 설치해 기록이 없다). Argo 앱 삭제(`argocd app delete`, 기본 연쇄)는 PV·StorageClass(`Delete=false`)와 PVC(STS 소유 — 301-neo4j 는 PVC 자체에 `Delete=false`)를 남긴다.
   PVC 선택 삭제는 `app.kubernetes.io/name` 까지 걸어서 — `part-of=data-layer` 만으로 지우면 다른 차트의 PVC 까지 잡힌다.
 - **StatefulSet 의 `serviceName`·`podManagementPolicy` 는 불변** → `kubectl delete sts <이름> --cascade=orphan` 후 `helm upgrade`(Argo 앱은 다시 sync — 같은 라벨의 파드를 재기동 없이 입양).
 - **hostNetwork + 정적 local PV 패턴(301-kafka · 301-hadoop · 301-elasticsearch)**: 자기 StorageClass(no-provisioner, WaitForFirstConsumer, Retain) + 노드마다 PV 를 range 로 찍고 `claimRef` 로 STS PVC 이름(`<volume>-<sts>-<ordinal>`)에 미리 묶는다.
@@ -266,10 +275,10 @@ bin/start_server_configuration.sh <경로> etc_hosts
 
 ### Argo CD (104-argocd · `argocd/` · 저장소 루트 `.gitlab/`)
 
-- **Application 1파일 = 앱 1개**(`argocd/<앱>.yaml`, ns `argocd`, project `default`). source = 이 모노레포 `develop` 의 차트 경로, `helm.valueFiles: [../values.common.yaml]`(차트 기준 상대경로), `releaseName` = 기존 helm 릴리스 이름(처음부터 Argo 로 설치한 kafka·rustfs 는 앱 이름), destination `data-layer`.
+- **Application 1파일 = 앱 1개**(`argocd/<앱>.yaml`, ns `argocd`, project `default`). source = 이 모노레포 `develop` 의 차트 경로, `helm.valueFiles: [../values.common.yaml]`(차트 기준 상대경로), `releaseName` = 기존 helm 릴리스 이름(처음부터 Argo 로 설치한 kafka·rustfs·neo4j 는 앱 이름), destination `data-layer`.
 - **자동 sync 없음**(`syncPolicy` 없음) → 배포 시점은 CD 잡이 정한다. `.gitlab/scripts/argocd-deploy.sh` = Harbor 에 해시 태그 존재 확인 → `argocd app set --helm-set-string imageTag=<해시>` → `argocd app sync --revision <CI_COMMIT_SHA>`(develop 이 앞서가도 검증한 커밋만) → `argocd app wait --health`.
   이미지가 여럿인 차트(301-kafka)는 `APP_IMAGES`(`<helm 파라미터>:<이미지>:<디렉토리>` 공백 구분 — `.gitlab/ci/kafka.yml` 의 `.kafka:images`)로 넘겨, 전부 Harbor 확인을 통과해야 파라미터를 한 번에 set 한다(비우면 ES·hadoop 의 단일 `imageTag:<APP_IMAGE_NAME>:<APP_IMAGE_DIR>`).
-  앱별 상태 확인(ES 는 사전 green, hadoop 은 `hdfs-green.sh`, kafka 는 `kafka-green.sh`, rustfs 는 `rustfs-green.sh`(노드별 `/health/ready` + `/minio/health/cluster`)를 배포 앞뒤로)은 `.gitlab/cd/<앱>.yml` 에, `resource_group` 으로 앱당 배포 하나씩.
+  앱별 상태 확인(ES 는 사전 green, hadoop 은 `hdfs-green.sh`, kafka 는 `kafka-green.sh`, rustfs 는 `rustfs-green.sh`(노드별 `/health/ready` + `/minio/health/cluster`)를 배포 앞뒤로 — neo4j 는 없음: 단일 인스턴스라 지킬 쿼럼이 없고 readiness 가 쿼리라 `app wait --health` 가 곧 green)은 `.gitlab/cd/<앱>.yml` 에, `resource_group` 으로 앱당 배포 하나씩.
   sync 타임아웃도 `ARGOCD_WAIT_TIMEOUT` — PostSync 훅(helm hook 이 바뀐 것)이 있는 앱은 훅이 모든 리소스 Healthy 뒤에 돌아 `argocd app sync` 가 롤링 전체를 기다린다. `--helm-set-string` 인 이유: 숫자뿐인 해시가 int 가 되면 스키마(string) 위반.
 - **이미지 태그는 Git 에 없고 앱 파라미터에만 있다.** 태그 = 소스 디렉토리 해시 12자리(`.gitlab/scripts/dir-hash.sh`) → 내용이 같으면 태그가 같아 CI 빌드도 롤링도 생략된다.
   `argocd/<앱>.yaml` 을 다시 `kubectl apply` 해도 파라미터는 남는다(3-way merge — 파일에 없는 필드는 안 건드린다, 2026-10-16 hadoop 앱 server dry-run 으로 확인). 지워지는 건 `kubectl replace` 나 앱 삭제 후 재생성 → 그때는 그 앱의 최근 deploy 잡 Retry 로 복구.
@@ -277,11 +286,12 @@ bin/start_server_configuration.sh <경로> etc_hosts
 - Application 에 finalizer 가 없다 → Application 이나 104 를 지워도 워크로드는 남는다.
 - **차트를 Argo 로 옮기는 순서**(기준 301-elasticsearch): ① values.yaml 에서 `imageTag` 를 빼고 스키마 `required` + `^[0-9a-f]{12}$`(이미지가 여럿이면 `imageTags.<키>` 맵 — 301-kafka) ② `argocd/<앱>.yaml` ③ `.gitlab/rules.yml` `changes` 앵커(소스 디렉토리 + 차트 경로)와 mr/mg 규칙
   ④ `.gitlab/ci/<앱>.yml`(`helm lint/template --set-string imageTag=$HASH` · 이미지 빌드) ⑤ `.gitlab/cd/<앱>.yml`(사전 상태 확인 + `argocd-deploy.sh`) ⑥ 루트 `.gitlab-ci.yml` `include`. 커밋은 단계마다 따로.
+  Deployment + 템플릿 PVC 차트(301-neo4j — 302 도 같은 모양)는 ①에 PVC `Delete=false` + sync-wave(PVC 0 → 워크로드 1)를 더한다 — STS 의 PVC 와 달리 Argo 가 직접 관리해서 앱 삭제가 PVC 까지 지운다.
   ⚠ 이관 전에 라이브를 helm upgrade 로 한 번 맞춘다 — 라이브에 helm 이 넣은 필드의 **종류**가 바뀌면(probe `tcpSocket` → `exec` 등) Argo(kubectl apply)는 옛 필드를 못 지워 `may not specify more than 1 handler type` 으로 첫 sync 가 실패한다(301-hadoop 이관 때 `kubectl diff` 로 재현). 확인은 `helm template ... | kubectl diff -f -` 가 이미지 줄만 바꾸는지.
-- **클러스터에 아직 없는 차트의 첫 설치**(기준 301-kafka 2026-10-17 · 301-rustfs 2026-10-25 도 같은 절차) — CD 는 '떠 있는 앱'을 갱신하는 구조라(시작 전 green) 빈 클러스터에선 merge 해도 막힌다 → MR 단계에서 손으로 1회:
+- **클러스터에 아직 없는 차트의 첫 설치**(기준 301-kafka 2026-10-17 · 301-rustfs 2026-10-25 도 같은 절차 · 시작 전 green 이 없는 301-neo4j 는 Application 만 등록돼 있으면 merge CD 가 설치까지 하지만 첫 기동을 merge 전에 보려고 같은 절차로 했다) — CD 는 '떠 있는 앱'을 갱신하는 구조라(시작 전 green) 빈 클러스터에선 merge 해도 막힌다 → MR 단계에서 손으로 1회:
   MR CI 로 이미지가 Harbor 에 다 있는지 확인 → `kubectl apply -f argocd/<앱>.yaml` → `argocd app set <앱> --revision <feature 브랜치> --helm-set-string ...`(`app set` 은 targetRevision 으로 렌더해 검증하는데 develop 엔 아직 차트가 없다)
   → `argocd app sync` → 확인 → **merge 전에** `argocd app set <앱> --revision develop --validate=false`(안 되돌리면 merge 때 브랜치가 지워진 뒤 CD 의 `app set` 검증이 실패) → merge(같은 매니페스트라 CD 가 파드 재시작 없이 이어받는다). 절차·명령은 301-kafka README '첫 설치'.
-  Harbor 확인 전에 sync 하면 ImagePullBackOff 로 wave 0 에서 멈춘다 → `argocd app terminate-op` → STS 삭제(위 'hostNetwork + 정적 local PV 패턴' 의 ⚠) → 이미지 준비 후 다시 sync.
+  Harbor 확인 전에 sync 하면 ImagePullBackOff 로 wave 0 에서 멈춘다 → `argocd app terminate-op` → STS 삭제(위 'hostNetwork + 정적 local PV 패턴' 의 ⚠) → 이미지 준비 후 다시 sync(Deployment 인 301-neo4j 는 이미지가 생기면 kubelet 이 다시 pull 해 저절로 풀린다).
 - Hadolint 는 CI 이미지(`.gitlab/image_dir/gitlab_cicd`)의 **v2.15.1** 이다 — DL3066(USER 는 숫자) 같은 규칙은 로컬 구버전에 없어 안 잡히므로 같은 버전으로 확인한다(301-kafka 이관 때 2.12 로만 보고 MR CI 에서 실패).
 
 ### 권한 모델 — 워크로드별 RBAC 을 두지 않는다
