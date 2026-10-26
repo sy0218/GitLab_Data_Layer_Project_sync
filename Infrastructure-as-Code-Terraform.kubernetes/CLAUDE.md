@@ -13,7 +13,7 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 - **배포 경로는 둘** — 기본은 사람이 `helm install/upgrade`. `argocd/<앱>.yaml` 에 Application 이 있는 차트(**현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring**)만 Argo CD 가 배포하고, sync 는 develop merge 후 GitLab CD 잡이 건다(아래 'Argo CD').
 - 이 디렉토리는 GitLab 모노레포 `gitlab.com/sw444149/data_layer_project`(기본 브랜치 `develop`)의 하위 디렉토리다. CI/CD 정의는 저장소 루트 `.gitlab-ci.yml` · `.gitlab/`(`ci/` · `cd/` · `scripts/` · `rules.yml`).
 - 이미지(`build_and_push.sh` 의 27종 — 단 Argo 앱 이미지 — elasticsearch·hadoop·kafka 4종(kafka·schema-registry·kafka-ui·kafka-exporter)·rustfs·neo4j·monitoring 3종(alloy·prometheus·grafana) — 은 MR CI 가 디렉토리 해시 태그로 따로 빌드)와 값 원천 문서(`.env` · `data_layer_airflow/airflow.env`)는 `/project/data_pipeline` 소유. 매니페스트·env 조립은 이 저장소 몫.
-  노드 선행작업(디렉토리·hosts·containerd 레지스트리 신뢰·Longhorn OS 준비)은 `/project/Infrastructure-as-Code-Ansible` 담당.
+  노드 선행작업(디렉토리·hosts·containerd 레지스트리 신뢰·Longhorn OS 준비·inotify 한도)은 같은 모노레포의 `Infrastructure-as-Code-Ansible/`(`/data_layer_project/Infrastructure-as-Code-Ansible` — 2026-10-27 이관, 옛 `/project/...`·GitHub 는 보관용) 담당.
 - **공통값의 단일 출처는 루트 `values.common.yaml` 의 `global.*`** — `namespace` `harborRegistry`(`data-layer-harbor:80`) `imageTag`(`v0.1.0`) `ingressClassName` `nodes` `kafka` `hadoop` `alloy` `prometheus`
   `postgres` `objstore` `neo4jBoltUri` `hosts` `ingressVip` `env` `secrets`. 차트 values.yaml 에는 `global` 이 없고 **모든 helm 명령에 `-f values.common.yaml`** 을 붙인다
   (안 주면 `values.schema.json` 이 렌더 전에 막는다 — 스키마가 없는 301-hadoop 만 `nil pointer evaluating ... .hadoop` 으로 죽는다).
@@ -184,7 +184,7 @@ curl -s http://data-layer-prometheus/api/v1/targets | python3 -c "import sys,jso
 /project/data_pipeline/scripts/build_and_push.sh <TAG> <이름>...    # 선별 (303 operand 는 이 방식으로 16.15-<TAG> postgres)
 sh /data_layer_project/data_pipeline/scripts/harbor_backup.sh backup | list | restore   # Harbor 이미지 ↔ RustFS harbor-backup (ap 에서, restore 는 HARBOR_PASSWORD)
 
-# 노드 선행작업 (Ansible 저장소 bin/ — 2인자: <Ansible 절대경로> <all|태그>)
+# 노드 선행작업 (../Infrastructure-as-Code-Ansible/bin/ — 2인자: <Ansible 절대경로 = /data_layer_project/Infrastructure-as-Code-Ansible> <all|태그>)
 bin/start_kafka_prereq.sh / start_hadoop_prereq.sh / start_elasticsearch_prereq.sh / start_rustfs_prereq.sh / start_longhorn.sh <경로> all
 bin/start_airflow_repo_prereq.sh <경로> all      # 디렉토리 + rsync   / sync → 수동 DAG 반영만
 bin/start_server_configuration.sh <경로> etc_hosts

@@ -322,15 +322,15 @@ cd /project
 python3 -m unittest discover -s data_pipeline/tests -v
 
 # Python 코드 검사
-cd /project/data_pipeline
+cd /data_layer_project/data_pipeline
 ruff check .
 
 # Ansible 문법 검사
-cd /project/Infrastructure-as-Code-Ansible
+cd /data_layer_project/Infrastructure-as-Code-Ansible
 ansible-playbook --syntax-check k8s_ansible.yml
 
 # Terraform / Helm 검증
-cd /project/Infrastructure-as-Code-Terraform.kubernetes
+cd /data_layer_project/Infrastructure-as-Code-Terraform.kubernetes
 terraform -chdir=100-base validate
 helm lint 305-api -f values.common.yaml   # argocd/ 등록 차트(301-elasticsearch·hadoop·kafka·rustfs·neo4j)는 이미지 해시를 넣어야 한다 → 각 README
 ```
