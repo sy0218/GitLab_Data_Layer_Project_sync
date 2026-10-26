@@ -1,0 +1,69 @@
+# =====================================================
+# 시스템 공통 Bash 환경 설정
+# =====================================================
+
+
+# -----------------------------------------------------
+# 1. project 환경변수 파일 생성 (copy 자체가 멱등 → 경로/변수는 host.yml에서 관리)
+# -----------------------------------------------------
+- name: "Create project env file from inventory variables"
+  copy:
+    dest: "{{ project_conf_path }}"
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      {% for env in project_envs %}
+      export {{ env }}
+      {% endfor %}
+
+# -----------------------------------------------------
+# 2. bashrc 에 공통 설정 적용 (blockinfile 자체가 멱등 → 대상은 host.yml의 bashrc_targets)
+# -----------------------------------------------------
+- name: "Apply common bash settings to system targets"
+  blockinfile:
+    path: "{{ item }}"
+    marker: "# {mark} ANSIBLE COMMON BASH CONFIG"
+    block: |
+      # Load project environment variables
+      if [ -f {{ project_conf_path }} ]; then
+          source {{ project_conf_path }}
+      fi
+
+      if [ -z "${BASH_COMPLETION_VERSINFO-}" ] && [ -f /usr/share/bash-completion/bash_completion ]; then
+          source /usr/share/bash-completion/bash_completion
+      fi
+
+      # Safe aliases
+      alias rm='rm -i'
+      alias cp='cp -i'
+      alias mv='mv -i'
+
+      # Prompt
+      PS1='[\h:\w] '
+    create: yes
+  loop: "{{ bashrc_targets }}"
+
+# -----------------------------------------------------
+# 3. 검증
+# -----------------------------------------------------
+- name: "Verify project env file exists"
+  stat:
+    path: "{{ project_conf_path }}"
+  register: project_conf
+
+- name: "Verify bash common config applied"
+  command: 'grep -q "ANSIBLE COMMON BASH CONFIG" {{ item }}'
+  loop: "{{ bashrc_targets }}"
+  register: bash_check
+  changed_when: false
+  failed_when: false
+
+- name: "Assert bash common environment applied"
+  assert:
+    that:
+      - project_conf.stat.exists
+      - item.rc == 0
+    success_msg: "Good!.. | Common bash config applied: {{ item.item }}"
+    fail_msg: "ERROR!.. | Common bash config NOT applied: {{ item.item }}"
+  loop: "{{ bash_check.results }}"

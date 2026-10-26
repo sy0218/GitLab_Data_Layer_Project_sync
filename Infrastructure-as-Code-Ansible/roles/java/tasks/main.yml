@@ -1,0 +1,30 @@
+# =====================================================
+# Java 설치 (변수 기반)
+# =====================================================
+
+
+# -----------------------------------------------------
+# 1. OpenJDK 설치 (apt 자체가 멱등)
+# -----------------------------------------------------
+- name: "Install OpenJDK (version {{ java_version }})"
+  apt:
+    name: "openjdk-{{ java_version }}-jdk"
+    state: present
+    update_cache: yes # apt update 먼저 실행
+    cache_valid_time: 3600 # 캐시가 1시간 이내면 update 생략
+
+# -----------------------------------------------------
+# 2. Java 설치 검증 (타겟 서버에서 확인)
+# -----------------------------------------------------
+- name: "Check installed Java version"
+  command: java -version # 버전 정보는 stderr로 출력됨
+  register: java_check
+  changed_when: false
+
+- name: "Assert Java {{ java_version }} is installed"
+  assert:
+    that:
+      - "'openjdk' in java_check.stderr"
+      - java_version in java_check.stderr # 조건문 안에서는 {{ }} 없이 변수 직접 참조
+    success_msg: "Good!.. | Java {{ java_version }} installed successfully"
+    fail_msg: "ERROR!.. | Java {{ java_version }} is NOT installed"

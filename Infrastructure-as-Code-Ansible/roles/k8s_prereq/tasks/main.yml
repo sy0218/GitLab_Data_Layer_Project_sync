@@ -1,0 +1,98 @@
+# -----------------------------------------------------
+# K8s 사전 준비 — 커널 모듈 + sysctl
+# -----------------------------------------------------
+# overlay: containerd의 overlayfs 스토리지 드라이버용
+# br_netfilter: 브리지 트래픽을 iptables가 보도록 함 (kubeadm preflight 요구 항목 —
+#               CNI는 Cilium eBPF라 데이터플레인은 iptables를 타지 않는다)
+# [주의] 스왑은 끄지 않음 — kubelet failSwapOn: false + LimitedSwap 구성 (k8s_master 롤 참고)
+# -----------------------------------------------------
+
+# 1. 부팅 시 커널 모듈 자동 로드 등록 (copy 자체가 멱등)
+- name: "Persist kernel modules"
+  copy:
+    content: |
+      overlay
+      br_netfilter
+    dest: /etc/modules-load.d/k8s.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+# 2. 커널 모듈 즉시 로드 (modprobe 모듈 자체가 멱등 — 이미 로드돼 있으면 changed=0)
+#    (community.general 컬렉션 필요 — collection_check 롤이 사전 검증)
+- name: "Load kernel modules"
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - overlay
+    - br_netfilter
+
+# 3. sysctl 파라미터 영구 등록 + 즉시 적용 (sysctl 모듈 자체가 멱등)
+#    (ansible.posix 컬렉션 필요 — collection_check 롤이 사전 검증)
+- name: "Set sysctl params for K8s"
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "1"
+    sysctl_file: /etc/sysctl.d/k8s.conf
+    sysctl_set: true # /proc/sys 런타임 값도 즉시 반영
+    reload: true
+  loop:
+    - net.bridge.bridge-nf-call-iptables
+    - net.bridge.bridge-nf-call-ip6tables
+    - net.ipv4.ip_forward
+
+# -----------------------------------------------------
+# 검증
+# -----------------------------------------------------
+# 커널 모듈 로드 확인 (/sys/module 디렉토리 존재 여부)
+- name: "Check loaded kernel modules"
+  stat:
+    path: "/sys/module/{{ item }}"
+  register: module_stat
+  loop:
+    - overlay
+    - br_netfilter
+
+- name: "Assert kernel modules loaded"
+  assert:
+    that:
+      - item.stat.exists
+    success_msg: "Good!.. | Module loaded: {{ item.item }}"
+    fail_msg: "ERROR!.. | Module NOT loaded: {{ item.item }}"
+  loop: "{{ module_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# sysctl 런타임 값 확인
+- name: "Check sysctl runtime values"
+  command: "sysctl -n {{ item }}"
+  register: sysctl_check
+  changed_when: false
+  loop:
+    - net.bridge.bridge-nf-call-iptables
+    - net.bridge.bridge-nf-call-ip6tables
+    - net.ipv4.ip_forward
+
+- name: "Assert sysctl values applied"
+  assert:
+    that:
+      - item.stdout == "1"
+    success_msg: "Good!.. | sysctl applied: {{ item.item }} = 1"
+    fail_msg: "ERROR!.. | sysctl NOT applied: {{ item.item }}"
+  loop: "{{ sysctl_check.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# cgroup v2 확인 (스왑 LimitedSwap은 cgroup v2 전제)
+- name: "Check cgroup version"
+  command: stat -fc %T /sys/fs/cgroup
+  register: cgroup_check
+  changed_when: false
+
+- name: "Assert cgroup v2 enabled"
+  assert:
+    that:
+      - cgroup_check.stdout == "cgroup2fs"
+    success_msg: "Good!.. | cgroup v2 enabled"
+    fail_msg: "ERROR!.. | cgroup v2 NOT enabled ({{ cgroup_check.stdout }})"

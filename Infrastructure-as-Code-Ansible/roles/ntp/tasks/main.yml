@@ -1,0 +1,30 @@
+# =====================================================
+# NTP 설정
+# =====================================================
+
+
+# -----------------------------------------------------
+# 1. NTP 서버 설정 (lineinfile 자체가 멱등)
+# -----------------------------------------------------
+- name: "Set NTP server to 0.kr.pool.ntp.org"
+  lineinfile:
+    path: /etc/systemd/timesyncd.conf
+    regexp: '^#?NTP='
+    line: 'NTP=0.kr.pool.ntp.org'
+    state: present
+  notify: Restart timesyncd # 변경 시에만 재시작
+
+# -----------------------------------------------------
+# 2. NTP 설정 검증 (타겟 서버 파일 확인)
+# -----------------------------------------------------
+- name: "Check NTP server setting"
+  command: "grep '^NTP=' /etc/systemd/timesyncd.conf"
+  register: ntp_check
+  changed_when: false
+
+- name: "Assert NTP server is set"
+  assert:
+    that:
+      - "'NTP=0.kr.pool.ntp.org' in ntp_check.stdout"
+    success_msg: "Good!.. | NTP server is set to 0.kr.pool.ntp.org"
+    fail_msg: "ERROR!.. | NTP server is NOT set"

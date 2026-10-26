@@ -1,0 +1,112 @@
+# =====================================================
+# /etc/hosts 생성 (인벤토리 기반 전체 관리)
+# =====================================================
+
+
+# -----------------------------------------------------
+# 1. /etc/hosts 생성 (copy: content 자체가 멱등 → 내용이 같으면 changed=0)
+# -----------------------------------------------------
+- name: "Create /etc/hosts from inventory"
+  copy:
+    dest: /etc/hosts
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      127.0.0.1   localhost
+      ::1         localhost
+
+      {% for host in groups['server_configuration'] %}
+      {{ hostvars[host]['ansible_host'] }} {{ host }}
+      {% endfor %}
+
+      {% for host in groups['server_configuration'] %}
+      {{ hostvars[host]['ansible_host'] }} {{ data_layer_dns_names | join(' ') }}
+      {% endfor %}
+
+      {{ ingress_vip }} {{ data_layer_vip_dns_names | join(' ') }}
+
+
+# -----------------------------------------------------
+# 2. /etc/hosts 설정 검증 (타겟 서버 파일에서 서버별 항목 확인)
+# -----------------------------------------------------
+- name: "Check /etc/hosts entries"
+  command: "grep -F '{{ hostvars[item].ansible_host }} {{ item }}' /etc/hosts"
+  loop: "{{ groups['server_configuration'] }}"
+  register: hosts_check
+  changed_when: false
+  failed_when: false
+
+- name: "Assert /etc/hosts entries present"
+  assert:
+    that:
+      - item.rc == 0
+    success_msg: "Good!.. | /etc/hosts entry present: {{ item.item }}"
+    fail_msg: "ERROR!.. | /etc/hosts entry missing: {{ item.item }}"
+  loop: "{{ hosts_check.results }}"
+
+# -----------------------------------------------------
+# 3. data-layer DNS 이름 검증 (node 계열)
+# -----------------------------------------------------
+- name: "Check /etc/hosts data-layer DNS entries"
+  command: "grep -F '{{ hostvars[item].ansible_host }} {{ data_layer_dns_names | join(' ') }}' /etc/hosts"
+  loop: "{{ groups['server_configuration'] }}"
+  register: dns_hosts_check
+  changed_when: false
+  failed_when: false
+
+- name: "Assert /etc/hosts data-layer DNS entries present"
+  assert:
+    that:
+      - item.rc == 0
+    success_msg: "Good!.. | /etc/hosts DNS entry present: {{ hostvars[item.item].ansible_host }} {{ data_layer_dns_names | join(' ') }}"
+    fail_msg: "ERROR!.. | /etc/hosts DNS entry missing/incomplete: {{ hostvars[item.item].ansible_host }} {{ data_layer_dns_names | join(' ') }}"
+  loop: "{{ dns_hosts_check.results }}"
+
+# -----------------------------------------------------
+# 4. 이름 출현 횟수까지 확인 → 기대값은 '이름 개수 × 노드 수'다.
+# -----------------------------------------------------
+- name: "Count /etc/hosts data-layer DNS name occurrences"
+  shell: "grep -owE '{{ data_layer_dns_names | join('|') }}' /etc/hosts | wc -l"
+  register: dns_hosts_count
+  changed_when: false
+  failed_when: false
+
+- name: "Assert /etc/hosts data-layer DNS name occurrence count"
+  assert:
+    that:
+      - dns_hosts_count.stdout | int == (data_layer_dns_names | length) * (groups['server_configuration'] | length)
+    success_msg: "Good!.. | data-layer DNS name occurrences: {{ dns_hosts_count.stdout }} (names: {{ data_layer_dns_names | length }} x nodes: {{ groups['server_configuration'] | length }})"
+    fail_msg: "ERROR!.. | data-layer DNS name occurrences={{ dns_hosts_count.stdout }} (expected {{ (data_layer_dns_names | length) * (groups['server_configuration'] | length) }} = names {{ data_layer_dns_names | length }} x nodes {{ groups['server_configuration'] | length }})"
+
+# -----------------------------------------------------
+# 5. data-layer DNS 이름 검증 (VIP 계열)
+# -----------------------------------------------------
+- name: "Check /etc/hosts ingress VIP DNS entry"
+  command: "grep -F '{{ ingress_vip }} {{ data_layer_vip_dns_names | join(' ') }}' /etc/hosts"
+  register: vip_hosts_check
+  changed_when: false
+  failed_when: false
+
+- name: "Assert /etc/hosts ingress VIP DNS entry present"
+  assert:
+    that:
+      - vip_hosts_check.rc == 0
+    success_msg: "Good!.. | /etc/hosts VIP entry present: {{ ingress_vip }} {{ data_layer_vip_dns_names | join(' ') }}"
+    fail_msg: "ERROR!.. | /etc/hosts VIP entry missing/incomplete: {{ ingress_vip }} {{ data_layer_vip_dns_names | join(' ') }}"
+
+# -----------------------------------------------------     
+# 6. 이름 출현 횟수까지 확인
+# -----------------------------------------------------
+- name: "Count /etc/hosts ingress VIP DNS name occurrences"
+  shell: "grep -owE '{{ data_layer_vip_dns_names | join('|') }}' /etc/hosts | wc -l"
+  register: vip_hosts_count
+  changed_when: false
+  failed_when: false
+
+- name: "Assert /etc/hosts ingress VIP DNS name occurrence count"
+  assert:
+    that:
+      - vip_hosts_count.stdout | int == (data_layer_vip_dns_names | length)
+    success_msg: "Good!.. | VIP DNS name occurrences: {{ vip_hosts_count.stdout }} (names: {{ data_layer_vip_dns_names | length }} x 1 line)"
+    fail_msg: "ERROR!.. | VIP DNS name occurrences={{ vip_hosts_count.stdout }} (expected {{ data_layer_vip_dns_names | length }} — VIP 는 노드 수만큼 반복하지 않는다)"

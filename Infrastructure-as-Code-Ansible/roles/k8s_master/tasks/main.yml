@@ -1,0 +1,99 @@
+# -----------------------------------------------------
+# K8s 컨트롤플레인 초기화 (마스터 노드)
+# -----------------------------------------------------
+# [주의] kubeadm init은 1회성 부트스트랩 — creates 게이팅으로 재실행 시 스킵
+#  - init 이후 pod_subnet/kubernetes_swap_behavior/skipPhases 등 변경은 재실행으로
+#    반영되지 않음 → k8s_reset 후 재구축 필요
+#  - init이 중간에 실패한 노드는 kubeadm reset -f 후 재실행
+#  - kubectl 계정은 인벤토리 kubernetes_admin_user로 관리 (.kube/config 배포 대상)
+#    롤 내부 kubectl 태스크는 계정과 무관하게 KUBECONFIG=admin.conf로 실행
+#  - CNI는 이 롤이 설치하지 않는다 → k8s_cilium 롤 담당 (그래서 여기선 노드가 NotReady)
+# -----------------------------------------------------
+
+# 1. kubeadm init 설정 배포 (template 자체가 멱등)
+- name: "Deploy kubeadm init config"
+  template:
+    src: kubeadm-config.yaml.j2
+    dest: /root/kubeadm-config.yaml
+    owner: root
+    group: root
+    mode: "0600"
+
+# 2. 컨트롤플레인 초기화 (비멱등 명령 — creates 게이팅: 이미 init된 노드는 스킵)
+#    (--ignore-preflight-errors=Swap: 사전 검사 통과용 — 실제 스왑 동작은
+#     kubeadm-config의 KubeletConfiguration(failSwapOn/swapBehavior)이 담당)
+- name: "Initialize control plane"
+  command:
+    cmd: kubeadm init --config /root/kubeadm-config.yaml --ignore-preflight-errors=Swap
+    creates: /etc/kubernetes/admin.conf
+
+# 3. kubectl 계정 홈 디렉토리 조회 (조회 전용 → 상태 변경 없음, 계정 없으면 즉시 실패)
+- name: "Get kubectl user home"
+  command: "getent passwd {{ kubernetes_admin_user }}"
+  register: kube_user_passwd
+  changed_when: false
+
+# 4. 홈 디렉토리 변수화 (passwd 6번째 필드 = 홈 디렉토리)
+- name: "Set kubeconfig home"
+  set_fact:
+    kube_user_home: "{{ kube_user_passwd.stdout.split(':')[5] }}"
+
+# 5. kubectl 계정용 .kube 디렉토리 생성 (file 모듈 자체가 멱등)
+- name: "Create .kube directory"
+  file:
+    path: "{{ kube_user_home }}/.kube"
+    state: directory
+    owner: "{{ kubernetes_admin_user }}"
+    group: "{{ kubernetes_admin_user }}"
+    mode: "0700"
+
+# 6. kubectl 계정용 kubeconfig 복사 (copy 자체가 멱등)
+- name: "Copy admin.conf to user kubeconfig"
+  copy:
+    src: /etc/kubernetes/admin.conf
+    dest: "{{ kube_user_home }}/.kube/config"
+    remote_src: true
+    owner: "{{ kubernetes_admin_user }}"
+    group: "{{ kubernetes_admin_user }}"
+    mode: "0600"
+
+
+# -----------------------------------------------------
+# 7. 검증
+#      - CNI 미설치 상태라 노드는 NotReady 가 정상
+#      - Ready 검증은 Cilium 롤이 담당
+# -----------------------------------------------------
+# 마스터 노드가 API에 등록됐는지 대기
+- name: "Wait for master node registered"
+  command: kubectl get nodes -l node-role.kubernetes.io/control-plane --no-headers
+  register: master_node_status
+  changed_when: false
+  until: master_node_status.stdout != ""
+  retries: 18 # 최대 3분 대기 (18회 x 10초)
+  delay: 10
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+# 마스터 노드 INTERNAL-IP 확인
+- name: "Check master node internal IP"
+  command: >-
+    kubectl get nodes -l node-role.kubernetes.io/control-plane -o
+    'jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}'
+  register: master_internal_ip
+  changed_when: false
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+# 스왑 활성 유지 확인 (LimitedSwap 구성 전제)
+- name: "Check active swap"
+  command: swapon --noheadings --show=NAME
+  register: master_swap_check
+  changed_when: false
+
+- name: "Assert control plane bootstrapped with swap on"
+  assert:
+    that:
+      - master_internal_ip.stdout == ansible_host # host-only IP 사용 확인 (조건문 안에서는 {{ }} 금지)
+      - swap_file_path in master_swap_check.stdout_lines # 스왑 활성 유지 확인
+    success_msg: "Good!.. | Control plane bootstrapped ({{ master_internal_ip.stdout }}, swap on) → CNI 미설치라 NotReady 정상"
+    fail_msg: "ERROR!.. | Wrong node IP or swap off"

@@ -1,0 +1,18 @@
+# =================================================
+# BuildKit 설치 버전 고정 (buildkitd 사용)
+#   → docker 없이 이미지를 빌드/push 하기 위한 데몬
+# =================================================
+buildkit_version: "0.32.2"
+
+# 설치 경로 → 버전별 디렉토리 + /usr/local/bin 심볼릭 링크(버전 변경 시 링크만 교체)
+buildkit_install_root: /application/buildkit
+
+# -------------------------------------------------
+# Harbor push 인증 (buildkitd 사용)
+#
+# [주의] 비밀번호는 Terraform 200-harbor secrets.auto.tfvars 의
+#   - harbor_admin_password 와 글자 그대로 같아야 한다.
+# -------------------------------------------------
+buildkit_registry: "data-layer-harbor:80"
+buildkit_registry_user: "admin"
+buildkit_registry_password: "Harbor12345"

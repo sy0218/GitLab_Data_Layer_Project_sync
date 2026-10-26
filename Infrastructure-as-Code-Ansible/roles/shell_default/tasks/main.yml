@@ -1,0 +1,29 @@
+# =====================================================
+# 시스템 기본 shell 변경 (dash → bash)
+# =====================================================
+
+
+# -----------------------------------------------------
+# 1. /bin/sh 를 bash 로 연결 (file: link 자체가 멱등 → 이미 bash면 changed=0)
+# -----------------------------------------------------
+- name: "Point /bin/sh to bash"
+  file:
+    src: /usr/bin/bash
+    dest: /bin/sh
+    state: link
+    follow: false # 기존 링크(dash)를 따라가지 않고 링크 자체를 교체
+
+# -----------------------------------------------------
+# 2. 시스템 기본 shell 변경 검증 (타겟 서버에서 확인)
+# -----------------------------------------------------
+- name: "Check default /bin/sh target"
+  command: readlink -f /bin/sh
+  register: sh_check
+  changed_when: false
+
+- name: "Assert default /bin/sh points to bash"
+  assert:
+    that:
+      - sh_check.stdout == '/usr/bin/bash'
+    success_msg: "Good!.. | Default shell (/bin/sh) is set to bash"
+    fail_msg: "ERROR!.. | Default shell (/bin/sh) is NOT bash (current: {{ sh_check.stdout }})"

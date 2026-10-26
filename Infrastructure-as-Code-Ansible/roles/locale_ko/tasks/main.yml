@@ -1,0 +1,46 @@
+# =====================================================
+# Korean Locale 설정
+# =====================================================
+
+
+# -----------------------------------------------------
+# 1. 한국어 언어팩 설치 (apt 자체가 멱등)
+# -----------------------------------------------------
+- name: "Install Korean language package"
+  apt:
+    name: language-pack-ko
+    state: present
+    update_cache: yes
+    cache_valid_time: 3600 # 캐시가 1시간 이내면 update 생략
+
+# -----------------------------------------------------
+# 2. ko_KR.UTF-8 로케일 생성 (locale_gen 모듈 자체가 멱등)
+# -----------------------------------------------------
+- name: "Create ko_KR.UTF-8 locale"
+  locale_gen:
+    name: ko_KR.UTF-8
+    state: present
+
+# -----------------------------------------------------
+# 3. 시스템 기본 로케일을 한국어로 설정 (lineinfile 자체가 멱등)
+# -----------------------------------------------------
+- name: "Set default language to Korean"
+  lineinfile:
+    path: /etc/default/locale
+    regexp: '^LANG='
+    line: 'LANG=ko_KR.UTF-8'
+
+# -----------------------------------------------------
+# 4. Korean Locale 검증 (타겟 서버 파일 확인)
+# -----------------------------------------------------
+- name: "Check system default locale"
+  command: "grep '^LANG=' /etc/default/locale"
+  register: locale_check
+  changed_when: false
+
+- name: "Assert system default locale is Korean"
+  assert:
+    that:
+      - "'LANG=ko_KR.UTF-8' in locale_check.stdout"
+    success_msg: "Good!.. | System default locale is set to Korean (ko_KR.UTF-8)"
+    fail_msg: "ERROR!.. | System locale is NOT Korean"
