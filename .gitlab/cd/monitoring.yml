@@ -1,0 +1,48 @@
+# ================================================================
+# [monitoring]
+#   - Monitoring (Alloy / Prometheus / Grafana)
+#   - develop merge 시 ArgoCD로 배포
+#   - MR에서 빌드한 Harbor 이미지를 재사용
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# - 이미지 표(.monitoring:images) = ${CI_PROJECT_DIR}/.gitlab/ci/monitoring.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 1. CD 이미지 준비
+#   - MR에서 빌드한 gitlab_cicd 이미지를 Harbor에서 재사용
+#   - 별도 빌드 없이 CD 실행 환경만 준비 → buildkit 확인 잡은 MR 전용이라 needs 를 비운다
+# ----------------------------------------------------------------
+Monitoring:setup-cd-image:
+  stage: setup
+  extends: [.setup-image, .rules:monitoring:develop:mg]
+  needs: []
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. ArgoCD 배포
+#   - 배포 앞뒤 green 검사 없음 → 지킬 쿼럼이 없고, 앞 검사는 고장 난 모니터링을 고치는 배포까지 막는다
+#   - resource_group → 동시 배포 방지
+#   - readiness → Prometheus /-/ready(TSDB + 설정 로드) · Grafana /api/health(DB) · Alloy 스크랩 경로 응답 → app wait --health 가 곧 green
+#   - Deployment 는 600초 안에 Ready 가 안 되면 Degraded → wait 즉시 실패
+#     DaemonSet(Alloy)은 Degraded 가 없어 Progressing 으로 남는다 → ARGOCD_WAIT_TIMEOUT 까지 기다린 뒤 실패
+#   - ARGOCD_WAIT_TIMEOUT 900 은 sync·wait 각각 → 잡 timeout 40m
+# ----------------------------------------------------------------
+Monitoring:deploy:
+  stage: deploy
+  extends: [.monitoring:images, .rules:monitoring:develop:mg]
+  needs: [Monitoring:setup-cd-image]
+  image: ${gitlab_cicd}
+  resource_group: argocd-monitoring
+  timeout: 40m
+  variables:
+    ARGOCD_APP: "monitoring"
+    ARGOCD_WAIT_TIMEOUT: "900"
+  before_script:
+    - !reference [.log-file, before_script]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/*.sh
+    - sh "${GITLAB_SCRIPTS_DIR}/argocd-deploy.sh"

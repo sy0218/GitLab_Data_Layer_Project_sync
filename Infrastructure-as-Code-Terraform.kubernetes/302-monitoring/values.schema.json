@@ -1,0 +1,217 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "monitoring values",
+  "description": "원본 302-monitoring 의 'default 없는 변수 = tfvars 강제' 규칙의 Helm 판 — 필수 키 누락·오타·형식 오류를 렌더(lint/template/install) 시점에 잡는다. 이 차트가 global 에서 실제로 참조하는 키만 required 로 선언한다(values.common.yaml 을 -f 로 주지 않으면 렌더 전에 실패). global 에는 다른 차트용 키도 함께 들어오므로 additionalProperties 를 막지 않는다.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "global",
+    "alloy",
+    "prometheus",
+    "grafana",
+    "imageTags"
+  ],
+  "properties": {
+    "global": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "namespace",
+        "harborRegistry",
+        "ingressClassName",
+        "hosts",
+        "alloy",
+        "prometheus"
+      ],
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "RFC 1123 라벨 — 소문자/숫자/하이픈만. 소유자는 300-data-layer-base",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        },
+        "harborRegistry": {
+          "type": "string",
+          "description": "스킴 없는 레지스트리 주소 — 밑줄 금지(Docker 이미지 참조 파서의 domain 규칙)",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(:[0-9]+)?$"
+        },
+        "ingressClassName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hosts": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Ingress 호스트 — grafana 는 300 의 GRAFANA_URL/GF_SERVER_ROOT_URL 과 같은 값이어야 iframe 임베드가 뜬다(같은 global 에서 오므로 어긋날 수 없다)",
+          "required": [
+            "grafana",
+            "prometheus"
+          ],
+          "properties": {
+            "grafana": {
+              "type": "string",
+              "description": "호스트명 라벨 — 밑줄 금지",
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            },
+            "prometheus": {
+              "type": "string",
+              "description": "호스트명 라벨 — 밑줄 금지",
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            }
+          }
+        },
+        "alloy": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "config.alloy 컴포넌트 이름에서 나오는 노출 경로 — prometheus.yml 스크랩 경로와 alloy DaemonSet 프로브(startupProbe = cadvisorMetricsPath, readinessProbe = nodeMetricsPath)가 같은 값을 본다",
+          "required": [
+            "nodeMetricsPath",
+            "cadvisorMetricsPath"
+          ],
+          "properties": {
+            "nodeMetricsPath": {
+              "type": "string",
+              "pattern": "^/.+"
+            },
+            "cadvisorMetricsPath": {
+              "type": "string",
+              "pattern": "^/.+"
+            }
+          }
+        },
+        "prometheus": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "이 차트가 렌더하는 prometheus.yml 이 참조하는 값",
+          "required": [
+            "scrapeInterval"
+          ],
+          "properties": {
+            "scrapeInterval": {
+              "type": "string",
+              "description": "Prometheus duration 형식 (예: 30s, 1m)",
+              "pattern": "^[0-9]+(ms|s|m|h|d|w|y)$"
+            }
+          }
+        }
+      }
+    },
+    "alloy": {
+      "type": "object",
+      "description": "키 오타가 조용히 기본값으로 남지 않도록 추가 키를 막는다",
+      "additionalProperties": false,
+      "required": [
+        "port"
+      ],
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "hostNetwork 라 노드의 포트를 그대로 점유한다",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    "prometheus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "retention",
+        "storageSize",
+        "storageClass",
+        "port"
+      ],
+      "properties": {
+        "retention": {
+          "type": "string",
+          "pattern": "^[0-9]+(ms|s|m|h|d|w|y)$"
+        },
+        "storageSize": {
+          "type": "string",
+          "description": "K8s 수량 형식 (예: 20Gi)",
+          "pattern": "^[0-9]+(Ei|Pi|Ti|Gi|Mi|Ki)$"
+        },
+        "storageClass": {
+          "type": "string",
+          "minLength": 1
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "nodeNames": {
+          "type": "array",
+          "description": "파드를 배치할 노드 후보 → nodeAffinity kubernetes.io/hostname In. 여러 개면 그 중 한 곳에 뜬다(replicas 1)",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "grafana": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "storageSize",
+        "storageClass",
+        "port"
+      ],
+      "properties": {
+        "storageSize": {
+          "type": "string",
+          "pattern": "^[0-9]+(Ei|Pi|Ti|Gi|Mi|Ki)$"
+        },
+        "storageClass": {
+          "type": "string",
+          "minLength": 1
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "nodeNames": {
+          "type": "array",
+          "description": "파드를 배치할 노드 후보 → nodeAffinity kubernetes.io/hostname In. 여러 개면 그 중 한 곳에 뜬다(replicas 1)",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "imageTags": {
+      "type": "object",
+      "description": "이미지별 태그 — values.yaml 에 두지 않는다. CD 가 ArgoCD 파라미터(--helm-set-string imageTags.<키>=<해시>)로 각 소스 디렉토리 해시 12자리(.gitlab/scripts/dir-hash.sh)를 넣는다. --set 이 아니라 --set-string 이어야 한다(숫자뿐인 해시가 int 가 되면 string 위반)",
+      "additionalProperties": false,
+      "required": [
+        "alloy",
+        "prometheus",
+        "grafana"
+      ],
+      "properties": {
+        "alloy": {
+          "type": "string",
+          "description": "DaemonSet alloy — data_pipeline/data_layer_alloy 디렉토리 해시",
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "prometheus": {
+          "type": "string",
+          "description": "Deployment prometheus — data_pipeline/data_layer_prometheus 디렉토리 해시",
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "grafana": {
+          "type": "string",
+          "description": "Deployment grafana — data_pipeline/data_layer_grafana 디렉토리 해시(대시보드 JSON 포함)",
+          "pattern": "^[0-9a-f]{12}$"
+        }
+      }
+    }
+  }
+}
