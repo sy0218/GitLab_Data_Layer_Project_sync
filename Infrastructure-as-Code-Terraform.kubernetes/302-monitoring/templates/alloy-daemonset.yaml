@@ -49,7 +49,7 @@ spec:
 
       annotations:
         # alloy-config 가 같은 릴리스라 해시를 계산할 수 있다
-        # → 설정이 바뀌면 helm upgrade 만으로 롤아웃된다(수동 rollout restart 불필요).
+        # → 설정이 바뀌면 merge 후 Argo sync 만으로 롤아웃된다(수동 rollout restart 불필요).
         checksum/config: {{ include (print $.Template.BasePath "/configmap-alloy.yaml") . | sha256sum }}
 
     spec:

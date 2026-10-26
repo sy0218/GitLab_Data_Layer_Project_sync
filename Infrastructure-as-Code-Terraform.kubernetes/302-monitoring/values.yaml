@@ -2,7 +2,7 @@
 # [values.yaml → 302-monitoring 이 소유하는 값만]
 #
 # 공통값(global.*)은 → 저장소 루트 values.common.yaml 에 정의합니다.
-#   helm install monitoring ./302-monitoring -f values.common.yaml -n data-layer
+#   Argo CD 앱 monitoring 이 같은 파일을 valueFiles 로 함께 넣는다 (argocd/monitoring.yaml)
 #
 # Ingress 호스트는 global.hosts 에 있다(300 이 GRAFANA_URL·GF_SERVER_ROOT_URL 조립에 같은 값을 쓴다).
 #

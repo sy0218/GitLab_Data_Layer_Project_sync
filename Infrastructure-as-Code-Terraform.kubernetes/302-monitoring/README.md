@@ -1,21 +1,48 @@
-# 302-monitoring — Helm 차트
+# 302-monitoring
 
-**Terraform 스택에서 Helm 차트로 전환된 두 번째 스택**(첫 번째는 300-data-layer-base).
-모니터링 3종을 만든다 — 수집(Alloy) → 저장·질의(Prometheus) → 화면(Grafana).
+모니터링 3종 — 수집(Alloy) → 저장·질의(Prometheus) → 화면(Grafana).
+**Argo CD 앱 `monitoring`** — develop merge 후 GitLab CD 가 배포한다(`helm install/upgrade` 를 쓰지 않는다). 처음부터 Argo 로 설치해(2026-10-27) helm 릴리스 기록이 없다.
 
-| 구성 | 오브젝트 | 역할 |
+| 구성 | 오브젝트 (sync-wave) | 역할 |
 |---|---|---|
-| Alloy | DaemonSet `alloy` | 노드마다 1개, 서버(node)·컨테이너(cadvisor) 메트릭 노출. 설정 `alloy-config` 는 이 차트 소유(`checksum/config` 자동 롤아웃) |
-| Prometheus | Deployment `prometheus` + PVC `prometheus-data` + Service + Ingress | 스크랩·저장·질의. UI 는 `http://data-layer-prometheus` (무인증). 설정 `prometheus-config` 는 이 차트 소유(`checksum/config` 자동 롤아웃) |
-| Grafana | Deployment `grafana` + PVC `grafana-data` + Service + Ingress | 대시보드. `http://data-layer-grafana` |
+| Alloy | DaemonSet `alloy` (2) | 노드마다 1개(hostNetwork :12345, privileged), 서버(node)·컨테이너(cadvisor) 메트릭 노출. 설정 `alloy-config` |
+| Prometheus | PVC `prometheus-data` (0) · Deployment `prometheus` + Service + Ingress (1) | 스크랩·저장·질의. `nodeNames` s1, UI `http://data-layer-prometheus`(무인증). 설정 `prometheus-config` |
+| Grafana | PVC `grafana-data` (0) · Deployment `grafana` + Service + Ingress (2) | 대시보드. `nodeNames` s2, `http://data-layer-grafana`. 데이터소스 `grafana-datasource` |
 
-**300-data-layer-base 가 먼저 설치되어 있어야 한다** — 네임스페이스, Grafana 계정이 담긴
-공용 ConfigMap/Secret, Prometheus `kubernetes_sd` 가 쓰는 API 권한(ClusterRoleBinding)이
-전부 거기서 온다. 권한이 없으면 파드는 정상 기동한 채 `/targets` 만 조용히 빈다.
+선행
+- 300-data-layer-base — 네임스페이스, Grafana 계정(공용 Secret `GF_SECURITY_ADMIN_*`)·`GRAFANA_URL`(공용 ConfigMap), Prometheus `kubernetes_sd` 가 쓰는 권한(ClusterRoleBinding).
+  권한이 없으면 파드는 정상 기동한 채 `/targets` 만 **조용히** 빈다 — readiness 로는 못 잡는다(아래 '확인').
+- 100-base — StorageClass `longhorn`(`Immediate` — wave 0 PVC 가 파드 없이 혼자 Bound 된다).
+- **노드 inotify 한도** — Ansible `user_open_files` 롤(`fs.inotify.max_user_instances` 512). 커널 기본 128 은 root 가 containerd-shim(컨테이너마다)·kubelet·
+  컨트롤플레인으로 거의 다 써서, Alloy 의 cAdvisor 가 `inotify_init: too many open files` 로 기동하지 못한다(아래 '첫 설치').
+- 노드마다 포트 12345 가 비어 있어야 한다(Alloy 가 hostNetwork 라 노드 포트를 그대로 쓴다).
+- 104-argocd + `argocd/monitoring.yaml` 등록.
+
+## 설계
+
+- **sync-wave: ConfigMap·PVC(0) → Prometheus(1) → Grafana·Alloy(2)** — Argo 는 앞 wave 가 Healthy 가 돼야 다음 wave 를 만든다.
+  - Prometheus 가 Grafana 보다 먼저 — Grafana 의 데이터소스다. Prometheus 가 고장(예: prometheus.yml 오류 → 600초 뒤 Degraded)이면
+    sync 가 wave 1 에서 실패해 Grafana(Recreate — 건드리면 화면도 끊긴다)를 그대로 둔다.
+  - Alloy 는 마지막 — 아무도 Alloy 를 기다리지 않는다(Prometheus 가 pull, Service 없음). 그리고 Argo 에서 DaemonSet 은 **Degraded 가 없고
+    Progressing 으로만 남는다** — 앞 wave 에 두면 Alloy 가 한 노드에서 막힐 때 Prometheus·Grafana 배포까지 타임아웃까지 붙잡힌다.
+    마지막 wave 는 적용하면 sync 가 끝나고, 완료 확인은 CD 의 `argocd app wait --health` 가 한다.
+- **PVC 에 `Delete=false`** — 템플릿 PVC 라 Argo 가 직접 관리한다. `argocd app delete`(기본 연쇄)가 같이 지우면 longhorn reclaimPolicy 가 Delete 라
+  화면에서 만든 대시보드(grafana.db)와 보관 메트릭이 사라진다.
+- **readiness = 'Argo 가 Healthy 라고 하면 실제로 동작'** — 각 버전 소스로 확인한 판정 기준이다.
+
+  | 대상 | 프로브 | 이유 |
+  |---|---|---|
+  | Prometheus | readiness `/-/ready` · liveness `/-/healthy` | v3.5.0: `/-/ready` 는 TSDB(WAL 재생)가 열리고 prometheus.yml 로드가 성공한 뒤에만 200 — 설정이 틀리면 프로세스가 종료한다. `/-/healthy` 는 항상 200 → WAL 재생이 길어도 재시작하지 않는다 |
+  | Grafana | readiness `/api/health`(10초) | v12.0.2: HTTP 응답 + DB `SELECT 1`(실패 503). 60초 간격이면 떠도 최대 1분 늦게 Ready, 고장이 나도 6분 뒤에야 빠진다 |
+  | Alloy | startup cadvisor 경로(5초 × 24) → readiness node 경로(10초 × 3) · liveness `/-/ready` | v1.17.0: HTTP 서버가 설정 로드 **전에** 뜬다 → `/-/healthy` 는 로드 전에도 200(컴포넌트 0개)이라 못 쓴다. 컴포넌트 경로는 로드 전·이름이 안 맞으면 404 → Prometheus 가 긁는 경로 2개가 실제로 응답해야 Ready |
+
+  Alloy 는 Service 가 없어 readiness 가 트래픽이 아니라 **DaemonSet 롤링(노드 하나씩)과 Argo Healthy** 에만 쓰인다. 초기 로드가 실패하면 Alloy 는 종료한다
+  → Ready 가 안 되고 롤링은 첫 노드에서 멈춘다(나머지 노드는 옛 버전 그대로).
+- **이미지 태그는 3개(`imageTags.alloy/prometheus/grafana`)** — 각 소스 디렉토리 해시라 대시보드만 바뀌면 Grafana 만 재기동된다(`global.imageTag` 를 쓰지 않는다).
 
 **수집/스크랩 설정의 소유자는 이미지가 아니라 이 차트의 ConfigMap 이다.**
 alloy·prometheus 이미지는 `FROM` 한 줄(Harbor 경유 목적)이라 설정 변경에 재빌드·새 태그가 필요 없다.
-설정과 파드가 **같은 릴리스**라 `checksum/config` 자동 롤아웃이 걸려 있다 — `helm upgrade` 한 번이면 끝이다:
+설정과 파드가 같은 앱이라 checksum 어노테이션이 걸려 있다 — 설정을 고친 merge 의 CD sync 가 그대로 롤아웃한다:
 
 | ConfigMap | 내용 | 소비자 | 롤아웃 트리거 |
 |---|---|---|---|
@@ -23,24 +50,79 @@ alloy·prometheus 이미지는 `FROM` 한 줄(Harbor 경유 목적)이라 설정
 | `prometheus-config` | prometheus.yml | Deployment `prometheus` | `checksum/config` |
 | `grafana-datasource` | datasource.yml | Deployment `grafana` | `checksum/datasource` |
 
-```bash
-helm upgrade monitoring ./302-monitoring -f values.common.yaml -n data-layer
-```
+checksum 은 렌더 결과 전체라 **ConfigMap 템플릿의 주석만 고쳐도 롤아웃된다**(Prometheus·Grafana 는 Recreate 라 짧게 끊긴다).
 
-Grafana 대시보드 JSON 만은 이미지에 굽는다(`data_layer_grafana/provisioning/dashboards`) —
-values 에서 파생될 값이 없는 순수 콘텐츠라서다. 고치면 재빌드 + 새 태그가 필요하다.
+Grafana 대시보드 JSON 만은 이미지에 굽는다(`data_pipeline/data_layer_grafana/provisioning/dashboards`) — values 에서 파생될 값이 없는 순수 콘텐츠라서다.
+고치면 grafana 디렉토리 해시가 바뀌어 MR CI 가 새 태그를 빌드하고, merge 후 CD 가 Grafana 만 재기동한다.
 반대로 데이터소스는 URL 이 prometheus Service 의 네임스페이스·포트에서 파생되므로 ConfigMap 이 소유한다
 (이미지에 구우면 `prometheus.port` 를 바꿔도 따라오지 않는 복사본이 된다).
 
-수집 설정이 참조하는 값(`global.alloy.*MetricsPath`·`global.prometheus.scrapeInterval`)은
-`values.common.yaml` 에 있다 — 300 이 렌더하는 파일은 없지만 값의 정의처는 그대로다.
-워크로드 쪽 값은 이 차트가 소유한다
-(`alloy.port`·`prometheus.retention/storageSize/storageClass/port/nodeNames`·`grafana.*`).
+## 배포 = MR → merge → CD
 
-구 Terraform 의 `depends_on`(ConfigMap→워크로드, Service→Ingress)은 Helm 의 kind 순서 설치
-(ConfigMap/PVC → 워크로드 → Ingress)가 대신한다 — 별도 장치가 없다.
+```text
+MR    : Monitoring:Hadolint · helm-lint · build   (이미지 3종 — 같은 해시 태그가 Harbor 에 있으면 빌드 생략)
+merge : Monitoring:deploy = Harbor 태그 3개 확인 → argocd app set imageTags.* → sync (wave 0 → 1 → 2) → wait --health
+```
 
-## 접속 주소 (구 terraform output 승계)
+```bash
+# 차트 검증 (IaC 디렉토리 기준) — imageTags 3개는 스키마 required
+SETS=$(for d in alloy prometheus grafana; do echo "--set-string imageTags.$d=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_$d)"; done)
+helm lint 302-monitoring -f values.common.yaml $SETS
+helm template monitoring 302-monitoring -f values.common.yaml $SETS | kubectl diff -f -   # 라이브와 대조
+```
+
+- 이미지 표(`<helm 파라미터>:<Harbor 이미지>:<소스 디렉토리>`)는 `.gitlab/ci/monitoring.yml` 의 `.monitoring:images` 하나 — lint·build·deploy 가 같은 표를 본다.
+- **CD 잡에 앞뒤 상태 확인이 없다** — 지킬 쿼럼이 없고, 시작 전 검사는 고장 난 모니터링을 고치는 배포까지 막는다.
+  readiness 가 실제 동작을 보므로 `app wait --health` 가 곧 확인이다(`/targets` 가 비는 경우만 예외 — '확인').
+- 대기 예산: Deployment 는 600초 안에 Ready 가 안 되면 Degraded(`progressDeadlineSeconds` 기본값) → wait 즉시 실패.
+  DaemonSet(Alloy)은 Degraded 가 없어 `ARGOCD_WAIT_TIMEOUT` 900(sync·wait 각각 → 잡 40m)까지 기다린 뒤 실패한다.
+- CD 는 이 차트 경로나 이미지 디렉토리(`data_pipeline/data_layer_{alloy,prometheus,grafana}`)가 바뀐 merge 에만 돈다.
+  `values.common.yaml` 만 바뀐 경우(호스트명·스크랩 주기·메트릭 경로)는 CD 가 돌지 않으니 `argocd app sync monitoring` 으로 반영한다.
+
+### 첫 설치 (2026-10-27)
+
+CD 에 시작 전 검사가 없어 Application 만 등록돼 있으면 첫 merge 의 CD 가 설치까지 한다. 그래도 첫 기동을 merge 전에 보려고
+neo4j 와 같은 절차로 MR 단계에서 손으로 설치했다(흐름은 301-kafka README '첫 설치'). 명령은 저장소 루트 기준이다.
+
+```bash
+# 1) MR CI 통과 → Harbor 에 태그 3개가 있어야 다음으로 (200)
+for d in alloy prometheus grafana; do
+  curl -s -o /dev/null -w "$d %{http_code}\n" "http://data-layer-harbor/api/v2.0/projects/data-layer/repositories/$d/artifacts/$(sh .gitlab/scripts/dir-hash.sh data_pipeline/data_layer_$d)"
+done
+
+# 2) Application 등록 — develop 에 아직 차트가 없어 ComparisonError 가 정상
+kubectl apply -f Infrastructure-as-Code-Terraform.kubernetes/argocd/monitoring.yaml
+
+# 3) feature 브랜치와 태그 3개를 한 명령으로 (app set 은 바꾼 설정으로 렌더해 검증한다) → 첫 sync
+argocd app set monitoring --revision <feature 브랜치> $(for d in alloy prometheus grafana; do echo "--helm-set-string imageTags.$d=$(sh .gitlab/scripts/dir-hash.sh data_pipeline/data_layer_$d)"; done)
+argocd app sync monitoring
+argocd app wait monitoring --health --timeout 900
+
+# 4) merge 전에 develop 으로 되돌린다 — 안 되돌리면 merge 때 브랜치가 지워진 뒤 CD 의 app set 검증이 실패한다
+argocd app set monitoring --revision develop --validate=false
+
+# 5) MR merge → CD 가 같은 매니페스트를 sync 해 파드 재시작 없이 이어받는다
+```
+
+이 절차로 설치한 기록:
+
+```text
++0s    wave 0  PVC 2개 생성
++3s    wave 1  Prometheus 생성 (PVC Bound 대기)
++25s           Prometheus Ready
++33s   wave 2  Grafana · Alloy 생성 (Prometheus Ready 확인 뒤) → sync 작업 끝 (33초)
++43s           Alloy s1 · s2 Ready
++70s           Grafana Ready (첫 기동 DB 준비)
++23m           Alloy ap Ready — 노드 inotify 한도 상향 뒤 (그 전 재시작 9번)
+merge          CD sync 5초, 리소스 전부 unchanged → 파드 재시작 없이 인수
+```
+
+ap 의 Alloy 만 `inotify_init: too many open files` 로 CrashLoopBackOff 였다 — ap(control-plane, 파드가 가장 많음)에서 root 가 inotify 인스턴스
+128 중 126 을 쓰고 있어(containerd-shim 79 · systemd 8 · kubelet 7 · controller-manager 7 · apiserver 6 …) cAdvisor 를 만들지 못했고,
+초기 로드 실패라 Alloy 가 종료했다. Ansible `user_open_files` 로 3노드를 512 로 올리자 다음 재시작에서 Ready 가 됐다.
+그동안 Prometheus·Grafana 는 정상이었고(Alloy 가 마지막 wave), 앱은 Degraded 가 아니라 Progressing 으로 남아 있었다.
+
+## 접속 주소
 
 내부 Service 주소(서버 간 호출)와 외부 Ingress 주소(브라우저)는 역할이 다르니 섞지 않는다:
 
@@ -51,61 +133,48 @@ values 에서 파생될 값이 없는 순수 콘텐츠라서다. 고치면 재�
 | 외부 Prometheus | `http://data-layer-prometheus` | 브라우저 (디버깅 UI, 무인증) |
 | 외부 Grafana | `http://data-layer-grafana` | 브라우저 / iframe |
 
-인그레스로 열었다고 내부 호출(데이터소스 등)을 외부 이름으로 바꾸면 안 된다 —
-그 이름은 파드 안에서 해석되지 않는다.
+인그레스로 열었다고 내부 호출(데이터소스 등)을 외부 이름으로 바꾸면 안 된다 — 그 이름은 파드 안에서 해석되지 않는다.
 
 ## values 계약
 
-- `global.*` 은 **이 차트에 없다** — 저장소 루트 `values.common.yaml` 이 유일한 정의처다
-  (`-f values.common.yaml`). 여기서 쓰는 것은 `namespace`(300 소유) · `harborRegistry` ·
-  `imageTag`(build_and_push.sh 에 넘긴 값과 같은 불변 태그) · `ingressClassName` ·
-  `hosts.grafana`/`hosts.prometheus` 다.
+- `global.*` 은 **이 차트에 없다** — 저장소 루트 `values.common.yaml` 이 유일한 정의처다(`-f values.common.yaml`).
+  여기서 쓰는 것은 `namespace`(300 소유) · `harborRegistry` · `ingressClassName` · `hosts.grafana`/`hosts.prometheus` · `alloy.*MetricsPath` · `prometheus.scrapeInterval` 이다.
+- `imageTags.*` 는 차트 로컬 값이고 values.yaml 에 없다 — CD 가 Argo 파라미터로 넣는다. 직접 helm 을 쓸 때도 `--set-string`
+  (숫자뿐인 해시를 `--set` 으로 넣으면 int 가 되어 스키마 위반).
 - `hosts.grafana` 는 300 의 `GRAFANA_URL` 과 같은 값에서 온다. Grafana 자신의 `GF_SERVER_ROOT_URL` 은 이 차트가
-  그 키를 `configMapKeyRef` 로 번역해 넣는다(300 에 사본 키 없음) — Ingress 주소와 Grafana 가 믿는 자기 주소가
-  어긋날 수 없다(구 grafana.host 복사본은 삭제됐다).
-- `alloy.*MetricsPath` — config.alloy 컴포넌트 이름과 결합된 경로. Prometheus 스크랩 경로와
-  alloy readinessProbe 가 같은 값 하나를 보므로, 컴포넌트 이름을 바꾸면 여기도 같이 바꾼다.
-- kafka-jmx 잡은 파드 라벨 `app=kafka` + 포트 이름 `metrics` 로 301-kafka 브로커 파드(:9404)를 발견한다
-  — static 타깃도, 복사본 값도 없다(instance = 파드 이름 kafka-N).
-- `values.schema.json` 이 필수 키·형식(호스트명 밑줄 금지, host:port 형식 등)을 렌더 시점에
-  강제한다 — 구 "환경 의존 변수는 default 없이 tfvars 강제" 규칙의 승계.
-- 값 변경 = values 수정 → `helm upgrade`(추후에는 git push + argocd sync). kubectl 직접 수정 금지.
+  그 키를 `configMapKeyRef` 로 번역해 넣는다(300 에 사본 키 없음) — Ingress 주소와 Grafana 가 믿는 자기 주소가 어긋날 수 없다.
+- `alloy.*MetricsPath` — config.alloy 컴포넌트 이름과 결합된 경로. Prometheus 스크랩 경로와 Alloy 프로브(startup = cadvisor, readiness = node)가
+  같은 값을 본다 → 컴포넌트 이름만 바꾸고 경로를 안 바꾸면 Alloy 가 Ready 가 안 돼 롤링이 첫 노드에서 멈춘다.
+- 스크랩 잡 6개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator) 전부 kubernetes_sd 다.
+  kafka-jmx 잡은 파드 라벨 `app=kafka` + 포트 이름 `metrics` 로 301-kafka 브로커 파드(:9404)를 발견한다 — static 타깃도, 복사본 값도 없다(instance = 파드 이름 kafka-N).
+- `values.schema.json` 이 필수 키·형식(호스트명 밑줄 금지, 태그 12자리 해시 등)을 렌더 시점에 강제한다.
+- 값 변경 = values 수정 → MR → merge → CD. kubectl 로 직접 고치지 않는다(다음 sync 가 덮는다).
 
-## 설치 (최초 1회)
-
-전제: 300-data-layer-base 설치 완료 + Harbor 에 이미지 push 완료
-(`build_and_push.sh` — alloy/prometheus/grafana 포함).
-
-release 기록은 `data-layer` 에 둔다 — 300 과 달리 네임스페이스가 이미 있으므로
-300 이 겪은 '기록 둘 곳이 아직 없는' 문제가 없다.
+## 확인
 
 ```bash
-helm template monitoring ./302-monitoring -f values.common.yaml            # 미리보기 (클러스터 접근 없음)
-helm install monitoring ./302-monitoring -f values.common.yaml -n data-layer
+argocd app get monitoring --show-params                       # Synced / Healthy + 태그 3개
+kubectl -n data-layer get pod -l 'app in (alloy,prometheus,grafana)' -o wide   # alloy 는 노드마다 1개
 
-# 확인
-helm -n data-layer ls
-kubectl -n data-layer get ds/alloy deploy/prometheus deploy/grafana
-# http://data-layer-prometheus/targets 에서 5개 잡이 UP 인지 확인
+# 수집 대상 — 잡별 up 수 (첫 수집은 scrapeInterval 60초 뒤)
+curl -s http://data-layer-prometheus/api/v1/targets | python3 -c "
+import sys, json, collections
+c = collections.Counter((t['labels']['job'], t['health']) for t in json.load(sys.stdin)['data']['activeTargets'])
+for (job, h), n in sorted(c.items()): print(f'{job:16} {h:7} {n}')"
+
+curl -s http://data-layer-grafana/api/health                  # {"database": "ok", ...}
+for ip in 192.168.56.38 192.168.56.39 192.168.56.40; do       # Alloy — hostNetwork 라 노드IP:12345
+  echo "$ip $(curl -s -o /dev/null -w '%{http_code}' http://$ip:12345/-/ready)"
+done
 ```
 
-⚠ `helm uninstall monitoring -n data-layer` 는 `grafana-data`·`prometheus-data` PVC 를 모두 지운다 —
-화면에서 만든 대시보드(먼저 JSON export → 이미지 provisioning 에 반영)와 보관기간치 메트릭이 사라진다.
-두 PVC 는 릴리스 리소스이고 longhorn StorageClass 의 `reclaimPolicy` 가 `Delete` 라 볼륨 실체까지 삭제된다.
+2026-10-27 기준 수집 대상은 alloy-node 3 · alloy-cadvisor 3 · kafka-jmx 3 · kafka-exporter 1 · cnpg-operator 1 = 11개 모두 up 이다
+(postgres 잡은 303 이 아직 설치되지 않아 대상이 0개).
 
-## 일상 운영
+## 주의
 
-```bash
-helm lint 302-monitoring -f values.common.yaml                                      # 문법 + 스키마 검사
-helm template monitoring 302-monitoring -f values.common.yaml                       # 렌더 확인 (클러스터 접근 없음)
-helm template monitoring 302-monitoring -f values.common.yaml | kubectl diff -f -   # 라이브와 대조
-helm upgrade monitoring ./302-monitoring -f values.common.yaml -n data-layer        # 값/설정 변경 반영
-
-# 재기동 없이 Prometheus 설정 리로드 (--web.enable-lifecycle)
-kubectl -n data-layer exec deploy/prometheus -- wget -qO- --post-data='' http://localhost:9090/-/reload
-```
-
-## 추후 ArgoCD
-
-이 차트는 그대로 ArgoCD Application 의 `source.path` 가 될 수 있다(300 README 와 같은 경로).
-sync-wave 는 300 다음 — 공용 오브젝트가 먼저 있어야 한다는 순서 규칙을 wave 가 대신 지킨다.
+- 변경은 MR → merge → CD 가 반영한다 — `helm install/upgrade/uninstall` 을 섞지 않는다(수동은 CD 잡 재실행 또는 `argocd app set/sync`).
+- Argo 앱을 지워도 PVC 두 개는 남는다(`Delete=false`) — 지워지는 건 `kubectl delete pvc` 뿐이고, 그러면 longhorn reclaimPolicy 가 Delete 라
+  화면에서 만든 대시보드와 보관 메트릭이 함께 삭제된다. 지우기 전에 대시보드는 JSON export 를 받아 이미지 provisioning 에 넣는다.
+- 노드를 새로 만들거나 늘리면 Ansible `user_open_files` 를 먼저 돌린다 — 없으면 컨테이너가 많은 노드에서 Alloy 만 CrashLoop 한다.
+- Alloy DaemonSet 에 `maxSurge` 를 켜지 않는다 — hostNetwork 라 새 파드와 옛 파드가 같은 노드 포트 12345 를 두고 부딪친다(기본 maxUnavailable 1 이 옛 파드를 먼저 내린다).
