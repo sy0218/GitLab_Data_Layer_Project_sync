@@ -1,0 +1,13 @@
+# ===============================================
+# [Grafana]
+#   - Prometheus 데이터를 대시보드로 시각화
+#   - 기본 대시보드는 이미지에 포함
+#   - 데이터소스 설정은 Helm ConfigMap에서 주입
+#
+# - 대시보드 변경 → 이미지 재빌드 후 Rollout 필요
+# - Grafana 데이터는 Longhorn PVC에 저장
+# ===============================================
+FROM grafana/grafana:12.0.2
+
+# 기본 대시보드 자동 로드
+COPY provisioning/dashboards /etc/grafana/provisioning/dashboards
