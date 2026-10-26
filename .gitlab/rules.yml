@@ -53,6 +53,13 @@
     - data_pipeline/data_layer_neo4j/**/*
     - Infrastructure-as-Code-Terraform.kubernetes/301-neo4j/**/*
 
+  # 모니터링 관련 소스 (이미지 3종 + 차트)
+  monitoring: &changes-monitoring
+    - data_pipeline/data_layer_alloy/**/*
+    - data_pipeline/data_layer_prometheus/**/*
+    - data_pipeline/data_layer_grafana/**/*
+    - Infrastructure-as-Code-Terraform.kubernetes/302-monitoring/**/*
+
 # ----------------------------------------------------------------
 # CI (feature → develop PR)
 #   - 변경된 컴포넌트만 CI ⤵
@@ -91,6 +98,11 @@
     - if: *if-mr-develop
       changes: *changes-neo4j
 
+.rules:monitoring:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-monitoring
+
 # ----------------------------------------------------------------
 # CD (develop Merge)
 #   - 변경된 컴포넌트만 CD → 이미지 승격 / 배포
@@ -119,6 +131,11 @@
   rules:
     - if: *if-mg-develop
       changes: *changes-neo4j
+
+.rules:monitoring:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-monitoring
 
 # ----------------------------------------------------------------
 # CD (develop Merge)
