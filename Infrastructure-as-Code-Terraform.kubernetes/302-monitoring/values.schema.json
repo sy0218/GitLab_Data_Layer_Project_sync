@@ -63,7 +63,7 @@
         "alloy": {
           "type": "object",
           "additionalProperties": true,
-          "description": "300 이 렌더하는 config.alloy / prometheus.yml 이 참조하는 경로. alloy DaemonSet 의 readinessProbe 도 nodeMetricsPath 를 쓴다",
+          "description": "config.alloy 컴포넌트 이름에서 나오는 노출 경로 — prometheus.yml 스크랩 경로와 alloy DaemonSet 프로브(startupProbe = cadvisorMetricsPath, readinessProbe = nodeMetricsPath)가 같은 값을 본다",
           "required": [
             "nodeMetricsPath",
             "cadvisorMetricsPath"

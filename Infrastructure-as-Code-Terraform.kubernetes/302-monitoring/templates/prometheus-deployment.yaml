@@ -82,6 +82,7 @@ spec:
               cpu: "100m"
               memory: "512Mi"
 
+          # /-/ready = TSDB(WAL 재생) 열림 + prometheus.yml 로드 성공 뒤에만 200 → 설정이 틀리면 프로세스가 종료돼 Ready 가 안 된다
           readinessProbe:
             httpGet:
               path: /-/ready
@@ -90,6 +91,7 @@ spec:
             periodSeconds: 10
             failureThreshold: 6
 
+          # /-/healthy 는 웹 서버가 뜨면 항상 200 → WAL 재생이 길어져도 재시작하지 않는다
           livenessProbe:
             httpGet:
               path: /-/healthy

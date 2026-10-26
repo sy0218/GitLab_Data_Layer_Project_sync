@@ -92,13 +92,14 @@ spec:
               cpu: "100m"
               memory: "256Mi"
 
-          # HTTP 응답 가능 여부 확인 → 트래픽 수신 시작
+          # /api/health = HTTP 응답 + DB(SELECT 1) 확인 → DB 가 실패하면 503 이라 Ready 에서 빠진다
+          # 10초 간격 → 뜨면 바로 Ready, 고장도 1분 안에 빠진다(60초 간격이면 최대 1분 늦게 Ready·6분 뒤에야 빠짐)
           readinessProbe:
             httpGet:
               path: /api/health
               port: http
             initialDelaySeconds: 15
-            periodSeconds: 60
+            periodSeconds: 10
             failureThreshold: 6
 
           # 프로세스가 정상 동작하는지 확인 → 비정상 시 재시작

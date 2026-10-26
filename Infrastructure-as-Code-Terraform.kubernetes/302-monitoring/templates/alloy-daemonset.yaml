@@ -103,23 +103,32 @@ spec:
               cpu: "100m"
               memory: "128Mi"
 
-          # Alloy가 메트릭을 제공할 준비가 되었는지 확인
+          # 기동 확인 → cAdvisor 경로가 응답할 때까지 대기
+          # 설정 로드 전에는 404 → 설정/경로 오류도 여기서 검출
+          # 통과 전에는 readiness·liveness 가 돌지 않는다 → initialDelaySeconds 불필요
+          startupProbe:
+            httpGet:
+              path: {{ .Values.global.alloy.cadvisorMetricsPath }}
+              port: http-metrics
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 24  # 최대 2분
+
+          # Prometheus 가 긁는 node 경로가 응답해야 Ready (Service 가 없어 트래픽용이 아니라 롤링 기준)
+          # Ready 후 DaemonSet 롤링 업데이트가 다음 노드로 진행
           readinessProbe:
             httpGet:
               path: {{ .Values.global.alloy.nodeMetricsPath }}
               port: http-metrics
-            initialDelaySeconds: 20
-            periodSeconds: 30
+            periodSeconds: 10
             timeoutSeconds: 5
-            failureThreshold: 5
+            failureThreshold: 3
 
-          # Alloy 프로세스가 정상 동작하는지 확인
-          # 계속 실패하면 kubelet이 컨테이너를 재시작
+          # 프로세스 정상 동작 확인 → 계속 실패하면 kubelet이 재시작
           livenessProbe:
             httpGet:
               path: /-/ready
               port: http-metrics
-            initialDelaySeconds: 30
             periodSeconds: 60
             timeoutSeconds: 5
             failureThreshold: 5
