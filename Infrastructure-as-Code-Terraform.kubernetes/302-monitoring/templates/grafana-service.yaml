@@ -10,6 +10,8 @@ kind: Service
 metadata:
   name: grafana
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
   labels:
     app: grafana
     app.kubernetes.io/name: grafana

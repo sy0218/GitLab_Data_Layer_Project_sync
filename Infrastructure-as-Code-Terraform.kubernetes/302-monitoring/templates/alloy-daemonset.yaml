@@ -21,6 +21,10 @@ kind: DaemonSet
 metadata:
   name: alloy
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    # 마지막 wave → Prometheus가 Alloy를 Pull하므로 Alloy를 기다릴 서비스가 없음
+    # DaemonSet은 Argo에서 Degraded가 없어 막히면 실패 없이 Progressing으로만 남음 → 앞 wave에 두면 Prometheus·Grafana까지 타임아웃까지 대기
+    argocd.argoproj.io/sync-wave: "2"
   labels:
     app: alloy
     app.kubernetes.io/name: alloy

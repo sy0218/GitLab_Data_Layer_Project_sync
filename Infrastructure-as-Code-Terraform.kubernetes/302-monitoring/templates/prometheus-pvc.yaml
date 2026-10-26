@@ -7,6 +7,11 @@ kind: PersistentVolumeClaim # 쿠버네티스 PVC 리소스
 metadata:
   name: prometheus-data
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    # 파드보다 먼저 Bound → longhorn SC 는 Immediate 라 혼자 Bound 된다(WaitForFirstConsumer 면 교착). 전체 순서는 prometheus-deployment.yaml
+    argocd.argoproj.io/sync-wave: "0"
+    # Argo 앱을 지워도 PVC 는 남긴다 → longhorn reclaimPolicy 가 Delete 라 지워지면 보관 메트릭도 사라진다
+    argocd.argoproj.io/sync-options: Delete=false
   labels:
     app: prometheus
     app.kubernetes.io/name: prometheus

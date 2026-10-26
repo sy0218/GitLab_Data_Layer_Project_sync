@@ -11,6 +11,9 @@ kind: Deployment
 metadata:
   name: grafana
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    # 데이터소스(Prometheus, wave 1)가 Ready 인 뒤 → 전체 순서는 prometheus-deployment.yaml
+    argocd.argoproj.io/sync-wave: "2"
   labels:
     app: grafana
     app.kubernetes.io/name: grafana

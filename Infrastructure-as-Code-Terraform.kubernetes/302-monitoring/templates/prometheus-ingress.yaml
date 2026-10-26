@@ -8,6 +8,8 @@ kind: Ingress # 쿠버네티스 인그레스 리소스
 metadata:
   name: prometheus
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     app: prometheus
     app.kubernetes.io/name: prometheus
