@@ -1,6 +1,8 @@
 [모니터링 스택 배포 완료]
 Release: {{ .Release.Name }}
-Chart  : {{ .Chart.Name }}-{{ .Chart.Version }}
+Chart  : {{ .Chart.Name }}-{{ .Chart.Version }} (배포 = Argo CD 앱 monitoring)
+Image  : alloy:{{ .Values.imageTags.alloy }} / prometheus:{{ .Values.imageTags.prometheus }} / grafana:{{ .Values.imageTags.grafana }}
+         (각 data_layer_<이름> 디렉토리 해시 — MR CI 가 빌드, CD 가 Argo 파라미터로 넣는다)
 
 
 [구성]
@@ -47,10 +49,10 @@ http://grafana.{{ .Values.global.namespace }}.svc.cluster.local:{{ .Values.grafa
 [노드 배치]
 Prometheus / Grafana 는 values.yaml 의 nodeNames 에 적힌 노드에만 뜬다. (nodeAffinity)
 
-prometheus:
-  nodeNames: ["ap"]   # 여러 개면 그중 한 곳 → replicas 1 이라 전부에 뜨는 게 아니다
+prometheus.nodeNames: {{ .Values.prometheus.nodeNames | toJson }}  /  grafana.nodeNames: {{ .Values.grafana.nodeNames | toJson }}
+→ 여러 개면 그중 한 곳 → replicas 1 이라 전부에 뜨는 게 아니다
 
-- 배치 노드를 바꾸려면 이 목록만 고치고 helm upgrade → 매니페스트는 건드리지 않는다.
+- 배치 노드를 바꾸려면 이 목록만 고쳐 MR → merge → CD → 매니페스트는 건드리지 않는다.
 - 키를 지우면 고정이 풀린다. (스케줄러가 아무 노드나 고름)
 - Alloy 는 대상이 아니다. DaemonSet 이라 모든 노드에 1개씩 뜨는 것이 목적이다.
 
@@ -60,26 +62,26 @@ prometheus:
 - Namespace / 공용 ConfigMap(data-layer-env) / Secret / RBAC을 제공한다.
 - 수집·스크랩 설정은 300이 아니라 이 차트가 소유한다. (아래 [설정 변경])
 - RBAC이 없으면 파드는 정상 기동한 채 /targets만 조용히 빈다.
+- 노드 inotify 한도 512 (Ansible user_open_files) → 없으면 Alloy 의 cAdvisor 가 inotify_init 에 실패해 기동하지 못한다.
 
 
 [설정 변경]
-설정 ConfigMap 3종을 이 차트가 소유한다 → helm upgrade 한 번으로 반영된다.
+설정 ConfigMap 3종을 이 차트가 소유한다 → 고친 것을 merge 하면 CD 의 Argo sync 가 반영한다.
 
   alloy-config        (config.alloy)      → ds/alloy
   prometheus-config   (prometheus.yml)    → deploy/prometheus
   grafana-datasource  (datasource.yml)    → deploy/grafana
 
-helm upgrade monitoring ./302-monitoring \
-  -f values.common.yaml -n data-layer
-
 - 파드 템플릿의 checksum 어노테이션이 ConfigMap 해시를 들고 있다.
   → 설정이 바뀌면 해시가 바뀌어 자동 롤아웃된다. 수동 rollout restart 불필요.
+  → 해시는 렌더 결과 전체라 ConfigMap 템플릿의 주석만 고쳐도 롤아웃된다.
 - Grafana 대시보드(JSON)만은 이미지에 구워져 있다.
-  → 고치면 이미지 재빌드 + 새 태그가 필요하다. (build_and_push.sh <TAG> grafana)
-- ConfigMap을 kubectl로 직접 수정하지 않는다. values 를 고쳐 helm upgrade 한다.
+  → 고치면 grafana 디렉토리 해시가 바뀌어 MR CI 가 새 태그를 빌드하고, merge 후 CD 가 Grafana 만 재기동한다.
+- ConfigMap을 kubectl로 직접 수정하지 않는다. (다음 Argo sync 가 덮는다)
 
 
 [확인]
+argocd app get monitoring --show-params
 kubectl -n {{ .Values.global.namespace }} get ds/alloy deploy/prometheus deploy/grafana
 kubectl -n {{ .Values.global.namespace }} get cm alloy-config prometheus-config grafana-datasource
 → Prometheus /targets에서 모든 Target이 UP인지 확인
@@ -89,6 +91,7 @@ kubectl -n {{ .Values.global.namespace }} get pod -o wide -l app.kubernetes.io/p
 
 
 [삭제 시 주의]
-- helm uninstall 시 Grafana / Prometheus PVC도 삭제된다.
-- longhorn StorageClass 의 reclaimPolicy 가 Delete → PV 와 볼륨 실데이터까지 따라 지워진다.
-- Grafana 대시보드와 Prometheus 저장 메트릭이 함께 삭제된다.
+- Argo 앱을 지워도 Grafana / Prometheus PVC 는 남는다. (Delete=false)
+- 지워지는 건 kubectl delete pvc 뿐 → longhorn reclaimPolicy 가 Delete 라 볼륨 실데이터까지 따라 지워진다.
+- 그러면 Grafana 대시보드와 Prometheus 저장 메트릭이 함께 삭제된다. → 대시보드는 먼저 JSON export.
+

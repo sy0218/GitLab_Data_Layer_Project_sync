@@ -34,7 +34,7 @@ spec:
     metadata:
       annotations:
         # prometheus-config 가 같은 릴리스라 해시를 계산할 수 있다
-        # → 설정이 바뀌면 helm upgrade 만으로 롤아웃된다(수동 rollout restart 불필요).
+        # → 설정이 바뀌면 merge 후 Argo sync 만으로 롤아웃된다(수동 rollout restart 불필요).
         checksum/config: {{ include (print $.Template.BasePath "/configmap-prometheus.yaml") . | sha256sum }}
       labels:
         app: prometheus
@@ -101,7 +101,7 @@ spec:
             failureThreshold: 6
           volumeMounts:
             # [설정 변경 반영] prometheus.yml ConfigMap 은 이 차트가 소유한다.
-            # 같은 릴리스라 checksum/config 로 자동 롤아웃된다 → helm upgrade 만으로 반영.
+            # 같은 릴리스라 checksum/config 로 자동 롤아웃된다 → merge 후 Argo sync 만으로 반영.
             - name: config
               mountPath: /etc/prometheus
               readOnly: true

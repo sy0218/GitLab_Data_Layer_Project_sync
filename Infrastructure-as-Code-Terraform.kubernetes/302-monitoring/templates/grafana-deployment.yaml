@@ -35,7 +35,7 @@ spec:
     metadata:
       annotations:
         # 데이터소스 ConfigMap 이 같은 릴리스라 해시를 계산할 수 있다
-        # → 값이 바뀌면 helm upgrade 만으로 롤아웃된다(수동 rollout restart 불필요).
+        # → 값이 바뀌면 merge 후 Argo sync 만으로 롤아웃된다(수동 rollout restart 불필요).
         checksum/datasource: {{ include (print $.Template.BasePath "/configmap-grafana.yaml") . | sha256sum }}
       labels:
         app: grafana
