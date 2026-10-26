@@ -62,7 +62,7 @@ spec:
 
       containers:
         - name: grafana
-          image: {{ .Values.global.harborRegistry }}/data-layer/grafana:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/grafana:{{ .Values.imageTags.grafana }}
           imagePullPolicy: IfNotPresent
 
           # 공용 ConfigMap / Secret에서 Grafana 환경변수 주입

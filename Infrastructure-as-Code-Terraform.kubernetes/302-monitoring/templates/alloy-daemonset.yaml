@@ -72,7 +72,7 @@ spec:
 
       containers:
         - name: alloy
-          image: {{ .Values.global.harborRegistry }}/data-layer/alloy:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/alloy:{{ .Values.imageTags.alloy }}
           imagePullPolicy: IfNotPresent
 
           # Node의 시스템 정보를 수집하기 위해 Host 자원에 대한 높은 권한이 필요

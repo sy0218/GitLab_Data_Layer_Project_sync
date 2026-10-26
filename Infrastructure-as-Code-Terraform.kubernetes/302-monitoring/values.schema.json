@@ -8,7 +8,8 @@
     "global",
     "alloy",
     "prometheus",
-    "grafana"
+    "grafana",
+    "imageTags"
   ],
   "properties": {
     "global": {
@@ -17,7 +18,6 @@
       "required": [
         "namespace",
         "harborRegistry",
-        "imageTag",
         "ingressClassName",
         "hosts",
         "alloy",
@@ -34,11 +34,6 @@
           "type": "string",
           "description": "스킴 없는 레지스트리 주소 — 밑줄 금지(Docker 이미지 참조 파서의 domain 규칙)",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(:[0-9]+)?$"
-        },
-        "imageTag": {
-          "type": "string",
-          "description": "불변 태그 — build_and_push.sh 에 넘긴 값과 같아야 한다",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
         },
         "ingressClassName": {
           "type": "string",
@@ -188,6 +183,33 @@
           },
           "minItems": 1,
           "uniqueItems": true
+        }
+      }
+    },
+    "imageTags": {
+      "type": "object",
+      "description": "이미지별 태그 — values.yaml 에 두지 않는다. CD 가 ArgoCD 파라미터(--helm-set-string imageTags.<키>=<해시>)로 각 소스 디렉토리 해시 12자리(.gitlab/scripts/dir-hash.sh)를 넣는다. --set 이 아니라 --set-string 이어야 한다(숫자뿐인 해시가 int 가 되면 string 위반)",
+      "additionalProperties": false,
+      "required": [
+        "alloy",
+        "prometheus",
+        "grafana"
+      ],
+      "properties": {
+        "alloy": {
+          "type": "string",
+          "description": "DaemonSet alloy — data_pipeline/data_layer_alloy 디렉토리 해시",
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "prometheus": {
+          "type": "string",
+          "description": "Deployment prometheus — data_pipeline/data_layer_prometheus 디렉토리 해시",
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "grafana": {
+          "type": "string",
+          "description": "Deployment grafana — data_pipeline/data_layer_grafana 디렉토리 해시(대시보드 JSON 포함)",
+          "pattern": "^[0-9a-f]{12}$"
         }
       }
     }

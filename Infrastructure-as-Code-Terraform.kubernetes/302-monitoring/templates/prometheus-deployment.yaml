@@ -61,7 +61,7 @@ spec:
 
       containers:
         - name: prometheus
-          image: {{ .Values.global.harborRegistry }}/data-layer/prometheus:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/prometheus:{{ .Values.imageTags.prometheus }}
           imagePullPolicy: IfNotPresent
           args:
             - --config.file=/etc/prometheus/prometheus.yml
