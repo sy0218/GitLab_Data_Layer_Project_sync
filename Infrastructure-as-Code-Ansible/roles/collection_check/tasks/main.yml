@@ -1,0 +1,25 @@
+# =====================================================
+# 필수 Ansible 컬렉션 사전 검증 (컨트롤 노드)
+# =====================================================
+# k8s 롤이 사용하는 컬렉션(required_collections)이 컨트롤 노드에
+# 없으면 이후 플레이가 무의미하므로 시작 전에 조기 중단시킴
+# =====================================================
+
+# -----------------------------------------------------
+# 1. 설치된 컬렉션 목록 조회 (조회 전용 → 상태 변경 없음)
+# -----------------------------------------------------
+- name: "List installed collections"
+  command: ansible-galaxy collection list
+  register: collection_list
+  changed_when: false
+
+# -----------------------------------------------------
+# 2. 검증
+# -----------------------------------------------------
+- name: "Assert required collections are installed"
+  assert:
+    that:
+      - item in collection_list.stdout # 목록 출력에 컬렉션 이름 포함 여부 (조건문 안에서는 {{ }} 금지)
+    success_msg: "Good!.. | Collection installed: {{ item }}"
+    fail_msg: "ERROR!.. | Missing collection: {{ item }} -> run: ansible-galaxy collection install {{ item }}"
+  loop: "{{ required_collections }}"

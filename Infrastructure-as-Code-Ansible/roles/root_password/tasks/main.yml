@@ -1,0 +1,24 @@
+# =====================================================
+# Root Password 설정
+# =====================================================
+
+# -----------------------------------------------------
+# 1. root 패스워드 설정
+# salt를 호스트별 고정값으로 지정 → 해시가 매번 달라지지 않아 멱등 보장
+# -----------------------------------------------------
+- name: "Set Root Password"
+  user:
+    name: root
+    password: "{{ root_password | password_hash('sha512', 65534 | random(seed=inventory_hostname) | string) }}"
+    shell: /bin/bash
+  register: root_pw_result
+
+# -----------------------------------------------------
+# 2. root 패스워드 설정 검증
+# -----------------------------------------------------
+- name: "Assert root password set"
+  assert:
+    that:
+      - root_pw_result is succeeded
+    fail_msg: "[FAIL] root password set failed"
+    success_msg: "[SUCCESS] root password set verified successfully"

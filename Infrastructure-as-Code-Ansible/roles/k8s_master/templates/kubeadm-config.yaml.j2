@@ -1,0 +1,23 @@
+# kubeadm init 설정 (k8s_master 롤이 배포 — 값은 인벤토리 host.yml에서 관리)
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+localAPIEndpoint:
+  advertiseAddress: {{ ansible_host }}
+nodeRegistration:
+  taints: []          # control-plane NoSchedule taint 미적용 (ap도 워크로드 스케줄링 → 필요 시 삭제)
+skipPhases:
+  - addon/kube-proxy # kube-proxy 미설치 — Cilium kube-proxy replacement가 대체 (k8s_cilium 롤과 한 쌍)
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+kubernetesVersion: v{{ kubernetes_package_version.split('-')[0] }}
+networking:
+  podSubnet: {{ pod_subnet }}
+---
+# 스왑 켠 채 kubelet 기동 허용 + 스왑 사용 정책
+# (클러스터 전역 ConfigMap(kubelet-config)으로 저장되어 join하는 워커에도 자동 적용)
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+failSwapOn: false
+memorySwap:
+  swapBehavior: {{ kubernetes_swap_behavior }}

@@ -1,0 +1,46 @@
+# =====================================================
+# [inotify 인스턴스 한도]
+# - 사용자별로 생성할 수 있는 inotify 인스턴스 수를 설정
+# - 런타임 값과 /etc/sysctl.d 설정 파일에 함께 적용
+# - 재부팅 후에도 동일한 값이 유지되도록 영구 설정
+#
+# 왜: inotify 인스턴스도 fd 하나라 넘치면 "too many open files" → open_files(nofile)와 같은 종류의 한도
+#   커널 기본 128 은 root 가 containerd-shim(컨테이너마다)·kubelet·컨트롤플레인으로 대부분을 쓴다
+#   → 302 Alloy 의 cAdvisor 가 inotify_init 에 실패해 기동하지 못했다 (ap 126/128, 2026-10-27)
+# =====================================================
+
+# -----------------------------------------------------
+# 1. inotify 인스턴스 한도 설정
+# -----------------------------------------------------
+# sysctl 모듈 자체가 멱등 → 값이 같으면 파일도 런타임 값도 건드리지 않는다 (changed=0)
+#   sysctl_set → /proc/sys 런타임 값이 다를 때만 sysctl -w / reload → 파일이 바뀐 경우에만 sysctl -p
+- name: "Set inotify instance limit"
+  ansible.posix.sysctl:
+    name: fs.inotify.max_user_instances
+    value: "{{ inotify_max_user_instances }}"
+    sysctl_file: /etc/sysctl.d/user_open_files.conf
+    sysctl_set: true
+    reload: true
+
+# -----------------------------------------------------
+# 2. 설정값 검증
+# -----------------------------------------------------
+- name: "Check inotify instance limit (runtime)"
+  command: sysctl -n fs.inotify.max_user_instances
+  register: inotify_runtime
+  changed_when: false
+
+- name: "Check inotify instance limit (file)"
+  command: grep '^fs.inotify.max_user_instances=' /etc/sysctl.d/user_open_files.conf
+  register: inotify_file
+  changed_when: false
+
+- name: "Assert inotify instance limit"
+  assert:
+    that:
+      # 현재 커널 값 확인
+      - inotify_runtime.stdout | int == inotify_max_user_instances | int
+      # 영구 설정 파일의 값 확인
+      - inotify_file.stdout == 'fs.inotify.max_user_instances=' ~ inotify_max_user_instances
+    success_msg: "Good!.. | fs.inotify.max_user_instances = {{ inotify_runtime.stdout }}"
+    fail_msg: "ERROR!.. | fs.inotify.max_user_instances = {{ inotify_runtime.stdout }} (기대값 {{ inotify_max_user_instances }})"

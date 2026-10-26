@@ -1,0 +1,26 @@
+# =====================================================
+# Server Time zone 설정
+# =====================================================
+
+
+# -----------------------------------------------------
+# 1. 타임존 설정 (timezone 모듈 자체가 멱등)
+# -----------------------------------------------------
+- name: "Set Time zone to Asia/Seoul"
+  timezone:
+    name: Asia/Seoul
+
+# -----------------------------------------------------
+# 2. 타임존 설정 검증 (타겟 서버에서 확인)
+# -----------------------------------------------------
+- name: "Check current time zone"
+  command: timedatectl show -p Timezone --value
+  register: timezone_check
+  changed_when: false
+
+- name: "Assert Time zone is Asia/Seoul"
+  assert:
+    that:
+      - timezone_check.stdout == "Asia/Seoul"
+    success_msg: "Good!.. | Time zone is set to Asia/Seoul"
+    fail_msg: "ERROR!.. | Time zone is NOT Asia/Seoul (current: {{ timezone_check.stdout }})"

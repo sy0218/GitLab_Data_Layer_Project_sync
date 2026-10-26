@@ -1,0 +1,41 @@
+# =====================================================
+# cloud-init 비활성화 (플래그 파일 생성)
+# =====================================================
+
+# -----------------------------------------------------
+# 1. /etc/cloud 디렉토리 보장 (file: directory 자체가 멱등)
+# -----------------------------------------------------
+- name: "Ensure /etc/cloud directory exists"
+  file:
+    path: /etc/cloud
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+# -----------------------------------------------------
+# 2. 플래그 파일 생성 (copy + force:no → 없을 때만 생성되는 자체 멱등, touch처럼 mtime 갱신 없음)
+# -----------------------------------------------------
+- name: "Create cloud-init disabled flag"
+  copy:
+    content: ""
+    dest: /etc/cloud/cloud-init.disabled
+    force: false
+    owner: root
+    group: root
+    mode: '0644'
+
+# -----------------------------------------------------
+# 3. cloud-init 비활성화 검증
+# -----------------------------------------------------
+- name: "Check cloud-init disabled flag"
+  stat:
+    path: /etc/cloud/cloud-init.disabled
+  register: cloud_init_check
+
+- name: "Assert cloud-init disabled"
+  assert:
+    that:
+      - cloud_init_check.stat.exists
+    success_msg: "Good!.. | cloud-init is disabled (flag file present)"
+    fail_msg: "ERROR!.. | cloud-init.disabled flag file is missing"

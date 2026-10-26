@@ -1,0 +1,47 @@
+# =========================================================================
+# Kafka 노드 선행작업 → 301-kafka(StatefulSet) 로컬 PV 디렉토리 준비
+# =========================================================================
+
+
+# -------------------------------------------------------------------------
+# 1. 디렉토리 생성 (file 모듈 자체가 멱등)
+# -------------------------------------------------------------------------
+- name: "Create kafka local PV directories"
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ kafka_data_owner }}"
+    group: "{{ kafka_data_group }}"
+    mode: "{{ kafka_data_mode }}"
+  loop:
+    - "{{ kafka_controller_data_dir }}" # KRaft 메타데이터 로그 (metadata.log.dir)
+    - "{{ kafka_broker_data_dir }}" # 토픽 로그 세그먼트
+
+# -------------------------------------------------------------------------
+# 2. 검증
+# -------------------------------------------------------------------------
+# 디렉토리가 실제로 존재하고 그룹 쓰기가 열려 있는지
+# 둘 중 하나만 어긋나도
+# → 증상이 "파드가 안 뜬다" 로만 보여서 원인을 찾는 데 시간이 걸린다.
+# -------------------------------------------------------------------------
+- name: "Check kafka local PV directories"
+  stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ kafka_controller_data_dir }}"
+    - "{{ kafka_broker_data_dir }}"
+  register: kafka_dirs
+  changed_when: false
+  failed_when: false
+
+- name: "Assert kafka local PV directories are usable"
+  assert:
+    that:
+      - item.stat.exists
+      - item.stat.isdir
+      - item.stat.wgrp # 그룹 쓰기 — 컨테이너가 gid 0 으로 붙는다
+    success_msg: "Good!.. | dir ready: {{ item.item }} (mode {{ item.stat.mode | default('?') }})"
+    fail_msg: "ERROR!.. | dir NOT usable: {{ item.item }} → 301-kafka 파드가 local PV 마운트/쓰기에 실패해 기동하지 못한다"
+  loop: "{{ kafka_dirs.results }}"
+  loop_control:
+    label: "{{ item.item }}"

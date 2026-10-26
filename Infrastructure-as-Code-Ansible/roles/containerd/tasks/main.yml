@@ -1,0 +1,245 @@
+# =====================================================
+# containerd 설치 및 설정
+# =====================================================
+# Kubernetes에서 사용하는 컨테이너 런타임을 설치하고 설정한다.
+#
+# 작업 순서:
+# 1. containerd + runc 설치 및 버전 고정
+# 2. Kubernetes에 필요한 containerd 설정 적용
+# 3. 사설 HTTP 레지스트리 접속 설정
+# 4. containerd 기동
+# 5. 설치 및 설정 상태 검증
+# =====================================================
+
+
+# -----------------------------------------------------
+# 1. containerd + runc 설치
+# -----------------------------------------------------
+# 인벤토리에 지정된 버전으로 설치한다.
+- name: "Install containerd and runc"
+  apt:
+    name:
+      - "containerd={{ containerd_version }}"
+      - "runc={{ runc_version }}"
+    state: present
+    update_cache: yes
+    cache_valid_time: 3600
+    allow_change_held_packages: true
+    allow_downgrade: true
+
+
+# -----------------------------------------------------
+# 2. 버전 고정
+# -----------------------------------------------------
+# 의도하지 않은 자동 업그레이드를 방지한다.
+- name: "Hold containerd and runc packages"
+  dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - containerd
+    - runc
+
+
+# -----------------------------------------------------
+# 3. containerd 설정 디렉토리 생성
+# -----------------------------------------------------
+- name: "Create containerd config directory"
+  file:
+    path: /etc/containerd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+
+# -----------------------------------------------------
+# 4. 기본 설정 생성
+# -----------------------------------------------------
+# 설치된 containerd의 기본 설정을 가져온다.
+- name: "Get containerd default config"
+  command: containerd config default
+  register: containerd_default
+  changed_when: false
+
+
+# -----------------------------------------------------
+# 5. Kubernetes용 containerd 설정 적용
+# -----------------------------------------------------
+# - SystemdCgroup 활성화
+# - 사설 레지스트리의 인증/접속 설정 경로 지정
+- name: "Apply containerd config"
+  copy:
+    content: "{{ containerd_default.stdout | replace('SystemdCgroup = false', 'SystemdCgroup = true') | replace('config_path = \"\"', 'config_path = \"/etc/containerd/certs.d\"') | replace(\"config_path = ''\", \"config_path = '/etc/containerd/certs.d'\") | replace(\"config_path = '/etc/containerd/certs.d:/etc/docker/certs.d'\", \"config_path = '/etc/containerd/certs.d'\") }}\n"
+    dest: /etc/containerd/config.toml
+    owner: root
+    group: root
+    mode: "0644"
+  register: containerd_config
+
+
+# -----------------------------------------------------
+# 6. containerd 기동
+# -----------------------------------------------------
+- name: "Enable and start containerd"
+  systemd:
+    name: containerd
+    enabled: true
+    state: started
+
+
+# -----------------------------------------------------
+# 7. 사설 레지스트리 설정
+# -----------------------------------------------------
+# 레지스트리별 설정 디렉토리를 생성한다.
+- name: "Create certs.d registry directories"
+  file:
+    path: "/etc/containerd/certs.d/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ containerd_insecure_registries }}"
+
+
+# 사설 HTTP 레지스트리는 HTTPS 대신 HTTP로 접속하도록 설정한다.
+- name: "Apply insecure registry hosts.toml"
+  copy:
+    content: |
+      server = "http://{{ item }}"
+
+      [host."http://{{ item }}"]
+        capabilities = ["pull", "resolve"]
+    dest: "/etc/containerd/certs.d/{{ item }}/hosts.toml"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ containerd_insecure_registries }}"
+  register: registry_hosts
+
+
+# -----------------------------------------------------
+# 8. 설정 변경 시 containerd 재시작
+# -----------------------------------------------------
+# 설정 파일이 변경된 경우에만 재시작한다.
+- name: "Restart containerd on config change"
+  systemd:
+    name: containerd
+    state: restarted
+  when: containerd_config.changed or registry_hosts.changed
+
+
+# -----------------------------------------------------
+# 9. Kubernetes 기본 이미지 사전 다운로드
+# -----------------------------------------------------
+# 파드 생성에 필요한 pause 이미지를 미리 받아둔다.
+- name: "Pre-pull pod sandbox (pause) image"
+  command: ctr -n k8s.io images pull {{ sandbox_image }}
+  changed_when: false
+  failed_when: false
+
+
+# =====================================================
+# 검증
+# =====================================================
+
+# containerd가 정상적으로 실행 중인지 확인한다.
+- name: "Check containerd status"
+  command: systemctl is-active containerd
+  register: containerd_status
+  failed_when: false
+  changed_when: false
+
+
+# 설치된 containerd 버전을 확인한다.
+- name: "Check installed containerd version"
+  command: dpkg-query -W --showformat=${Version} containerd
+  register: containerd_pkg_version
+  failed_when: false
+  changed_when: false
+
+
+# 설치된 runc 버전을 확인한다.
+- name: "Check installed runc version"
+  command: dpkg-query -W --showformat=${Version} runc
+  register: runc_pkg_version
+  failed_when: false
+  changed_when: false
+
+
+# 현재 실행 중인 containerd 버전을 확인한다.
+- name: "Check running containerd daemon version"
+  command: containerd --version
+  register: containerd_daemon_version
+  failed_when: false
+  changed_when: false
+
+
+# containerd와 runc가 자동 업그레이드되지 않도록 hold 되었는지 확인한다.
+- name: "Check held packages"
+  command: apt-mark showhold
+  register: held_packages
+  changed_when: false
+
+
+# Kubernetes에 필요한 설정이 적용됐는지 확인한다.
+- name: "Check SystemdCgroup in config"
+  command: grep -c "SystemdCgroup = true" /etc/containerd/config.toml
+  register: systemd_cgroup_check
+  failed_when: false
+  changed_when: false
+
+
+# 사설 레지스트리 설정 경로가 적용됐는지 확인한다.
+- name: "Check certs.d config_path in config"
+  command: grep -Ec "config_path = ['\"][^'\"]*/etc/containerd/certs\.d" /etc/containerd/config.toml
+  register: config_path_check
+  failed_when: false
+  changed_when: false
+
+
+# 잘못된 빈 경로나 여러 경로가 남아있지 않은지 확인한다.
+- name: "Check no empty or colon-list config_path remains"
+  command: grep -Ec "config_path = (''|\"\"|['\"][^'\"]*:[^'\"]*['\"])" /etc/containerd/config.toml
+  register: empty_config_path_check
+  failed_when: false
+  changed_when: false
+
+
+# 각 사설 레지스트리 설정이 적용됐는지 확인한다.
+- name: "Check insecure registry hosts.toml"
+  command: grep -c 'server = "http://{{ item }}"' /etc/containerd/certs.d/{{ item }}/hosts.toml
+  register: registry_hosts_check
+  failed_when: false
+  changed_when: false
+  loop: "{{ containerd_insecure_registries }}"
+
+
+# -----------------------------------------------------
+# 최종 검증
+# -----------------------------------------------------
+- name: "Assert containerd active, version pinned and held"
+  assert:
+    that:
+      - containerd_status.stdout == "active"
+      - containerd_pkg_version.stdout == containerd_version
+      - runc_pkg_version.stdout == runc_version
+      - '"containerd" in held_packages.stdout_lines'
+      - '"runc" in held_packages.stdout_lines'
+      - systemd_cgroup_check.stdout | int >= 1
+      - config_path_check.stdout | int >= 1
+      - empty_config_path_check.stdout | int == 0
+      - containerd_version.split("-")[0] in containerd_daemon_version.stdout
+    success_msg: "Good!.. | containerd {{ containerd_pkg_version.stdout }} + runc {{ runc_pkg_version.stdout }} 정상 동작"
+    fail_msg: "ERROR!.. | containerd/runc 버전·서비스·SystemdCgroup·certs.d 설정을 확인하세요."
+
+
+- name: "Assert insecure registry hosts.toml applied"
+  assert:
+    that:
+      - item.stdout | int >= 1
+    success_msg: "Good!.. | insecure registry applied: {{ item.item }}"
+    fail_msg: "ERROR!.. | insecure registry NOT applied: {{ item.item }}"
+  loop: "{{ registry_hosts_check.results }}"
+  loop_control:
+    label: "{{ item.item }}"
