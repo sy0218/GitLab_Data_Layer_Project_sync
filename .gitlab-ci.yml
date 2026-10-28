@@ -149,6 +149,7 @@ include:
   - local: '.gitlab/ci/rustfs.yml'        # RustFS CI
   - local: '.gitlab/ci/neo4j.yml'         # Neo4j CI
   - local: '.gitlab/ci/monitoring.yml'    # 모니터링 CI
+  - local: '.gitlab/ci/postgres.yml'      # PostgreSQL CI
 
   # ------------------------------------
   # [Data Pipeline]
@@ -169,6 +170,7 @@ include:
   - local: '.gitlab/cd/rustfs.yml'        # RustFS deploy
   - local: '.gitlab/cd/neo4j.yml'         # Neo4j deploy
   - local: '.gitlab/cd/monitoring.yml'    # 모니터링 deploy
+  - local: '.gitlab/cd/postgres.yml'      # PostgreSQL deploy
 
   # ------------------------------------
   # [공통]

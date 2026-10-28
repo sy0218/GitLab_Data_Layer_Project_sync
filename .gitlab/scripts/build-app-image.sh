@@ -1,13 +1,15 @@
 #!/bin/sh
 # ================================================================
 # [애플리케이션 이미지 빌드]
-#   - 태그 = APP_IMAGE_DIR 디렉토리 해시 (dir-hash.sh)
+#   - 태그 = APP_IMAGE_DIR 디렉토리 해시 (dir-hash.sh → APP_IMAGE_TAG_SCRIPT 로 바꿀 수 있다)
 #   - Harbor(data-layer)에 같은 태그가 있으면 빌드 생략 → 태그 불변
 #   - 없으면 BuildKit 으로 빌드 후 Push (레이어 캐시 = Harbor)
 # ================================================================
 set -eu
 
-TAG=$(sh "${GITLAB_SCRIPTS_DIR}/dir-hash.sh" "${APP_IMAGE_DIR}")
+# 태그 계산 스크립트 → 기본은 디렉토리 해시
+#   - 태그 형식이 다른 이미지만 지정한다 (postgres → postgres-tag.sh)
+TAG=$(sh "${GITLAB_SCRIPTS_DIR}/${APP_IMAGE_TAG_SCRIPT:-dir-hash.sh}" "${APP_IMAGE_DIR}")
 IMAGE="${APP_IMAGE_BASE}/${APP_IMAGE_NAME}:${TAG}"
 
 # 레이어 캐시 = Harbor gitlab-cicd/buildcache:<앱>

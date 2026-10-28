@@ -1,0 +1,49 @@
+# ================================================================
+# [postgres]
+#   - Data Store
+#   - develop merge 시 ArgoCD로 배포
+#   - MR에서 빌드한 Harbor 이미지를 재사용
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# - 이미지 정보(.postgres:image) = ${CI_PROJECT_DIR}/.gitlab/ci/postgres.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 1. CD 이미지 준비
+#   - MR에서 빌드한 gitlab_cicd 이미지를 Harbor에서 재사용
+#   - 별도 빌드 없이 CD 실행 환경만 준비 → buildkit 확인 잡은 MR 전용이라 needs 를 비운다
+# ----------------------------------------------------------------
+Postgres:setup-cd-image:
+  stage: setup
+  extends: [.setup-image, .rules:postgres:develop:mg]
+  needs: []
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. ArgoCD 배포
+#   - 배포 앞 green 없음 → replica 가 끊겨 있으면 CNPG 가 switchover 를 미루고 primary 를 안 건드린다 (앞 검사는 복구 배포만 막는다)
+#   - resource_group → 동시 배포 방지
+#   - 롤링은 CNPG (replica 먼저 → switchover) → app wait --health 는 Cluster phase 만 본다
+#   - 배포 뒤 green(postgres-green.sh) → phase 에 generation 비교가 없어 sync 직후 옛 healthy 를 읽을 수 있다 → 파드 이미지까지 확인
+#   - ARGOCD_WAIT_TIMEOUT 900 은 sync·wait 각각 + green 30회 × 10초 → 잡 timeout 40m
+# ----------------------------------------------------------------
+Postgres:deploy:
+  stage: deploy
+  extends: [.postgres:image, .rules:postgres:develop:mg]
+  needs: [Postgres:setup-cd-image]
+  image: ${gitlab_cicd}
+  resource_group: argocd-postgres
+  timeout: 40m
+  variables:
+    ARGOCD_APP: "postgres"
+    ARGOCD_WAIT_TIMEOUT: "900"
+    POSTGRES_GREEN_RETRIES: "30"
+  before_script:
+    - !reference [.log-file, before_script]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/*.sh
+    - sh "${GITLAB_SCRIPTS_DIR}/argocd-deploy.sh"
+    - sh "${GITLAB_SCRIPTS_DIR}/postgres-green.sh"
