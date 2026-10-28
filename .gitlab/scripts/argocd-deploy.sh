@@ -9,6 +9,7 @@
 # 입력: ARGOCD_APP / ARGOCD_WAIT_TIMEOUT
 #       + 이미지 1개 차트(ES·hadoop): APP_IMAGE_DIR / APP_IMAGE_NAME → 파라미터 imageTag
 #       + 이미지 여러 개 차트(kafka): APP_IMAGES = "<helm 파라미터>:<Harbor 이미지 이름>:<소스 디렉토리> …"
+#       + (선택) APP_IMAGE_TAG_SCRIPT = 태그 계산 스크립트 (기본 dir-hash.sh, postgres 는 postgres-tag.sh = <PG 버전>-<해시>)
 # ================================================================
 set -eu
 
@@ -22,7 +23,7 @@ for spec in ${APP_IMAGES}; do
   NAME=${rest%%:*}
   DIR=${rest#*:}
 
-  HASH=$(sh "${GITLAB_SCRIPTS_DIR}/dir-hash.sh" "${DIR}")
+  HASH=$(sh "${GITLAB_SCRIPTS_DIR}/${APP_IMAGE_TAG_SCRIPT:-dir-hash.sh}" "${DIR}")
   echo "[deploy] ${ARGOCD_APP} ← ${PARAM}=${NAME}:${HASH} @ ${CI_COMMIT_SHORT_SHA}"
 
   if ! curl -sf -o /dev/null -u "${HARBOR_USER}:${HARBOR_PASSWORD}" \
