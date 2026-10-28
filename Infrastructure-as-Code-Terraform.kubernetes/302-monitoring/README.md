@@ -169,7 +169,7 @@ done
 ```
 
 2026-10-27 기준 수집 대상은 alloy-node 3 · alloy-cadvisor 3 · kafka-jmx 3 · kafka-exporter 1 · cnpg-operator 1 = 11개 모두 up 이다
-(postgres 잡은 303 이 아직 설치되지 않아 대상이 0개).
+(postgres 잡은 303 이 아직 설치되지 않아 대상이 0개). 2026-10-28 303 설치 뒤로는 postgres 2개(primary·replica)가 더해져 13개다.
 
 ## 주의
 
