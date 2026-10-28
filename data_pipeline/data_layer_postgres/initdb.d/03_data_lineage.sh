@@ -20,9 +20,9 @@ psql -v ON_ERROR_STOP=1 \
      -v db_schema="$DB_SCHEMA" \
      -U "$POSTGRES_USER" -d "$DB_NAME" <<'EOSQL'
 
-# 데이터 계보 저장 테이블
-# - ingest_ts 기준 1일 단위 TimescaleDB Chunk
-# - PK로 동일 계보 중복 적재 방지
+-- 데이터 계보 저장 테이블
+-- - ingest_ts 기준 1일 단위 TimescaleDB Chunk
+-- - PK로 동일 계보 중복 적재 방지
 CREATE TABLE IF NOT EXISTS :"db_schema".data_lineage (
   entity_key     text        NOT NULL,
   ingest_ts      timestamptz NOT NULL,
@@ -36,12 +36,12 @@ CREATE TABLE IF NOT EXISTS :"db_schema".data_lineage (
   PRIMARY KEY (entity_key, ingest_ts, source_detail, target_detail)
 );
 
-# 테이블 소유자를 Collector 계정으로 통일
+-- 테이블 소유자를 Collector 계정으로 통일
 ALTER TABLE :"db_schema".data_lineage OWNER TO :"db_user";
 
-# ingest_ts 기준 TimescaleDB 하이퍼테이블 생성
-# - 1일 단위 Chunk
-# - 이미 생성되어 있으면 건너뜀
+-- ingest_ts 기준 TimescaleDB 하이퍼테이블 생성
+-- - 1일 단위 Chunk
+-- - 이미 생성되어 있으면 건너뜀
 SELECT create_hypertable(
   (:'db_schema' || '.data_lineage')::regclass,
   'ingest_ts',

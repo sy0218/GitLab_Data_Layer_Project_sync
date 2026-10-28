@@ -3,6 +3,7 @@
 # Collector DB 부트스트랩 → Role / DB / Schema / Table 생성
 # - 접속정보는 data_pipeline/.env 의 COLLECTOR_DB_* 를 단일 원본으로 사용
 # - COLLECTOR_DB_USER/PASSWORD 는 POSTGRES_USER/PASSWORD 와 동일해야 함
+#   → 비밀번호만 다르면 아래 ALTER ROLE 이 슈퍼유저 비밀번호를 덮어써 airflow 접속이 깨진다
 # - 최초 기동: /docker-entrypoint-initdb.d/ 자동 실행
 # - 기존 볼륨: initdb.d 미실행 → 스크립트 수동 실행 필요
 # =====================================================================
@@ -71,11 +72,11 @@ CREATE TABLE IF NOT EXISTS :"db_schema".collect_job (
 ALTER TABLE :"db_schema".collect_job OWNER TO :"db_user";
 
 
-# 실시간 수집 소스
-# - TCP_SOCKET / CDC 설정 저장
-# - enabled=true 이면 상시 수집 대상
-# - TCP_SOCKET: 주기적으로 DB를 조회해 Listener 갱신
-# - CDC: Kafka Connect Connector 설정 저장
+-- 실시간 수집 소스
+-- - TCP_SOCKET / CDC 설정 저장
+-- - enabled=true 이면 상시 수집 대상
+-- - TCP_SOCKET: 주기적으로 DB를 조회해 Listener 갱신
+-- - CDC: Kafka Connect Connector 설정 저장
 CREATE TABLE IF NOT EXISTS :"db_schema".realtime_source (
   source_id    bigserial PRIMARY KEY,
   source_name  text        NOT NULL UNIQUE,
