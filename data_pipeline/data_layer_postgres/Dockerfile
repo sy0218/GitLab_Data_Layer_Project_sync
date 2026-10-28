@@ -25,6 +25,11 @@ ENV TZ=Asia/Seoul
 ARG TIMESCALEDB_VERSION=2.29.0~debian12-1614
 ARG TIMESCALEDB_TOOLS_VERSION=0.19.0~debian12
 
+# 파이프 중간 명령 실패도 RUN 실패로 처리
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# 빌드용 패키지(ca-certificates·curl·gnupg)는 버전 고정 X
+# hadolint ignore=DL3008
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
