@@ -12,6 +12,10 @@ kind: Cluster # 쿠버네티스 Cluster 커스텀 리소스 생성
 metadata:
   name: {{ .Values.global.postgres.clusterName }}
   namespace: {{ .Values.global.namespace }}
+  annotations:
+    # Argo 앱을 지워도(Delete=false) · git 에서 빠져도(Prune=false) Cluster 는 남긴다
+    #   → Cluster 가 지워지면 CNPG 가 PVC 까지 지운다(PVC 주인 = Cluster) → local-path 는 reclaim Delete 라 데이터가 사라진다
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
   labels:
     app.kubernetes.io/name: postgres
     app.kubernetes.io/part-of: data-layer
@@ -111,6 +115,9 @@ spec:
         login: true
         superuser: false
         createdb: false
+        # CRD 기본값을 그대로 적는다 → 안 적으면 API 서버가 채운 값과 리스트가 달라져 Argo 가 계속 OutOfSync
+        connectionLimit: -1
+        inherit: true
         passwordSecret:
           name: {{ .Values.global.postgres.clusterName }}-app-user
 
