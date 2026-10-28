@@ -11,14 +11,13 @@ nodeNames: ["s1", "s2"]
 
 
 # ===============================================
-# [operand 이미지 태그]
-#   - 공용 global.imageTag 를 쓰지 않는 유일한 값이다.
-#   - CNPG 웹훅이 태그에서 PG 메이저를 읽어 업그레이드를 판단하므로 태그가 PG 버전으로
-#     시작해야 한다. v0.1.0 은 "invalid version tag" 로 거부되고 latest 도 금지다.
-#   - 앞자리는 이미지의 실제 PG 버전(data_layer_postgres/Dockerfile 의 FROM), 뒷자리는
-#     저장소 태그 규칙 — build_and_push.sh 에 준 태그와 글자 그대로 같아야 한다.
+# [이미지 태그 → 여기 두지 않는다]
+#   - CD 가 ArgoCD 앱 파라미터로 넣는다: --helm-set-string imageTag=<PG 버전>-<디렉토리 해시>
+#     예) 16.15-0123456789ab = Dockerfile FROM 의 PG 버전 + data_layer_postgres 디렉토리 해시 12자리
+#   - PG 버전이 앞에 있는 이유: CNPG 가 태그 앞 숫자를 PG 버전으로 읽는다
+#     → 해시만 쓰면 글자로 시작할 땐 웹훅이 거부, 숫자로 시작할 땐 그 숫자를 메이저 버전으로 오인한다
+#   - 직접 helm 을 쓸 때도: --set-string imageTag=$(sh .gitlab/scripts/postgres-tag.sh data_pipeline/data_layer_postgres)
 # ===============================================
-imageTag: "16.15-v0.1.0"
 
 # ===============================================
 # [Storage]

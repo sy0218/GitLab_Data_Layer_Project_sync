@@ -21,7 +21,7 @@ spec:
   instances: {{ .Values.instances }}
 
   # PostgreSQL + TimescaleDB 커스텀 이미지
-  #   PG 버전을 읽으므로 "16.15-..." 처럼 버전으로 시작해야 한다(v0.1.0 은 invalid version tag).
+  #   태그 = <PG 버전>-<디렉토리 해시> (CD 파라미터) → CNPG 가 앞의 PG 버전을 읽어 업그레이드를 판단한다
   imageName: {{ .Values.global.harborRegistry }}/data-layer/postgres:{{ .Values.imageTag }}
   imagePullPolicy: IfNotPresent
 
