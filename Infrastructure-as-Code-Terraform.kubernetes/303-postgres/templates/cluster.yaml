@@ -29,8 +29,19 @@ spec:
   imageName: {{ .Values.global.harborRegistry }}/data-layer/postgres:{{ .Values.imageTag }}
   imagePullPolicy: IfNotPresent
 
-  # 마이너 업그레이드 시 CNPG가 자동으로 Primary를 Switchover
+  # 롤링(이미지·재시작 필요 설정 변경) = replica 먼저 → primary 는 자동(unsupervised)으로 switchover
+  #   - 기본값 restart 는 primary 를 제자리에서 재시작 / 재생성 → 그동안 Argo 가 Cluster 를 Degraded 로 봐서 CD 의 app wait 가 실패한다
+  #   - switchover 는 따라잡은 replica 를 승격 → 쓰기 중단이 몇 초 / 단, 이미지와 parameters 를 한 번에 바꾸면 웹훅이 거부
   primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+
+  # readiness = streaming → replica 는 primary 에 스트리밍으로 붙어 받은 WAL 을 maximumLag 안으로 재생해야 Ready
+  #   - 기본(pg_isready)은 복제가 끊긴 replica 도 Ready → 오퍼레이터는 전 파드가 Ready 여야 롤링을 이어 가므로 따라잡은 replica 로만 switchover
+  #   - primary 는 항상 통과 / startup 은 기본 유지(startup 까지 streaming 이면 오래 따라잡을 때 startDelay 3600초를 넘겨 재시작된다)
+  probes:
+    readiness:
+      type: streaming
+      maximumLag: 16Mi   # WAL 세그먼트 1개
 
   # CNPG가 생성하는 하위 리소스에 공통 적용할 라벨
   inheritedMetadata:
