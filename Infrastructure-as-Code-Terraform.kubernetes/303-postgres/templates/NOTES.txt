@@ -1,8 +1,9 @@
-PostgreSQL 배포 완료 — Release {{ .Release.Name }} / Chart {{ .Chart.Name }}-{{ .Chart.Version }}
+PostgreSQL 배포 완료 → Release {{ .Release.Name }} / Chart {{ .Chart.Name }}-{{ .Chart.Version }} (배포 = Argo CD 앱 postgres)
 
 [배포 구성]
 - Cluster  {{ .Values.global.postgres.clusterName }}
-           인스턴스 {{ .Values.instances }}개 · {{ .Values.storage.size }} / {{ .Values.storage.storageClass }}
+           인스턴스 {{ .Values.instances }}개 · {{ .Values.storage.size }} / {{ .Values.storage.storageClass }} → Argo 앱을 지워도 남는다(Delete=false · Prune=false)
+           롤링 = replica 먼저 → primary 는 switchover (readiness = streaming → 따라잡은 replica 만 Ready)
 - Database {{ .Values.global.postgres.databases.airflow }}
            {{ .Values.global.postgres.databases.icebergCatalog }}
            {{ .Values.global.postgres.databases.collector }}는 Cluster bootstrap에서 생성
@@ -10,12 +11,14 @@ PostgreSQL 배포 완료 — Release {{ .Release.Name }} / Chart {{ .Chart.Name 
            → Prometheus 메트릭 수집
 - Service  {{ .Values.global.postgres.clusterName }}-external :{{ .Values.global.postgres.port }}
            → MetalLB VIP {{ .Values.externalIp }}로 외부 접속
+- 이미지   postgres:{{ .Values.imageTag }}
+           → <PG 버전>-<data_layer_postgres 디렉토리 해시> (MR CI 가 빌드, CD 가 Argo 파라미터로 넣는다)
 
 [CNPG Operator 관리]
 - -rw  → Primary 접속
 - -ro  → Replica 접속
 - -r   → 전체 인스턴스 접속
-- PostgreSQL Pod / PVC / Service는 CNPG Operator가 생성·관리한다.
+- PostgreSQL Pod / PVC / Service는 CNPG Operator가 생성·관리한다 (주인 = Cluster).
 
 [배치]
 - 지정된 nodeNames에서만 PostgreSQL 인스턴스를 실행한다.
@@ -32,14 +35,14 @@ PostgreSQL 배포 완료 — Release {{ .Release.Name }} / Chart {{ .Chart.Name 
   {{ .Values.externalIp }}:{{ .Values.global.postgres.port }}
 
 [확인]
+argocd app get postgres --show-params
 kubectl -n {{ .Values.global.namespace }} get cluster {{ .Values.global.postgres.clusterName }}
-kubectl -n {{ .Values.global.namespace }} get pods -l cnpg.io/cluster={{ .Values.global.postgres.clusterName }} -o wide
-kubectl -n {{ .Values.global.namespace }} get svc,pvc | grep {{ .Values.global.postgres.clusterName }}
+kubectl -n {{ .Values.global.namespace }} get pods -l cnpg.io/cluster={{ .Values.global.postgres.clusterName }} -o wide -L cnpg.io/instanceRole
+kubectl -n {{ .Values.global.namespace }} get database,svc,pvc | grep {{ .Values.global.postgres.clusterName }}
 
 [주의]
-- 설치 순서:
-  103-cnpg → 300-data-layer-base → PostgreSQL Chart
-- CRD / Operator가 없으면 Cluster 생성에 실패한다.
-- 앱 계정 Secret이 없으면 bootstrap이 실패한다.
-- helm uninstall 시 Cluster와 PostgreSQL 데이터가 함께 삭제될 수 있으므로 주의한다.
+- 변경은 MR → merge → CD 가 반영한다 (helm install/upgrade/uninstall 을 섞지 않는다).
+- 설치 순서: 103-cnpg → 300-data-layer-base → 303-postgres (CRD / Operator 가 없으면 Cluster 생성, 앱 계정 Secret 이 없으면 bootstrap 이 실패한다).
+- Cluster 를 직접 지우면(kubectl delete cluster) PVC 까지 지워져 데이터가 사라진다 (백업 없음).
+- 이미지와 postgresql.parameters 를 한 번에 바꾸면 웹훅이 거부한다 (switchover 방식) → 나눠서 배포한다.
 - instances를 늘리면 nodeNames도 함께 확보해야 한다.
