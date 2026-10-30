@@ -9,6 +9,4 @@ FROM apache/airflow:3.1.5
 COPY requirements.txt /tmp/requirements.txt
 
 # 커스텀 Python 의존성 설치
-RUN pip install --no-cache-dir -r /tmp/requirements.txt \
-    # HDFS Provider는 의존성 충돌 방지를 위해 별도 설치
-    && pip install --no-cache-dir --no-deps apache-airflow-providers-apache-hdfs==4.11.0
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
