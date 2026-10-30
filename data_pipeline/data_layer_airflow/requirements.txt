@@ -1,0 +1,24 @@
+# Kafka Producer — mapper/consumer와 동일한 버전 사용
+# kafka-python 대신 confluent-kafka 사용 → 동일한 Murmur2 파티셔닝 보장
+confluent-kafka==2.14.2
+
+# Airflow FAB 인증 및 사용자 관리 CLI 지원
+apache-airflow-providers-fab==3.0.3
+
+# Oracle / MSSQL 연결 지원
+# Oracle은 Thin Mode 사용 → Instant Client 불필요
+apache-airflow-providers-oracle==4.3.0
+apache-airflow-providers-microsoft-mssql==4.4.0
+
+# HDFS WebHDFS 기반 원격 로그 저장
+# Task 로그를 HDFS /airflow-logs에 저장 → Pod 재시작/재스케줄링에도 로그 보존
+hdfs[avro,dataframe]==2.7.3
+
+# HDFS Provider는 Dockerfile에서 --no-deps로 별도 설치
+# → 불필요한 Kerberos 의존성(gssapi) 설치 방지
+# → 이 환경은 비-Kerberos WebHDFS 사용
+# apache-airflow-providers-apache-hdfs==4.11.0
+
+# CDM 설정 파일을 MinIO에서 조회
+# utils/cdm_config.py에서 직접 사용
+minio==7.2.20
