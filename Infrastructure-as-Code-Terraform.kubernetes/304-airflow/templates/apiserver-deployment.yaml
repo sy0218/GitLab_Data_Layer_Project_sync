@@ -51,7 +51,7 @@ spec:
 
       containers:
         - name: apiserver
-          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           # 이미지 기본 entrypoint 유지, Airflow CLI 인자만 전달

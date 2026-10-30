@@ -50,7 +50,7 @@ spec:
 
       containers:
         - name: triggerer
-          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           # Triggerer 실행

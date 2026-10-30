@@ -22,7 +22,8 @@
     "logs",
     "securityContext",
     "secrets",
-    "collector"
+    "collector",
+    "imageTag"
   ],
   "properties": {
     "global": {
@@ -31,7 +32,6 @@
       "required": [
         "namespace",
         "harborRegistry",
-        "imageTag",
         "ingressClassName",
         "objstore",
         "hosts",
@@ -50,11 +50,6 @@
           "type": "string",
           "description": "스킴 없는 레지스트리 주소 — 밑줄 금지(Docker 이미지 참조 파서의 domain 규칙)",
           "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?(:[0-9]+)?$"
-        },
-        "imageTag": {
-          "type": "string",
-          "description": "airflow 이미지 태그 — build_and_push.sh 에 넘긴 값과 같아야 하고, 태그는 불변이라 재빌드(requirements.txt 변경) 때마다 새 값으로 올린다",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
         },
         "ingressClassName": {
           "type": "string",
@@ -512,6 +507,11 @@
           }
         }
       }
+    },
+    "imageTag": {
+      "type": "string",
+      "description": "Airflow 이미지 태그 — values.yaml 에 두지 않는다. CD 가 ArgoCD 파라미터(--helm-set-string)로 data_pipeline/data_layer_airflow 의 빌드 입력 3파일(Dockerfile · Dockerfile.dockerignore · requirements.txt) 해시 12자리(.gitlab/scripts/airflow-tag.sh)를 넣는다 — DAG 코드는 hostPath 로 들어오므로 해시에 넣지 않는다",
+      "pattern": "^[0-9a-f]{12}$"
     }
   }
 }

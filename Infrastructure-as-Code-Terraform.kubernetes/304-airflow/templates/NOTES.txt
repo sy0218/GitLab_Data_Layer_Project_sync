@@ -1,7 +1,7 @@
 [Airflow 배포 완료]
 Release: {{ .Release.Name }}
 Chart  : {{ .Chart.Name }}-{{ .Chart.Version }}
-Image  : {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.global.imageTag }}
+Image  : {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.imageTag }}
 
 
 [구성]
@@ -46,7 +46,7 @@ Image  : {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.globa
 [배포 전제]
 - 300-data-layer-base : Namespace / 공용 설정 / Pod 생성 권한
 - 303-postgres : Airflow 메타DB
-- Harbor : airflow:{{ .Values.global.imageTag }}
+- Harbor : airflow:{{ .Values.imageTag }}
 - 3노드 : {{ .Values.repo.hostPath }} 디렉토리 + DAG/코드 rsync
 - 301-rustfs : 버킷 {{ .Values.global.objstore.buckets.airflowLogs }} (global.objstore.buckets — 301-rustfs 의 버킷 Job 이 만든다)
 

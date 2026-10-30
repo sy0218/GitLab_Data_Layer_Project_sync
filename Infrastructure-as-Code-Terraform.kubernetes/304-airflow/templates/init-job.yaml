@@ -53,7 +53,7 @@ spec:
 
       containers:
         - name: airflow-init
-          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           command:

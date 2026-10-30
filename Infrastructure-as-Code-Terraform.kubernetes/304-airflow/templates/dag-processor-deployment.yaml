@@ -50,7 +50,7 @@ spec:
 
       containers:
         - name: dag-processor
-          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           args: ["dag-processor"]

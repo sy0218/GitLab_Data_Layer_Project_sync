@@ -52,7 +52,7 @@ spec:
 
       containers:
         - name: scheduler
-          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           args: ["scheduler"]

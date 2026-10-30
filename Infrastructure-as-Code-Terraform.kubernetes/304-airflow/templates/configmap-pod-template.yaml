@@ -45,7 +45,7 @@ data:
         - name: base
 
           # Scheduler/API Server와 동일한 Airflow 이미지 사용
-          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           envFrom:

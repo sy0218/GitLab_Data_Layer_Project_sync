@@ -27,6 +27,15 @@ repo:
 
 
 # ===============================================
+# [이미지 태그 → 여기 두지 않는다]
+#   - CD 가 ArgoCD 앱 파라미터로 넣는다: --helm-set-string imageTag=<해시 12자리>
+#   - 해시 = 이미지 빌드 입력 3파일(Dockerfile · Dockerfile.dockerignore · requirements.txt)만
+#     → 위 [DAG 코드] 처럼 코드는 hostPath 로 들어오므로 코드만 바뀌어서는 재빌드·롤링이 없다
+#   - 직접 helm 을 쓸 때도: --set-string imageTag=$(sh .gitlab/scripts/airflow-tag.sh data_pipeline/data_layer_airflow)
+# ===============================================
+
+
+# ===============================================
 # [Timezone]
 # ===============================================
 timezone: "Asia/Seoul"
