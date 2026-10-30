@@ -9,4 +9,7 @@ FROM apache/airflow:3.1.5
 COPY requirements.txt /tmp/requirements.txt
 
 # 커스텀 Python 의존성 설치
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
+# - apache-airflow 를 베이스 이미지와 같은 버전(ENV AIRFLOW_VERSION = 3.1.5)으로 함께 적는다 (공식 이미지 문서 권장)
+#   → 의존성이 Airflow 를 올리거나 내리려 하면 조용히 바뀌는 대신 빌드가 실패한다
+#   → 몰래 바뀐 채 배포되면 304 초기화 Job 이 메타DB 를 그 버전으로 migrate 한다 (되돌리기 어렵다)
+RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" -r /tmp/requirements.txt
