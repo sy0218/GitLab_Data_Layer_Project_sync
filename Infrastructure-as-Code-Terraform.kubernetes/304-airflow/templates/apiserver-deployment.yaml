@@ -15,6 +15,10 @@ metadata:
     app.kubernetes.io/component: apiserver
     app.kubernetes.io/part-of: data-layer
 
+  annotations:
+    # Argo sync-wave 2 → 초기화 Job(wave 1, db migrate)이 성공한 뒤에 적용
+    argocd.argoproj.io/sync-wave: "2"
+
 spec:
   replicas: {{ .Values.apiserver.replicas }}
 
