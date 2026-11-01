@@ -47,6 +47,7 @@ Kafka / RustFS / PostgreSQL / Neo4j / Monitoring / Airflow 워크로드를 배�
 - Neo4j       → 301-neo4j (Argo CD)
 - Monitoring  → 302-monitoring (Argo CD)
 - Airflow     → 304-airflow (Argo CD)
+- Airflow 코드 동기화 → 304-airflow-rsync (Argo CD)
 
 
 [설정 관리]
