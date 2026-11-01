@@ -1,0 +1,21 @@
+# airflow 이미지 전용 dockerignore.
+# 이 이미지의 빌드 컨텍스트는 data_layer_airflow/ 라서 data_pipeline 루트의 .dockerignore 가
+# 적용되지 않는다(컨텍스트 밖 파일이다) → 여기서 다시 걸러야 한다.
+# BuildKit 은 <Dockerfile 경로>.dockerignore 를 먼저 찾고, 없을 때만 컨텍스트 루트를 본다.
+
+# logs/ 는 compose 시절의 로컬 태스크 로그다(지금 태스크 로그는 RustFS s3://airflow-logs 로 올라간다)
+# — 이미지에 들어갈 이유가 없고, 실행 이력이 그대로 레이어가 되면 이미지가 수백 MB 로 부푼다.
+logs/
+
+# 빌드 머신의 파이썬 버전으로 만들어진 캐시가 이미지에 섞이는 것을 막는다.
+**/__pycache__/
+*.pyc
+*.pyo
+
+# ⚠ 코드 디렉토리(dags/ collector/ processor/ publisher/ utils/ scripts/)는 제외하지 않지만,
+#   그렇다고 이미지에 들어가지도 않는다 — 이 Dockerfile 의 COPY 는 requirements.txt 하나뿐이다.
+#   코드는 노드 로컬 디렉토리를 읽기 전용 hostPath 로 마운트해 들어온다(304-airflow values 의
+#   repo.hostPath 아래 repo.dirs → airflowHome 아래 같은 이름, 원본은 rsync 로 3노드에 뿌린다).
+#   제외하지 않는 이유는 하나뿐이다: 컨텍스트에서 빼 두면 정말 필요해졌을 때 COPY 를 추가할
+#   수도 없어진다. (304-airflow 의 init Job 은 이미지 안 스크립트가 아니라 인라인 bash 로
+#   db migrate·users create 를 돈다 — 이미지에 부트스트랩 스크립트가 있을 필요가 없다.)

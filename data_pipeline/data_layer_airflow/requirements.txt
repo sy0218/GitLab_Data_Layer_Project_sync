@@ -1,0 +1,19 @@
+# 베이스 이미지(apache/airflow:3.1.5)에 없거나 버전을 고정할 패키지만 적는다
+#   - 태스크 원격 로그(s3:// → RustFS)용 amazon 프로바이더는 베이스에 들어 있다 → 여기 없다
+#   - 프로바이더 버전은 Airflow 3.1.5 공식 constraints 와 같은 값 (Dockerfile 이 Airflow 버전도 고정 → 어긋나면 빌드 실패)
+
+# Kafka Producer — mapper/consumer와 동일한 버전 사용
+# kafka-python 대신 confluent-kafka 사용 → 동일한 Murmur2 파티셔닝 보장
+confluent-kafka==2.14.2
+
+# Airflow FAB 인증 및 사용자 관리 CLI 지원
+apache-airflow-providers-fab==3.0.3
+
+# Oracle / MSSQL 연결 지원
+# Oracle은 Thin Mode 사용 → Instant Client 불필요
+apache-airflow-providers-oracle==4.3.0
+apache-airflow-providers-microsoft-mssql==4.4.0
+
+# CDM 설정(config 버킷)을 RustFS 에서 조회 — minio 는 S3 호환 클라이언트 라이브러리 이름 (MinIO 서버와 무관)
+# utils/cdm_config.py에서 직접 사용
+minio==7.2.20
