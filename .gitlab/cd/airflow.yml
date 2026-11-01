@@ -1,0 +1,48 @@
+# ================================================================
+# [airflow]
+#   - Orchestration (Airflow 3 → api-server / scheduler / dag-processor / triggerer)
+#   - develop merge 시 ArgoCD로 배포
+#   - MR에서 빌드한 Harbor 이미지를 재사용
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# - 이미지 정보(.airflow:image) = ${CI_PROJECT_DIR}/.gitlab/ci/airflow.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 1. CD 이미지 준비
+#   - MR에서 빌드한 gitlab_cicd 이미지를 Harbor에서 재사용
+#   - 별도 빌드 없이 CD 실행 환경만 준비 → buildkit 확인 잡은 MR 전용이라 needs 를 비운다
+# ----------------------------------------------------------------
+Airflow:setup-cd-image:
+  stage: setup
+  extends: [.setup-image, .rules:airflow:develop:mg]
+  needs: []
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. ArgoCD 배포
+#   - 배포 앞뒤 green 없음 → 지킬 쿼럼이 없고, 앞 검사는 고장 난 airflow 를 고치는 배포까지 막는다
+#     readiness 가 실제 동작을 본다(api-server HTTP / scheduler heartbeat / dag-processor 첫 heartbeat) → app wait --health 가 곧 green
+#   - resource_group → 동시 배포 방지
+#   - sync 안에서 초기화 Job(Sync 훅 wave 1 → db migrate)이 성공해야 코어(wave 2)가 적용된다 → Job 실패 = sync 실패, 옛 파드 유지
+#   - 예산: Job 480초(activeDeadlineSeconds) < 900 / 코어는 600초 안에 Ready 가 안 되면 Degraded → wait 즉시 실패
+#     ARGOCD_WAIT_TIMEOUT 900 은 sync·wait 각각 → 잡 timeout 40m
+# ----------------------------------------------------------------
+Airflow:deploy:
+  stage: deploy
+  extends: [.airflow:image, .rules:airflow:develop:mg]
+  needs: [Airflow:setup-cd-image]
+  image: ${gitlab_cicd}
+  resource_group: argocd-airflow
+  timeout: 40m
+  variables:
+    ARGOCD_APP: "airflow"
+    ARGOCD_WAIT_TIMEOUT: "900"
+  before_script:
+    - !reference [.log-file, before_script]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/*.sh
+    - sh "${GITLAB_SCRIPTS_DIR}/argocd-deploy.sh"
