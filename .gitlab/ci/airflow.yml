@@ -1,0 +1,76 @@
+# ================================================================
+# [airflow]
+#   - Orchestration (Airflow 3 — 의존성만 든 이미지, DAG·패키지 코드는 hostPath)
+#   - CI 항목
+#     → Dockerfile 정적 검사
+#     → 차트 정적 검사 (helm lint + template)
+#     → 이미지 빌드 (빌드 입력 3파일 해시 태그로 Harbor push)
+# 
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 0. 이미지 = 소스 디렉토리 / Harbor 이름 / 태그 계산 스크립트
+#   → lint / build / deploy(cd/airflow.yml) 가 같은 값을 본다
+#   → 태그 = 빌드 입력 3파일(Dockerfile · Dockerfile.dockerignore · requirements.txt) 해시 — airflow-tag.sh
+#   → DAG·패키지 코드는 해시에 없다(hostPath) → 코드만 바뀐 커밋은 재빌드·롤링이 없다 (rules.yml 에도 안 걸린다)
+# ----------------------------------------------------------------
+.airflow:image:
+  variables:
+    APP_IMAGE_DIR: "${CI_PROJECT_DIR}/data_pipeline/data_layer_airflow"
+    APP_IMAGE_NAME: "airflow"
+    APP_IMAGE_TAG_SCRIPT: "airflow-tag.sh"
+
+# ----------------------------------------------------------------
+# 1. GitLab CI 에 필요한 이미지 준비
+# → 정적 검사 / 단위 테스트 / 통합테스트 / end_to_end 이미지 준비
+# ----------------------------------------------------------------
+Airflow:setup-cicd-image:
+  stage: setup
+  extends: [.setup-image, .rules:airflow:develop:mr]
+  needs: [mr:basic:buildkit_checking] # BuildKit 이미지 확인 후 실행
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. 정적 검사 = 도커 파일 문법 / 베스트 프랙티스
+#   → Dockerfile 정적 검사는 에러 허용 X
+# ----------------------------------------------------------------
+Airflow:Hadolint:
+  stage: lint
+  extends: [.lint, .airflow:image, .rules:airflow:develop:mr]
+  needs: [Airflow:setup-cicd-image]
+  image: ${gitlab_cicd}   # Airflow:setup-cicd-image 의 SETUP_IMAGE_NAME
+  script:
+    - hadolint "${APP_IMAGE_DIR}/Dockerfile"
+
+# ----------------------------------------------------------------
+# 3. 정적 검사 = helm 차트 문법 / values.schema.json 렌더
+#   → 태그를 CD 와 같은 스크립트로 만들어 넣는다 → 스키마(해시 12자리)가 형식을 막는다
+#   → 쿠버네티스 필드 검증(서버 dry-run — 어노테이션 따옴표·프로브 들여쓰기 등)은 클러스터 접속이 필요해 여기선 못 한다 → Argo sync 때 걸린다
+# ----------------------------------------------------------------
+Airflow:helm-lint:
+  stage: lint
+  extends: [.lint, .airflow:image, .rules:airflow:develop:mr]
+  needs: [Airflow:setup-cicd-image]
+  image: ${gitlab_cicd}
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/airflow-tag.sh
+    - TAG=$(sh "${GITLAB_SCRIPTS_DIR}/${APP_IMAGE_TAG_SCRIPT}" "${APP_IMAGE_DIR}")
+    - cd "${CI_PROJECT_DIR}/Infrastructure-as-Code-Terraform.kubernetes"
+    - helm lint 304-airflow -f values.common.yaml --set-string imageTag="${TAG}"
+    - helm template airflow ./304-airflow -f values.common.yaml --set-string imageTag="${TAG}" > /dev/null
+
+# ----------------------------------------------------------------
+# 4. 이미지 빌드 = 빌드 입력 3파일 해시 태그로 Harbor push
+#   → 같은 태그가 Harbor 에 있으면 생략 (태그 불변)
+#   → merge 후 CD 가 같은 태그로 ArgoCD 에 배포한다
+# ----------------------------------------------------------------
+Airflow:build:
+  stage: build
+  extends: [.buildkit, .airflow:image, .rules:airflow:develop:mr]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/airflow-tag.sh "${GITLAB_SCRIPTS_DIR}"/build-app-image.sh
+    - sh "${GITLAB_SCRIPTS_DIR}/build-app-image.sh"
