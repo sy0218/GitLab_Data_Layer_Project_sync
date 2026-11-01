@@ -40,7 +40,7 @@ airflow_repo_sync_opts:
 
 # rsync 제외 목록
 # airflow.env : Secret airflow-env 의 값 원본이라 노드 디스크에 평문으로 남길 이유가 없다
-# logs/       : 로그는 WebHDFS 로 나간다 — 노드에 둘 이유가 없고 컨테이너도 마운트하지 않는다
+# logs/       : 로그는 RustFS(s3://airflow-logs)로 나간다 — 노드에 둘 이유가 없고 컨테이너도 마운트하지 않는다
 airflow_repo_sync_excludes:
   - .git/
   - logs/
