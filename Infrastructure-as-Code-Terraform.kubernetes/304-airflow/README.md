@@ -1,34 +1,221 @@
-# 304-airflow — Helm 차트
+# 304-airflow
 
 **Airflow 3 코어.** api-server / scheduler / dag-processor / triggerer(Deployment 4종) + 메타DB 초기화 Job.
 executor 는 **KubernetesExecutor** 라 태스크마다 파드가 뜬다. 메타DB 는 303-postgres 의 CNPG(`-rw`),
-태스크 로그는 Hadoop WebHDFS, DAG·커스텀 패키지는 **노드 로컬 `repo.hostPath` 아래의 디렉토리들(`repo.dirs`)을
+태스크 로그는 301-rustfs `s3://airflow-logs`, DAG·커스텀 패키지는 **노드 로컬 `repo.hostPath` 아래의 디렉토리들(`repo.dirs`)을
 읽기 전용 hostPath 로 `AIRFLOW_HOME` 아래 같은 이름에 하나씩 마운트한다**(이미지에 굽지 않는다 —
 Dockerfile 은 `requirements.txt` 설치가 전부다).
+**Argo CD 앱 `airflow`** — develop merge 후 GitLab CD 가 배포한다(`helm install/upgrade` 를 쓰지 않는다). 처음부터 Argo 로 설치해(2026-11-01) helm 릴리스 기록이 없다.
 정본은 rsync 원본이고 노드의 것은 3노드에 뿌린 복제본이라 **지켜야 할 상태가 0 — 이 차트에는 PVC 가 없다.**
 4종의 자유 스케줄도 그 덕이지만 무조건은 아니다: `type: Directory` 라 디렉토리가 없는 노드에서는 파드가 뜨지 않는다.
 
 | 오브젝트 | 이름 | 역할 |
 |---|---|---|
-| Secret | `airflow-env` | `AIRFLOW__*` 설정 일체 + 메타DB DSN + 원격 로깅 커넥션. 초기화 Job·코어 4종·태스크 파드가 공유 |
-| ConfigMap | `airflow-pod-template` | KubernetesExecutor 태스크 파드 원형 (키 `pod_template.yaml`) |
-| Job | `airflow-init` | `db migrate` + 초기 관리자 계정 — helm hook(post-install,post-upgrade). **코어 4종 '뒤'에 돈다** (아래 '주의') |
-| Deployment + Service + Ingress | `airflow-apiserver` | 브라우저 UI/REST(`http://data-layer-airflow`) 이자 내부 Execution API(:8080) |
-| Deployment | `airflow-scheduler` | 태스크 파드를 찍는 주체 — 코어 4종 중 유일하게 원형을 마운트 |
-| Deployment | `airflow-dag-processor` | DAG 파싱 전담(파싱 사고가 스케줄링 루프를 멈추지 않게) — **코드를 실제로 여는 유일한 상주 컴포넌트** |
-| Deployment | `airflow-triggerer` | deferrable 오퍼레이터용 — 랩에서는 `replicas: 0` |
+| Secret | `airflow-env` | `AIRFLOW__*` 설정 일체 + 메타DB DSN + Variable/Connection. 초기화 Job·코어 4종·태스크 파드가 공유 — sync-wave 0 |
+| ConfigMap | `airflow-pod-template` | KubernetesExecutor 태스크 파드 원형 (키 `pod_template.yaml`) — sync-wave 0 |
+| Job | `airflow-init` | `db migrate` + 초기 관리자 계정 — **Argo Sync 훅(wave 1)**: 설정 뒤·코어 앞에서 돌고, 성공해야 다음 wave 로 넘어간다. sync 마다 다시 돈다 |
+| Deployment + Service + Ingress | `airflow-apiserver` | 브라우저 UI/REST(`http://data-layer-airflow`) 이자 내부 Execution API(:8080) — Service 0 / Deployment·Ingress 2 |
+| Deployment | `airflow-scheduler` | 태스크 파드를 찍는 주체 — 코어 4종 중 유일하게 원형을 마운트 (wave 2) |
+| Deployment | `airflow-dag-processor` | DAG 파싱 전담(파싱 사고가 스케줄링 루프를 멈추지 않게) — **코드를 실제로 여는 유일한 상주 컴포넌트** (wave 2) |
+| Deployment | `airflow-triggerer` | deferrable 오퍼레이터용 — 랩에서는 `replicas: 0` (wave 2) |
 
 ⚠ Service 이름 `airflow-apiserver` 와 그 포트는 **내부 계약**이다 —
 `AIRFLOW__CORE__EXECUTION_API_SERVER_URL` 이 이 이름을 가리킨다. 외부(인그레스) 이름으로 바꾸면
 파드 → VIP → 인그레스 → 파드로 우회해 인그레스 장애가 곧 태스크 정지가 된다.
 
+## 설계 — Argo 로 Airflow 를 배포할 때 지킬 것
+
+- **초기화 Job 은 Argo `Sync` 훅 + sync-wave** — 설정(Secret·ConfigMap·Service, wave 0) → `airflow-init`(wave 1) → 코어 4종·Ingress(wave 2).
+  helm 시절의 `post-install,post-upgrade` 훅을 그대로 두면 Argo 는 PostSync 로 바꾸는데, PostSync 는 **앞 리소스가 전부 Healthy 된 뒤**에만 돈다
+  (v3.5.4 gitops-engine `sync_context.go`). 코어는 migrate 전엔 Healthy 가 될 수 없어 서로 기다리다 600초 뒤 Degraded 로 sync 가 실패한다.
+  PreSync 는 Secret `airflow-env` 보다도 먼저 돌아 첫 설치 땐 Secret 이 없고, 이후엔 옛 Secret 으로 migrate 한다 — 그래서 Sync 훅을 wave 사이에 끼운다.
+  Airflow 공식 차트 문서도 Argo 에선 `argocd.argoproj.io/hook: Sync` 를 권한다(대가: sync 마다 migrate — 할 일이 없으면 수 초).
+  덤: **migrate 가 실패하면 wave 2 로 넘어가지 않아 새 이미지가 깔리지 않고 옛 파드가 그대로 돈다.**
+  ⚠ 훅 이름은 대소문자를 가린다 — `sync` 로 쓰면 Argo 가 훅으로는 인식하지만 단계가 없어 Job 을 **조용히 건너뛴다**(`sync_phase.go`).
+- **이미지 태그 = 빌드 입력 3파일 해시**(`Dockerfile` · `Dockerfile.dockerignore` · `requirements.txt` → `.gitlab/scripts/airflow-tag.sh`, 예: `f937409a03f6`).
+  `data_layer_airflow/` 에는 DAG 코드와 `airflow.env`(git 미추적 값 원천 문서)가 같이 있어서 공용 `dir-hash.sh`(폴더 전체)를 쓰면
+  DAG 만 고쳐도 재빌드·롤링이 일어나고, 손으로 계산하면 git 에 없는 파일까지 섞여 CI 와 값이 달라진다. `.gitlab/rules.yml` 의 `changes-airflow` 도 같은 3파일 + 차트라
+  **DAG 만 바뀐 커밋엔 파이프라인이 돌지 않는다**(COPY 를 늘리면 스크립트·rules 를 같은 커밋에).
+- **pip 설치에 `apache-airflow==${AIRFLOW_VERSION}` 을 함께 적는다**(베이스 ENV = 3.1.5) — 의존성이 Airflow 를 몰래 올리거나 내리면
+  sync 마다 도는 초기화 Job 이 메타DB 를 그 버전으로 migrate 해 버린다(되돌리기 어렵다). 고정해 두면 충돌은 MR 빌드 실패로 끝난다.
+- **readiness 가 곧 green** — CD 잡에 앞뒤 상태 확인 스크립트가 없다(지킬 쿼럼이 없고, 앞 검사는 고장 난 airflow 를 고치는 배포까지 막는다).
+  - api-server: `/api/v2/monitor/health` — 인증 없음, 상태는 본문에만 적고 HTTP 는 늘 200 → "요청을 받을 수 있다"까지만 본다(DB 장애로 api-server 를 재시작시키지 않는다).
+  - scheduler: `:8974/health` — **이 파드**의 scheduler heartbeat 가 살아 있어야 200(DB 에 못 붙어도 503).
+  - dag-processor · triggerer: **startupProbe** `airflow jobs check --job-type <DagProcessorJob|TriggererJob> --local` — 첫 heartbeat 전엔 Ready 가 아니다.
+    readiness 가 아닌 이유는 Service 가 없어 막을 트래픽이 없고, 검사(파이썬 + Airflow import + DB 조회)가 무거워 첫 성공까지만 돌리면 되기 때문이다.
+    예산 10초 간격 · 실패 18번 — 검사가 매번 30초를 다 써도 9분 < Deployment 600초(Degraded).
+- **롤링** — api-server 는 RollingUpdate(새 파드 Ready 뒤 옛 파드 종료 → UI 무중단), scheduler · dag-processor · triggerer 는 Recreate(중복 실행 방지 →
+  잠깐 스케줄 공백, 이미 떠 있는 태스크 파드는 계속 돈다).
+- **보호할 PVC 가 없다** — 앱을 지워도 메타DB(303)·로그(RustFS)·코드(노드 hostPath)는 그대로라 `Delete=false` 를 둘 대상이 없다.
+
+이미지는 `data_pipeline/data_layer_airflow/Dockerfile`(`apache/airflow:3.1.5` + `requirements.txt` — Oracle·MSSQL 프로바이더·FAB·confluent-kafka·minio 클라이언트).
+태스크 원격 로그(`s3://`)를 올리는 amazon 프로바이더와 ssh·sftp·postgres 프로바이더는 베이스에 들어 있다.
+
+## 배포 = MR → merge → CD
+
+```text
+MR    : Airflow:Hadolint · helm-lint · build   (태그 = 빌드 입력 3파일 해시, 같은 태그가 Harbor 에 있으면 빌드 생략)
+merge : Airflow:deploy = Harbor 태그 확인 → argocd app set imageTag → sync(wave 0 → 초기화 Job → 코어) → wait --health
+```
+
+```bash
+# 차트 검증 (IaC 디렉토리 기준) — imageTag 는 스키마 required (^[0-9a-f]{12}$)
+TAG=$(sh ../.gitlab/scripts/airflow-tag.sh ../data_pipeline/data_layer_airflow)
+helm lint 304-airflow -f values.common.yaml --set-string imageTag=$TAG
+helm template airflow 304-airflow -f values.common.yaml --set-string imageTag=$TAG | kubectl apply --dry-run=server -f -   # 어노테이션 따옴표·프로브 들여쓰기는 lint 가 못 잡는다
+helm template airflow 304-airflow -f values.common.yaml --set-string imageTag=$TAG | kubectl diff -f -                      # 라이브와 대조
+```
+
+- 대기 예산: 초기화 Job 은 DB 대기 300초 < `activeDeadlineSeconds` 480 < `ARGOCD_WAIT_TIMEOUT` 900(sync), 코어는 600초 안에 Ready 가 안 되면 Degraded → wait 즉시 실패.
+  900 은 sync·wait 각각 → 잡 timeout 40m.
+- CD 는 이 차트 경로(`304-airflow/**`)나 이미지 3파일이 바뀐 merge 에서만 돈다. `values.common.yaml` 만 바뀐 merge 는 `argocd app sync airflow` 로 직접 반영한다.
+  **DAG 코드는 배포가 아니다** — 아래 '코드 반영'(rsync).
+- 초기화 Job 은 sync 마다 새로 만들어진다(`BeforeHookCreation`) → `kubectl logs job/airflow-init` 은 마지막 sync 의 로그다. 두 번째부터는 migrate 할 게 없고
+  계정 생성은 `airflow already exist in the db` 로 끝나는 게 정상이다.
+
+선행
+- 300-data-layer-base — 네임스페이스 + `data-layer-env`·`data-layer-secrets`(envFrom — 없으면 CreateContainerConfigError) + 파드 생성 권한.
+- 303-postgres — 메타DB `airflow`(Database CR). 없으면 초기화 Job 이 300초 대기하다 실패하고 코어는 깔리지 않는다.
+- 301-rustfs — 버킷 `airflow-logs`(버킷 Job 이 만든다). 없으면 태스크는 돌아도 로그 업로드만 실패한다.
+- Ansible `airflow_repo_prereq` — 스케줄 가능한 **모든 노드**에 `/project/data_pipeline/data_layer_airflow`(root:root 0755) + 코드 rsync
+  (`bin/start_airflow_repo_prereq.sh /data_layer_project/Infrastructure-as-Code-Ansible all`). 컨테이너는 UID 50000 으로 **읽기만** 하므로 쓰기 권한은 주지 않는다.
+- 104-argocd + `argocd/airflow.yaml` 등록.
+
+### 첫 설치 (클러스터에 Airflow 가 없을 때 — 손으로 1회)
+
+CD 에 시작 전 검사가 없어 Application 만 등록돼 있으면 첫 merge 의 CD 가 설치까지 한다. 그래도 훅 순서·startupProbe·태스크 실행을
+merge 전에 보려고 neo4j·monitoring·postgres 와 같은 절차로 MR 단계에서 손으로 설치했다. 명령은 저장소 루트 기준이다.
+
+```bash
+# 1) MR CI 통과 → Harbor 에 이미지가 있어야 다음으로
+TAG=$(sh .gitlab/scripts/airflow-tag.sh data_pipeline/data_layer_airflow)
+curl -s -o /dev/null -w '%{http_code}\n' "http://data-layer-harbor:80/api/v2.0/projects/data-layer/repositories/airflow/artifacts/$TAG"   # 200
+
+# 2) Application 등록 — develop 에 아직 차트가 없어 ComparisonError 가 정상
+kubectl apply -f Infrastructure-as-Code-Terraform.kubernetes/argocd/airflow.yaml
+
+# 3) 잠시 feature 브랜치를 보게 하고 파라미터 → 첫 sync (Secret·ConfigMap·Service → 초기화 Job → 코어)
+argocd app set airflow --revision <feature 브랜치> --helm-set-string imageTag=$TAG
+argocd app sync airflow
+argocd app wait airflow --health --timeout 900
+
+# 4) merge 전에 develop 으로 되돌린다 — 안 되돌리면 merge 때 브랜치가 지워진 뒤 CD 의 app set 검증이 실패한다
+argocd app set airflow --revision develop --validate=false      # develop 엔 아직 차트가 없어 이번만 검증을 끈다
+
+# 5) MR merge → CD 가 같은 매니페스트를 sync 해 파드 재시작 없이 이어받는다 (초기화 Job 만 다시 돈다)
+```
+
+2026-11-01 이 절차로 설치했다(MR !37, 시각 UTC — 리소스 생성 시각·파드 조건·Argo 동기화 이력).
+
+```text
+[MR CI]    setup 10s · Hadolint 8s · helm-lint 8s · build 35s → Harbor airflow:f937409a03f6 (618MiB)
+[첫 설치]  05:20:51 sync ─ wave 0 Secret·ConfigMap·Service ─ 05:20:53 초기화 Job ─ 05:21:10 migrate(테이블 생성) ─ 05:21:15 관리자 계정
+           ─ 05:21:18 Job 완료 = 같은 초에 wave 2 Deployment 4·Ingress 생성 (sync 27초)
+           ─ Ready: dag-processor 05:21:30 · api-server 05:21:40 · scheduler 05:21:50          재시작 0 · CrashLoop 0
+[리허설]   05:29:24 같은 커밋 다시 sync ─ 05:29:41 끝: 초기화 Job 만 새로, 코어 파드 그대로
+[merge CD] 05:31:24 sync ─ Job 재실행(airflow already exist) ─ 05:31:41 끝: Deployment generation 1 그대로 · 재시작 0 (deploy 잡 28초)
+```
+
+- helm 시절엔 post-* 훅이라 신규 설치 때 코어가 스키마 없는 메타DB 를 보고 CrashLoopBackOff 를 돌다 Job 뒤에 회복했다 — 그 단계가 사라졌다.
+- 함께 확인한 것: `airflow version` 3.1.5 · 계정 `airflow`(Admin) · DAG 3개 paused · import 에러 0 · `/api/v2/monitor/health` 3종 healthy(triggerer 는 0개라 null)
+  · 로그인 토큰 201(틀린 비밀번호 401) · 수집 DAG 1회 실행(collect_job 0건이라 수집·발행 없음) → 워커 파드 → success →
+  `s3://airflow-logs/dag_id=…/attempt=1.log` 업로드 → api-server 가 그 원본을 읽어 표시 → 다시 pause.
+
+## 확인
+
+```bash
+argocd app get airflow --show-params                                          # Synced / Healthy + imageTag
+kubectl -n data-layer get deploy,job,svc,ing -l app.kubernetes.io/name=airflow
+kubectl -n data-layer get pods -l app.kubernetes.io/name=airflow -o wide        # 코어 3(triggerer 0) Ready · 재시작 0, airflow-init Completed
+kubectl -n data-layer logs job/airflow-init                                   # 마지막 sync 의 migrate + 계정 로그
+curl -s http://data-layer-airflow/api/v2/monitor/health                       # metadatabase · scheduler · dag_processor = healthy
+
+A="kubectl -n data-layer exec deploy/airflow-scheduler -c scheduler --"
+$A airflow version                                                            # 3.1.5 (Dockerfile 의 FROM 과 같아야 한다)
+$A airflow users list                                                         # airflow / Admin
+$A airflow dags list                                                          # DAG 3개
+$A airflow dags list-import-errors                                            # No data found
+kubectl -n data-layer exec rustfs-0 -- sh -c 'export MC_CONFIG_DIR=/tmp/.mc; mc alias set l http://127.0.0.1:9000 "$RUSTFS_ACCESS_KEY" "$RUSTFS_SECRET_KEY" >/dev/null; mc ls -r l/airflow-logs | tail'   # 태스크 로그
+```
+
+- 초기화 Job 의 계정 생성은 `|| echo "이미 존재하는 계정 — 건너뜀"` 이라 다른 이유로 실패해도 Job 은 성공한다 — 첫 설치 뒤엔 `airflow users list` 로 계정을 본다.
+
+## 일상 운영
+
+- **DAG 반영에 배포는 없다** — 코드 수정 → 3노드 rsync → `dagRefreshInterval`(30초) 안에 재스캔이다(아래 '코드 반영').
+- **`requirements.txt`·Dockerfile 변경 = MR → merge** — MR CI 가 새 태그로 빌드하고, merge CD 가 sync 하면 초기화 Job 이 새 이미지로 먼저 migrate 한 뒤 코어가 롤링된다.
+  Airflow 를 올릴 때도 `FROM` 한 줄이면 된다(pip 고정은 베이스 ENV `AIRFLOW_VERSION` 을 따라간다) — 프로바이더 버전은 그 버전의 공식 constraints 에 맞춘다.
+- values(예: `parallelism`)·템플릿 변경 = merge → CD sync → `checksum/*` 어노테이션이 바뀐 파드만 롤아웃(`rollout restart` 불필요).
+- 손으로 다시 배포할 땐 최근 deploy 잡 Retry 또는 `argocd app sync airflow`(helm 을 섞지 않는다).
+- 성공한 태스크 파드는 사라지고 **실패한 파드는 남는다**(`DELETE_WORKER_PODS_ON_FAILURE=False`) — `kubectl logs` 로 원인을 본 뒤 직접 지운다.
+- `parallelism`(10) × 태스크 파드 requests(128Mi)가 클러스터에 실제로 필요한 메모리다 — 넘치면 태스크가 실행되는 대신 Pending 으로 쌓인다.
+- DAG 은 생성 시 paused 다(`DAGS_ARE_PAUSED_AT_CREATION`) — 운영 시작은 사람이 UI 나 `airflow dags unpause <dag_id>` 로 연다.
+
+```bash
+kubectl -n data-layer get pods -l app.kubernetes.io/component=worker          # 실행 중인 태스크 파드
+```
+
+### 코드 반영 — 3노드 rsync (재빌드가 아니다)
+
+원본은 ap 의 `/project/data_pipeline/data_layer_airflow`(ap 에서는 원본이 곧 마운트 대상), 목적지는 노드마다 같은 경로다
+(양쪽 끝의 `/` 를 빠뜨리면 `--delete` 가 한 단계 안쪽에 트리를 다시 만든다).
+상시 동기화는 304-airflow-rsync 의 Sync Pod 몫이다(ap 원본을 inotify 로 감시해 s1·s2 로 rsync — 아직 helm 차트, 배포 전엔 아래 Ansible 로).
+
+정본은 Ansible 롤이다 — 손으로 칠 때도 옵션을 줄이지 않는다(아래 ⚠ 가 이유다).
+
+```bash
+# 권장: 롤이 소유한 제외 목록·옵션을 그대로 쓴다 (group_vars/airflow.yml)
+bin/start_airflow_repo_prereq.sh /data_layer_project/Infrastructure-as-Code-Ansible sync
+
+# 손으로 할 때 — 위 롤과 같은 옵션이다 (ap 에서 실행)
+for n in ap s1 s2; do
+  rsync -a --delete --delay-updates --delete-delay --chmod=Da+rx,Fa+r \
+    --exclude '.git/' --exclude 'logs/' --exclude '__pycache__/' --exclude '*.pyc' \
+    --exclude '*.env' --exclude '.env*' \
+    /project/data_pipeline/data_layer_airflow/ root@$n:/project/data_pipeline/data_layer_airflow/
+done
+kubectl -n data-layer logs deploy/airflow-dag-processor --tail=20   # 30초 안에 재스캔 로그
+```
+
+- ⚠ **`*.env` 를 빼지 말 것.** `airflow.env` 는 Secret `airflow-env` 의 값 원천 문서(fernet 키·메타DB·데이터 노드 SSH 비밀번호)다.
+  파드는 그 값을 Secret 으로 받으므로 노드에 사본이 있을 이유가 없고, 한 번 흘리면 3노드 디스크에 평문으로 남는다.
+- ⚠ **`--chmod=Da+rx,Fa+r` 를 빼지 말 것.** `-a` 는 원본의 모드를 그대로 옮긴다 — 원본 루트가 `0700` 이면
+  노드의 디렉토리도 `0700` 이 되어 Ansible 이 준 `0755` 를 조용히 되돌리고, UID 50000 이 진입조차
+  못 해 **파드는 뜨는데 DAG 만 0개**가 된다(`0600` 인 파일도 같은 식으로 사라진다). `a+rx`/`a+r` 은 더하기만 한다.
+- ⚠ **`--delay-updates` 를 빼지 말 것.** dag-processor 가 30초마다 폴더를 훑는데 기본 rsync 는 파일을
+  하나씩 갈아 끼우므로, 절반만 동기화된 순간을 파싱하면 **DAG 이 잠깐 통째로 사라진다**(그 창에 걸린
+  스케줄은 그대로 유실된다). `--delay-updates` 는 전송을 다 받은 뒤 한꺼번에 옮겨 그 창을 없앤다.
+  더 확실히 하려면 옆 디렉토리에 받고 심볼릭 링크를 갈아 끼운다 — 다만 그 방식을 쓰면 **마운트를 링크가
+  아니라 부모 디렉토리로 잡아야** 컨테이너가 링크를 따라간다. 링크 자체를 마운트하면 컨테이너 안에서는
+  깨진 링크로 보인다 — `dirs` 의 각 이름이 곧 마운트 대상이므로 링크로 갈아 끼우는 방식과는 맞지 않는다.
+- ⚠ **전 노드에 마쳐야 끝난 것이다.** 태스크 파드는 자기가 스케줄된 노드의 디렉토리를 읽으므로 일부
+  노드만 동기화된 동안에는 파서와 실행 주체가 서로 다른 코드를 볼 수 있다 — 같은 이미지를 쓴다는 사실은
+  파이썬 환경만 보장하지 코드를 보장하지 않는다.
+- `requirements.txt` 가 바뀌었으면 rsync 로 끝나지 않는다 — 패키지는 이미지 안에 있으므로 MR → merge(위 '일상 운영')로 새 태그를 배포한다.
+
+### DAG 가 0개다 (진단 순서)
+
+```bash
+# ① 노드에 경로가 있는가 — 없으면 파드가 아예 못 뜬다(Pending / hostPath type check failed)
+for n in ap s1 s2; do ssh root@$n "stat -c '%n %U:%G %a' /project/data_pipeline/data_layer_airflow"; done   # root:root 755
+# ② UID 50000 이 읽을 수 있는가 — 0755 면 읽기는 되지만 rsync 가 원본의 좁은 모드를 옮겨 올 수 있다
+kubectl -n data-layer exec deploy/airflow-dag-processor -- ls /opt/airflow/dags
+# ③ rsync 가 그 노드까지 갔는가 — 파드가 어느 노드에 떴는지부터 본다
+kubectl -n data-layer get pod -l app=airflow-dag-processor -o wide
+for n in ap s1 s2; do ssh root@$n 'ls /project/data_pipeline/data_layer_airflow/dags | wc -l'; done
+# ④ DAGS_FOLDER·PYTHONPATH 가 마운트와 맞는가 — 둘 다 airflowHome 파생이라 어긋나면 누군가 경로를 박은 것이다
+kubectl -n data-layer exec deploy/airflow-dag-processor -- printenv AIRFLOW__CORE__DAGS_FOLDER PYTHONPATH
+kubectl -n data-layer logs deploy/airflow-dag-processor --tail=50   # 파싱/import 에러는 여기에만 남는다
+```
+
 ## values 계약
 
 - `global.*` 은 **이 차트에 없다** — 저장소 루트 `values.common.yaml` 이 유일한 정의처다
-  (`-f values.common.yaml`). 여기서 쓰는 것은 `namespace` · `harborRegistry` · `imageTag` ·
-  `ingressClassName` · `hosts.airflow` · `postgres.clusterName`/`port`/`databases.airflow` ·
-  `secrets.postgresUser`/`postgresPassword` 다. (태스크 로그는 301-rustfs `s3://airflow-logs` 다 — `objstore.endpoint`·`objstore.buckets.airflowLogs` 와
-  `secrets.objstoreAccessKey`/`objstoreSecretKey` 도 쓴다. 이 README 의 WebHDFS 서술은 옛 구성이다.)
+  (`-f values.common.yaml`). 여기서 쓰는 것은 `namespace` · `harborRegistry` · `ingressClassName` · `hosts.airflow` ·
+  `postgres.clusterName`/`port`/`databases.airflow`·`collector` · `secrets.postgresUser`/`postgresPassword`/`collectorCryptoKey` ·
+  `objstore.endpoint`/`buckets.airflowLogs` · `secrets.objstoreAccessKey`/`objstoreSecretKey` · `kafka.brokers`/`ports.client` 다.
+- **`imageTag` 는 차트 로컬 값이고 values.yaml 에 없다**(스키마 required `^[0-9a-f]{12}$`) — CD 가 Argo 파라미터로 빌드 입력 3파일 해시를 넣는다.
+  `global.imageTag` 는 쓰지 않으며, `helm lint/template` 에도 `--set-string imageTag=<해시>` 가 필요하다(`--set` 으로 숫자뿐인 해시를 주면 스키마 string 위반).
 - **`repo.hostPath` / `repo.dirs` / `airflowHome` 은 이 차트 소유다.** `dirs` 의 이름 하나가
   `<repo.hostPath>/<이름>` → `<airflowHome>/<이름>` 마운트 하나가 된다(compose 시절 볼륨과 같은 모양).
   `repo.hostPath` 는 Ansible `airflow_repo_prereq` 가 만드는 디렉토리와 **글자 그대로 같아야** 하고
@@ -38,18 +225,14 @@ Dockerfile 은 `requirements.txt` 설치가 전부다).
 - ⚠ **`airflowHome`(`/opt/airflow`) 자체는 마운트하지 않는다.** AIRFLOW_HOME 은 airflow 가 `airflow.cfg`
   와 `logs/` 를 쓰는 자기 홈이라, `readOnly` 로 통째로 덮으면 이미지가 넣어 둔 것이 가려지고 기동조차
   하지 못한다. compose 도 같은 이유로 하위 디렉토리만 각각 붙였다.
-- ⚠ **`dirs` 에 `logs` 를 넣지 말 것** — 로그는 WebHDFS 로 나가므로 마운트가 필요 없고, `readOnly` 로
+- ⚠ **`dirs` 에 `logs` 를 넣지 말 것** — 로그는 RustFS 로 나가므로 마운트가 필요 없고, `readOnly` 로
   덮으면 dag-processor 가 `/opt/airflow/logs` 에 못 써서 CrashLoop 이 된다. `config`·`plugins` 도 원본에
   없는 디렉토리라 넣으면 `type: Directory` 에 걸려 파드가 아예 뜨지 않는다(compose 는 없으면 빈
   디렉토리를 만들어 줬지만 hostPath 는 만들어 주지 않는다).
-- **이미지 태그는 `global.imageTag` 다.** 재빌드 사유가 `requirements.txt` 변경뿐이라 다른 이미지와 주기가
-  같다 — `global.imageTag` 를 쓰지 않는 스택은 303-postgres(CNPG 웹훅) 하나뿐이다.
-- Airflow 전용 시크릿(`fernetKey`·`apiSecretKey`·`jwtSecret`·`admin*`)도 이 차트 소유다 — 다른 차트가
-  쓰지 않는다. 공유되는 메타DB 자격증명만 `global.secrets` 에 있다(개발 평문 규약은 300 과 같다).
-  WebHDFS 접속값(`webhdfs.hosts`/`port`/`user`)도 지금은 이 차트만 쓰므로 여기 있다 — 파이프라인이
-  HDFS 를 직접 읽게 되면 그때 `global` 로 올린다.
+- Airflow 전용 시크릿(`fernetKey`·`apiSecretKey`·`jwtSecret`·`admin*`·`dataNodePassword`)은 이 차트 소유다 — 다른 차트가
+  쓰지 않는다. 공유되는 자격증명만 `global.secrets` 에 있다(개발 평문 규약은 300 과 같다).
 - **`_helpers.tpl` 에는 값 '변환'이 끼는 조합만 둔다** — `postgresHost`(clusterName+namespace →
-  rw Service FQDN) · `sqlAlchemyConn`(계정·포트·DB → DSN, 비밀번호 urlquery) 둘뿐이다.
+  rw Service FQDN) · `sqlAlchemyConn`(계정·포트·DB → DSN, 비밀번호 urlquery) · `kafkaBootstrap`(브로커 표 × client 포트) 셋뿐이다.
   그 외는 전부 템플릿에 직접 명시한다 — 이미지 주소(레지스트리+태그 단순 연결)·라벨·envFrom 도
   헬퍼로 감싸지 않는다: 헬퍼로 한 겹 감싸면 값을 확인하려고 파일을 왕복해야 하고 얻는 것이 없다.
 - **코드 마운트는 네 곳이다** — dag-processor(파일을 여는 유일한 상주 컴포넌트) · 태스크 파드 원형
@@ -61,8 +244,8 @@ Dockerfile 은 `requirements.txt` 설치가 전부다).
   `AIRFLOW_UI_URL`. 어긋나면 로그인 화면까지는 뜨는데 인증 직후 리다이렉트가 튄다.
 - **DAG 이 읽는 Variable/Connection 도 이 차트가 만든다** — Secret `airflow-env` 의 `AIRFLOW_VAR_*`/`AIRFLOW_CONN_*`
   (env 백엔드는 메타DB 보다 먼저 조회되므로 초기화 Job 순서와 무관하다). Variable 4종(`collector_crypto_key`·
-  `collector_db_query`·`collector_kafka_config`·`collector_snapshot_config`)과 Connection 3종(`collector_db`·
-  `collector_kafka`·`data_node_ssh`)이며, 비파생 값은 values 의 `collector.*`/`secrets.dataNodePassword`,
+  `collector_db_query`·`collector_kafka_config`·`collector_snapshot_config`)과 Connection 4종(`collector_db`·
+  `collector_kafka`·`data_node_ssh`·로그용 `objstore_logs`)이며, 비파생 값은 values 의 `collector.*`/`secrets.dataNodePassword`,
   접속값은 global 파생(`collector_db` 호스트 = `airflow.postgresHost`, `collector_kafka` = `airflow.kafkaBootstrap`,
   크립토 키 = `global.secrets.collectorCryptoKey`)이다 — 구 `scripts/airflow.conf` + `register_airflow_*.sh` 의 승계.
   ⚠ `cdc_seed_loader` 의 `cdc_mysql`/`cdc_oracle`/`cdc_postgres`/`cdc_mssql` 은 여기 없다(400-test-rdb 자격증명) — UI 에서 등록한다.
@@ -79,155 +262,28 @@ Dockerfile 은 `requirements.txt` 설치가 전부다).
   키가 겹치면 Airflow 자체 설정이 이긴다.
 - **ServiceAccount / RBAC** — 300 의 ClusterRoleBinding 하나가 default SA 에 권한을 준다
   (scheduler 가 태스크 파드를 만들고 지우는 근거).
-- **메타DB `airflow`** — 303-postgres 의 Database CR 이 만든다.
+- **메타DB `airflow`** — 303-postgres 의 Database CR 이 만든다. **로그 버킷 `airflow-logs`** — 301-rustfs 의 버킷 Job 이 만든다.
 
-## Terraform 에서 사라진 것
+### Terraform 에서 사라진 것
 
-| 구 장치 | Helm 판 |
+| 구 장치 | 지금 (Helm 차트 + Argo) |
 |---|---|
-| `image_tag_slug` (Job 이름에 태그를 박아 불변 spec 을 우회) | `helm.sh/hook-delete-policy: before-hook-creation` — 실행 직전에 Helm 이 옛 Job 을 지운다 |
-| `computed_fields` (Job 라벨은 서버가 채운다고 선언) | 불필요 — Helm 은 렌더 결과를 적용할 뿐 서버가 채운 필드를 대조하지 않는다 |
-| `depends_on` (Secret/ConfigMap → 워크로드) | kind 설치 순서(Helm 이 Secret·ConfigMap 을 Deployment 보다 먼저 적용한다) |
-| `depends_on` (init Job → 코어 4종) | **대체되지 않았다 — 순서가 뒤집혔다.** post-* 훅이라 Job 이 코어 4종 뒤에 돈다(아래 '주의'). 대신 Helm 은 훅 Job 의 **완료를 기다린다** — 구 `depends_on` 은 '먼저 생성'까지였다 |
+| `image_tag_slug` (Job 이름에 태그를 박아 불변 spec 을 우회) | 훅 삭제 정책 `BeforeHookCreation` — 다음 sync 직전에 Argo 가 옛 Job 을 지우고 새로 만든다 |
+| `computed_fields` (Job 라벨은 서버가 채운다고 선언) | 불필요 — 렌더 결과를 적용할 뿐 서버가 채운 필드를 대조하지 않는다 |
+| `depends_on` (Secret/ConfigMap → 워크로드) | sync-wave 0 → 2 |
+| `depends_on` (init Job → 코어 4종) | **Sync 훅 wave 1** — Job 이 **성공해야** 코어(wave 2)를 적용한다(구 `depends_on` 은 '먼저 생성'까지였다). helm 시절의 post-* 훅은 순서가 뒤집혀 있었다 |
 | `outputs.tf` | `templates/NOTES.txt` |
 | `secrets.auto.tfvars` | `values.yaml` 의 `secrets.*` + `values.common.yaml` 의 `global.secrets` |
 | `nonsensitive(sha256(...))` 해시 local | `checksum/airflow-env`(scheduler 는 `checksum/pod-template` 추가) = 렌더 결과 `sha256sum` |
 
-## 설치
-
-전제(순서대로):
-1. **300-data-layer-base** 설치 완료 — 네임스페이스·공용 ConfigMap/Secret·파드 생성 권한.
-2. **303-postgres** 설치 완료 — 메타DB `airflow`(없으면 초기화 Job 이 대기하다 실패한다).
-3. **Ansible `airflow_repo_prereq`** — 스케줄 가능한 **모든 노드**에 `/project/data_pipeline/data_layer_airflow`(root:root 0755)
-   + 코드 rsync: `bin/start_airflow_repo_prereq.sh <Ansible 저장소 절대경로> all`. ⚠ `type: Directory` 라 경로가 없는 노드에 스케줄되면 그 파드는 기동하지 못한다
-   (조용히 "DAG 0개"가 되는 대신 그 자리에서 멈추게 하려는 것이다 — 아래 '코드 반영').
-   컨테이너는 UID 50000 으로 **읽기만** 하므로 쓰기 권한은 주지 않는다.
-4. **Harbor 이미지** — `airflow:<global.imageTag>` push 완료
-   (`/my_project/data_pipeline/scripts/build_and_push.sh <global.imageTag> airflow`).
-   다시 빌드하는 것은 `requirements.txt` 가 바뀔 때뿐이다.
-5. **Hadoop** — WebHDFS 활성(`dfs.webhdfs.enabled`, 기본 true) + `logs.remoteBaseFolder` 경로를 **`webhdfs.user`
-   소유로** 미리 만든다. HDFS 는 `dfs.permissions.enabled=true` 이고 `/` 가 hadoop:supergroup 755 라 user `airflow`
-   는 최상위에 디렉토리를 만들 수 없다 — 없으면 업로드가 조용히 실패한다.
-   ```bash
-   kubectl -n data-layer exec hadoop-namenode-0 -- hdfs dfs -mkdir -p /airflow-logs
-   kubectl -n data-layer exec hadoop-namenode-0 -- hdfs dfs -chown airflow:supergroup /airflow-logs
-   curl "http://<네임노드>:9870/webhdfs/v1/airflow-logs?op=GETFILESTATUS"      # owner: airflow 면 된다
-   ```
-   ⚠ 없어도 설치·기동은 성공한다 — 업로드 실패가 태스크를 죽이지 않아 **로그만 조용히 사라진다**.
-
-```bash
-helm lint 304-airflow -f values.common.yaml                            # 문법 + 스키마 검사
-helm template airflow ./304-airflow -f values.common.yaml              # 미리보기 (클러스터 접근 없음)
-helm install airflow ./304-airflow -f values.common.yaml -n data-layer --timeout 10m
-
-# 확인
-kubectl -n data-layer logs job/airflow-init                            # migrate + 계정 생성 로그
-kubectl -n data-layer get deploy,job,svc,ing -l app.kubernetes.io/name=airflow
-# http://data-layer-airflow 로그인 (airflow / airflow)
-```
-
-초기화 Job 의 예산은 **스크립트 대기 루프 300s < `activeDeadlineSeconds` 480s < helm `--timeout` 10m**
-순서로 닫혀 있다(301-kafka 토픽 Job 과 같은 규약). helm 기본 `--timeout` 은 5m 이라 그대로 두면
-303-postgres 기동을 기다리다 걸릴 수 있으므로 위 install/upgrade 명령에 **`--timeout 10m` 을 덧붙인다**.
-Job 은 480s 에 스스로 끝나므로 helm 이 포기한 뒤에도 백그라운드에서 계속 도는 일은 없다.
-
-## 일상 운영
-
-```bash
-helm template airflow 304-airflow -f values.common.yaml | kubectl diff -f -    # 라이브와 대조
-helm upgrade airflow ./304-airflow -f values.common.yaml -n data-layer --timeout 10m   # 값 변경 반영
-
-kubectl -n data-layer get pods -l app.kubernetes.io/component=worker           # 실행 중인 태스크 파드
-```
-
-- **DAG 반영에 `helm upgrade` 는 없다** — 코드 수정 → 3노드 rsync → `dagRefreshInterval`(30초) 안에
-  재스캔이다(아래 '코드 반영'). 재빌드·태그 변경·롤아웃은 `requirements.txt` 가 바뀔 때만 한다.
-- Secret 이나 파드 원형이 바뀌면 `checksum/*` 어노테이션이 따라 바뀌어 자동 롤아웃된다 —
-  `rollout restart` 는 필요 없다.
-- 성공한 태스크 파드는 사라지고 **실패한 파드는 남는다**(`DELETE_WORKER_PODS_ON_FAILURE=False`) —
-  `kubectl logs` 로 원인을 본 뒤 직접 지운다(기동 자체가 실패하면 HDFS 에 아무것도 올라가지 않는다).
-- `parallelism`(10) × 태스크 파드 requests(128Mi)가 클러스터에 실제로 필요한 메모리다 —
-  넘치면 태스크가 실행되는 대신 Pending 으로 쌓인다.
-
-### 코드 반영 — 3노드 rsync (재빌드가 아니다)
-
-원본은 `/my_project/data_pipeline/data_layer_airflow`, 목적지는 노드마다 `/project/data_pipeline/data_layer_airflow` 다
-(양쪽 끝의 `/` 를 빠뜨리면 `--delete` 가 한 단계 안쪽에 트리를 다시 만든다).
-
-정본은 Ansible 롤이다 — 손으로 칠 때도 옵션을 줄이지 않는다(아래 ⚠ 가 이유다).
-
-```bash
-# 권장: 롤이 소유한 제외 목록·옵션을 그대로 쓴다 (group_vars/airflow.yml)
-bin/start_airflow_repo_prereq.sh <Ansible 저장소 절대경로> sync
-
-# 손으로 할 때 — 위 롤과 같은 옵션이다
-for n in ap s1 s2; do
-  rsync -a --delete --delay-updates --delete-delay --chmod=Da+rx,Fa+r \
-    --exclude '.git/' --exclude 'logs/' --exclude '__pycache__/' --exclude '*.pyc' \
-    --exclude '*.env' --exclude '.env*' \
-    /my_project/data_pipeline/data_layer_airflow/ root@$n:/project/data_pipeline/data_layer_airflow/
-done
-kubectl -n data-layer logs deploy/airflow-dag-processor --tail=20   # 30초 안에 재스캔 로그
-```
-
-- ⚠ **`*.env` 를 빼지 말 것.** `airflow.env` 는 Secret `airflow-env` 의 값 원본(fernet 키·메타DB·데이터 노드 SSH 비밀번호)이다.
-  파드는 그 값을 Secret 으로 받으므로 노드에 사본이 있을 이유가 없고, 한 번 흘리면 3노드 디스크에 평문으로 남는다.
-- ⚠ **`--chmod=Da+rx,Fa+r` 를 빼지 말 것.** `-a` 는 원본의 모드를 그대로 옮긴다 — 원본 루트가 `0700` 이면
-  노드의 `/project/data_pipeline/data_layer_airflow` 도 `0700` 이 되어 Ansible 이 준 `0755` 를 조용히 되돌리고, UID 50000 이 진입조차
-  못 해 **파드는 뜨는데 DAG 만 0개**가 된다(`0600` 인 파일도 같은 식으로 사라진다). `a+rx`/`a+r` 은 더하기만 한다.
-- ⚠ **`--delay-updates` 를 빼지 말 것.** dag-processor 가 30초마다 폴더를 훑는데 기본 rsync 는 파일을
-  하나씩 갈아 끼우므로, 절반만 동기화된 순간을 파싱하면 **DAG 이 잠깐 통째로 사라진다**(그 창에 걸린
-  스케줄은 그대로 유실된다). `--delay-updates` 는 전송을 다 받은 뒤 한꺼번에 옮겨 그 창을 없앤다.
-  더 확실히 하려면 옆 디렉토리에 받고 심볼릭 링크를 갈아 끼운다 — 다만 그 방식을 쓰면 **마운트를 링크가
-  아니라 부모 디렉토리로 잡아야** 컨테이너가 링크를 따라간다. 링크 자체를 마운트하면 컨테이너 안에서는
-  깨진 링크로 보인다 — `dirs` 의 각 이름이 곧 마운트 대상이므로 링크로 갈아 끼우는 방식과는 맞지 않는다.
-- ⚠ **전 노드에 마쳐야 끝난 것이다.** 태스크 파드는 자기가 스케줄된 노드의 디렉토리를 읽으므로 일부
-  노드만 동기화된 동안에는 파서와 실행 주체가 서로 다른 코드를 볼 수 있다 — 같은 이미지를 쓴다는 사실은
-  파이썬 환경만 보장하지 코드를 보장하지 않는다.
-- `requirements.txt` 가 바뀌었으면 rsync 로 끝나지 않는다 — 패키지는 이미지 안에 있으므로
-  재빌드 → `global.imageTag` 변경 → `helm upgrade` 로 롤아웃한다.
-  ⚠ `global.imageTag` 는 301-kafka·302-monitoring 이 함께 쓰는 값이다. 태그를 올릴 때
-  airflow 만 선별 빌드하면 나머지 차트가 **없는 태그**를 가리키게 되어 다음 upgrade 에서 ImagePullBackOff 가 된다
-  → 새 태그로는 `build_and_push.sh <새 태그>` 를 이름 인자 없이 돌려 전 이미지를 함께 push 한다.
-
-### DAG 가 0개다 (진단 순서)
-
-```bash
-# ① 노드에 경로가 있는가 — 없으면 파드가 아예 못 뜬다(Pending / hostPath type check failed)
-for n in ap s1 s2; do ssh root@$n 'stat -c "%n %U:%G %a" /project/data_pipeline/data_layer_airflow'; done   # root:root 755
-# ② UID 50000 이 읽을 수 있는가 — 0755 면 읽기는 되지만 rsync 가 원본의 좁은 모드를 옮겨 올 수 있다
-kubectl -n data-layer exec deploy/airflow-dag-processor -- ls /opt/airflow/dags
-# ③ rsync 가 그 노드까지 갔는가 — 파드가 어느 노드에 떴는지부터 본다
-kubectl -n data-layer get pod -l app=airflow-dag-processor -o wide
-for n in ap s1 s2; do ssh root@$n 'ls /project/data_pipeline/data_layer_airflow/dags | wc -l'; done
-# ④ DAGS_FOLDER·PYTHONPATH 가 마운트와 맞는가 — 둘 다 airflowHome 파생이라 어긋나면 누군가 경로를 박은 것이다
-kubectl -n data-layer exec deploy/airflow-dag-processor -- printenv AIRFLOW__CORE__DAGS_FOLDER PYTHONPATH
-kubectl -n data-layer logs deploy/airflow-dag-processor --tail=50   # 파싱/import 에러는 여기에만 남는다
-```
-
 ## 주의
 
+- **helm 을 섞지 않는다** — `helm install/upgrade/uninstall` 대신 merge(CD) 또는 `argocd app sync airflow`. Argo 는 `helm template` 으로 렌더하므로 `helm ls` 에 나오지 않는다.
 - **실행 '중' 태스크의 라이브 로그는 UI 에 보이지 않는다**(워커 로컬 파일이라 업로드 후에야 나타난다)
   — 그 사이에는 `kubectl logs` 를 쓴다.
-- 이미지에 apache-hdfs 프로바이더가 없으면 원격 로깅 3키는 **에러 없이 무시**되고 로그만 사라진다.
-- **초기화 Job 은 코어 4종 '뒤'에 돈다**(post-install/post-upgrade 훅). 신규 설치 때 api-server·scheduler·
-  dag-processor 는 스키마 없는 메타DB 를 보고 CrashLoopBackOff 로 돌다가 Job 이 끝난 뒤 회복한다 —
-  정상 경로이고, 그동안 `kubectl get pods` 는 붉게 보인다.
-- ⚠ **그래서 이 차트에 `--wait` / `--atomic` 을 쓰면 안 된다.** helm 은 `--wait` 이면 릴리스 리소스가
-  Ready 가 된 '다음' post 훅을 돌리는데, 마이그레이션 전에는 Ready 가 될 수 없어 서로를 기다리다
-  `--timeout` 에 걸린다(`--atomic` 은 그 뒤 롤백까지 한다).
-- `helm uninstall` 은 이 스택에서는 안전한 편이다 — PVC 가 없어 메타DB(303)와 로그(HDFS)가 그대로 남고,
-  코드(`/project/data_pipeline/data_layer_airflow`)도 hostPath 라 볼륨 수명주기가 노드에 있어 지워지지 않는다.
-  다만 **훅 리소스는 릴리스 매니페스트가 아니라서 Job `airflow-init` 과 그 파드가 네임스페이스에 남는다**
-  (`hook-delete-policy` 가 `before-hook-creation` 뿐 — 다음 설치 직전에만 정리된다).
-  깨끗이 지우려면 `kubectl -n data-layer delete job airflow-init` 을 한 번 더 친다.
+- 원격 로그는 베이스 이미지에 든 amazon 프로바이더(`S3TaskHandler`)가 올린다 — 베이스를 바꾸면 `s3://` 로그가 붙는지 다시 본다(빠지면 에러 없이 로그만 사라진다).
+- `secret-airflow-env.yaml`·`configmap-pod-template.yaml` 은 `checksum/*` 의 원본이라 **주석만 고쳐도** 렌더 결과가 바뀌어 다음 sync 에 코어가 롤링된다.
+- 앱 삭제(`argocd app delete airflow`)는 코어·Secret·Service·Ingress 를 지운다 — PVC 가 없어 메타DB(303)·로그(RustFS)·코드(hostPath)는 그대로 남는다.
+  초기화 Job 은 훅이라 남아 있을 수 있다 → `kubectl -n data-layer delete job airflow-init`.
 - `triggerer.replicas: 0` 은 랩 메모리 절약용 임시값이다. deferrable 오퍼레이터를 쓰기 시작하면 1 로
-  올린다 — 아니면 태스크가 영원히 deferred 에 머문다.
-
-## 추후 ArgoCD
-
-이 차트는 그대로 ArgoCD Application 의 `source.path` 가 될 수 있고, sync-wave 는 300 → 303 다음이다.
-⚠ 다만 **초기화 Job 을 그대로 두면 안 된다** — ArgoCD 는 `post-install` 훅을 PostSync 로 매핑하는데,
-PostSync 는 Sync 리소스가 전부 Healthy 가 된 뒤에만 돌고 코어 4종은 마이그레이션 전에 Healthy 가
-될 수 없다(위 '주의'의 `--wait` 교착과 같은 형태다). ArgoCD 로 옮기는 커밋에서 이 Job 을
-`argocd.argoproj.io/hook: PreSync` 로 바꾸고, 그때 Secret `airflow-env` 도 함께 앞으로 당긴다.
+  올린다(startupProbe 는 이미 들어 있다) — 아니면 태스크가 영원히 deferred 에 머문다.
