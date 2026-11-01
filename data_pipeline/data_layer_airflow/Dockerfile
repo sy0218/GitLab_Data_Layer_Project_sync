@@ -5,7 +5,8 @@ FROM apache/airflow:3.1.5
 
 # DAG 및 유틸 코드는 304-airflow에서 hostPath로 마운트
 # → 코드 변경 시 이미지 재빌드 없이 rsync로 각 노드에 배포
-# → 이미지 재빌드는 requirements.txt 변경 시에만 수행
+# → 이미지 재빌드(새 태그)는 이 Dockerfile · Dockerfile.dockerignore · requirements.txt 가 바뀔 때만
+#   (태그 = 세 파일 해시 — .gitlab/scripts/airflow-tag.sh, 파이프라인 경로는 .gitlab/rules.yml 의 changes-airflow)
 COPY requirements.txt /tmp/requirements.txt
 
 # 커스텀 Python 의존성 설치
