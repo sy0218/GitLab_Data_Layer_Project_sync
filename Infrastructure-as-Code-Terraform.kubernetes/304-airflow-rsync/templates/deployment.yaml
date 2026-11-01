@@ -21,6 +21,11 @@ metadata:
     app.kubernetes.io/name: airflow-rsync
     app.kubernetes.io/part-of: data-layer
 
+  annotations:
+    # Argo sync-wave 1 → 스크립트 ConfigMap(기본 wave 0)이 들어간 뒤에 파드를 바꾼다
+    #   ConfigMap 적용이 실패하면 wave 1 로 넘어가지 않아 옛 파드가 옛 스크립트로 계속 돈다
+    argocd.argoproj.io/sync-wave: "1"
+
 spec:
   # 원본을 감시하는 단일 Pod
   replicas: 1
