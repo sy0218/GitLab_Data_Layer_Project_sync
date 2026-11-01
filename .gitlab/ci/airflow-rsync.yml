@@ -1,0 +1,67 @@
+# ================================================================
+# [airflow-rsync]
+#   - Orchestration 보조 (Airflow DAG / 코드를 3노드에 맞추는 rsync Sync Pod)
+#   - CI 항목
+#     → Dockerfile 정적 검사
+#     → 차트 정적 검사 (helm lint + template)
+#     → 이미지 빌드 (디렉토리 해시 태그로 Harbor push)
+# 
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 1. GitLab CI 에 필요한 이미지 준비
+# → 정적 검사 / 단위 테스트 / 통합테스트 / end_to_end 이미지 준비
+# ----------------------------------------------------------------
+AirflowRsync:setup-cicd-image:
+  stage: setup
+  extends: [.setup-image, .rules:airflow-rsync:develop:mr]
+  needs: [mr:basic:buildkit_checking] # BuildKit 이미지 확인 후 실행
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. 정적 검사 = 도커 파일 문법 / 베스트 프랙티스
+#   → Dockerfile 정적 검사는 에러 허용 X
+# ----------------------------------------------------------------
+AirflowRsync:Hadolint:
+  stage: lint
+  extends: [.lint, .rules:airflow-rsync:develop:mr]
+  needs: [AirflowRsync:setup-cicd-image]
+  image: ${gitlab_cicd}   # AirflowRsync:setup-cicd-image 의 SETUP_IMAGE_NAME
+  script:
+    - hadolint "${CI_PROJECT_DIR}/data_pipeline/data_layer_rsync/Dockerfile"
+
+# ----------------------------------------------------------------
+# 3. 정적 검사 = helm 차트 문법 / values.schema.json 렌더
+#   → helm 정적 검사는 에러 허용 X
+# ----------------------------------------------------------------
+AirflowRsync:helm-lint:
+  stage: lint
+  extends: [.lint, .rules:airflow-rsync:develop:mr]
+  needs: [AirflowRsync:setup-cicd-image]
+  image: ${gitlab_cicd}
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/dir-hash.sh
+    - HASH=$(sh "${GITLAB_SCRIPTS_DIR}/dir-hash.sh" "${CI_PROJECT_DIR}/data_pipeline/data_layer_rsync")
+    - cd "${CI_PROJECT_DIR}/Infrastructure-as-Code-Terraform.kubernetes"
+    - helm lint 304-airflow-rsync -f values.common.yaml --set-string imageTag="${HASH}"
+    - helm template airflow-rsync ./304-airflow-rsync -f values.common.yaml --set-string imageTag="${HASH}" > /dev/null
+
+# ----------------------------------------------------------------
+# 4. 이미지 빌드 = data_layer_rsync 디렉토리 해시를 태그로 Harbor push
+#   → 같은 태그가 Harbor 에 있으면 생략 (태그 불변)
+#   → merge 후 CD 가 같은 해시로 ArgoCD 에 배포한다
+# ----------------------------------------------------------------
+AirflowRsync:build:
+  stage: build
+  extends: [.buildkit, .rules:airflow-rsync:develop:mr]
+  variables:
+    APP_IMAGE_DIR: "${CI_PROJECT_DIR}/data_pipeline/data_layer_rsync"
+    APP_IMAGE_NAME: "rsync"            # Harbor 이름 = 차트의 data-layer/rsync (앱 이름 airflow-rsync 와 다르다)
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/dir-hash.sh
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/build-app-image.sh
+    - sh "${GITLAB_SCRIPTS_DIR}/build-app-image.sh"

@@ -14,7 +14,7 @@ airflowHome: "/opt/airflow"
 
 repo:
   # 노드의 DAG 소스 디렉토리 (rsync 동기화 대상)
-  hostPath: "/project/data_pipeline/data_layer_airflow"
+  hostPath: "/data_layer_project/data_pipeline/data_layer_airflow"
 
   # 필요한 디렉토리만 airflowHome 아래에 개별 마운트
   # [주의] logs/config/plugins는 Airflow가 직접 관리하므로 마운트하지 않는다.

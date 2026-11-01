@@ -6,14 +6,11 @@
 # =====================================================
 
 
-# -----------------------------------------------------
-# 노드 쪽 디렉토리 (hostPath 대상) / 컨트롤 노드 쪽 원본 (rsync 소스)
-# airflow_repo_src 는 컨트롤 노드의 data_pipeline 저장소 위치다(이 랩은 /project)
-# 두 값이 같다 — 컨트롤 노드 ap 는 노드이기도 해서 원본 = 마운트 대상이고(rsync 가 자기 자신에 no-op,
-# --chmod 만 원본 모드를 넓힌다), s1/s2 에는 같은 경로로 사본이 놓인다. 제외 목록(*.env·logs/)은 --delete 에서도 보호된다.
-# -----------------------------------------------------
-airflow_repo_dir: /project/data_pipeline/data_layer_airflow
-airflow_repo_src: /project/data_pipeline/data_layer_airflow
+# 노드의 hostPath 경로와 rsync 원본 경로
+# ap에서는 원본과 마운트 경로가 같아 rsync는 no-op이고, --chmod로 권한만 조정한다.
+# s1/s2에는 같은 경로로 복사하며, .env와 logs/는 --delete 대상에서도 제외한다.
+airflow_repo_dir: /data_layer_project/data_pipeline/data_layer_airflow
+airflow_repo_src: /data_layer_project/data_pipeline/data_layer_airflow
 
 
 # -----------------------------------------------------

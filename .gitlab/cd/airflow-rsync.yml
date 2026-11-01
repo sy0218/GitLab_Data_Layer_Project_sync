@@ -1,0 +1,48 @@
+# ================================================================
+# [airflow-rsync]
+#   - Orchestration 보조 (Airflow DAG / 코드를 3노드에 맞추는 rsync Sync Pod)
+#   - develop merge 시 ArgoCD로 배포
+#   - MR에서 빌드한 Harbor 이미지를 재사용
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 1. CD 이미지 준비
+#   - MR에서 빌드한 gitlab_cicd 이미지를 Harbor에서 재사용
+#   - 별도 빌드 없이 CD 실행 환경만 준비 → buildkit 확인 잡은 MR 전용이라 needs 를 비운다
+# ----------------------------------------------------------------
+AirflowRsync:setup-cd-image:
+  stage: setup
+  extends: [.setup-image, .rules:airflow-rsync:develop:mg]
+  needs: []
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. ArgoCD 배포
+#   - Sync Pod 1개 → 배포 앞뒤 green 검사 없이 Recreate (지킬 쿼럼이 없고, 앞 검사는 고장 난 동기화를 고치는 배포까지 막는다)
+#   - resource_group → 동시 배포 방지
+#   - readiness → 모든 대상 노드 rsync 성공(/tmp/in-sync) → app wait --health 가 곧 green
+#   - 대상 노드가 잠깐 끊겨도 retrySeconds(30) 마다 다시 시도 / 600초 안에 Ready 가 안 되면 Degraded → wait 즉시 실패
+#   - ARGOCD_WAIT_TIMEOUT 900 은 sync·wait 각각 → 잡 timeout 40m
+# ----------------------------------------------------------------
+AirflowRsync:deploy:
+  stage: deploy
+  extends: [.rules:airflow-rsync:develop:mg]
+  needs: [AirflowRsync:setup-cd-image]
+  image: ${gitlab_cicd}
+  resource_group: argocd-airflow-rsync
+  timeout: 40m
+  variables:
+    APP_IMAGE_DIR: "${CI_PROJECT_DIR}/data_pipeline/data_layer_rsync"
+    APP_IMAGE_NAME: "rsync"            # Harbor 이름 = 차트의 data-layer/rsync (앱 이름 airflow-rsync 와 다르다)
+    ARGOCD_APP: "airflow-rsync"
+    ARGOCD_WAIT_TIMEOUT: "900"
+  before_script:
+    - !reference [.log-file, before_script]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/*.sh
+    - sh "${GITLAB_SCRIPTS_DIR}/argocd-deploy.sh"
