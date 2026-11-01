@@ -65,6 +65,15 @@
     - data_pipeline/data_layer_postgres/**/*
     - Infrastructure-as-Code-Terraform.kubernetes/303-postgres/**/*
 
+  # Airflow 관련 소스 (이미지 빌드 입력 3파일 + 차트)
+  #   - DAG / 패키지 코드는 hostPath로 마운트하므로 제외 → DAG 만 바뀐 커밋엔 파이프라인이 돌지 않는다
+  #   - 이 목록은 airflow-tag.sh의 해시 대상 3개와 동일하게 유지 (어긋나면 태그가 바뀌어도 빌드·배포가 안 돌거나 그 반대)
+  airflow: &changes-airflow
+    - data_pipeline/data_layer_airflow/Dockerfile
+    - data_pipeline/data_layer_airflow/Dockerfile.dockerignore
+    - data_pipeline/data_layer_airflow/requirements.txt
+    - Infrastructure-as-Code-Terraform.kubernetes/304-airflow/**/*
+
 # ----------------------------------------------------------------
 # CI (feature → develop PR)
 #   - 변경된 컴포넌트만 CI ⤵
@@ -113,6 +122,11 @@
     - if: *if-mr-develop
       changes: *changes-postgres
 
+.rules:airflow:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-airflow
+
 # ----------------------------------------------------------------
 # CD (develop Merge)
 #   - 변경된 컴포넌트만 CD → 이미지 승격 / 배포
@@ -151,6 +165,11 @@
   rules:
     - if: *if-mg-develop
       changes: *changes-postgres
+
+.rules:airflow:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-airflow
 
 # ----------------------------------------------------------------
 # CD (develop Merge)
