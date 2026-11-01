@@ -39,13 +39,14 @@ kubectl get clusterrolebinding \
 
 [배포 순서]
 이 Chart를 먼저 배포한 후
-Kafka / RustFS / PostgreSQL / Neo4j / Monitoring 워크로드를 배포한다.
+Kafka / RustFS / PostgreSQL / Neo4j / Monitoring / Airflow 워크로드를 배포한다.
 
 - Kafka       → 301-kafka (Argo CD)
 - RustFS      → 301-rustfs (Argo CD)
 - PostgreSQL  → 303-postgres (CNPG · Argo CD)
 - Neo4j       → 301-neo4j (Argo CD)
 - Monitoring  → 302-monitoring (Argo CD)
+- Airflow     → 304-airflow (Argo CD)
 
 
 [설정 관리]
