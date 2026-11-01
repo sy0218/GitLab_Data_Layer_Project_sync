@@ -77,7 +77,7 @@ helm template airflow 304-airflow -f values.common.yaml --set-string imageTag=$T
 - 300-data-layer-base — 네임스페이스 + `data-layer-env`·`data-layer-secrets`(envFrom — 없으면 CreateContainerConfigError) + 파드 생성 권한.
 - 303-postgres — 메타DB `airflow`(Database CR). 없으면 초기화 Job 이 300초 대기하다 실패하고 코어는 깔리지 않는다.
 - 301-rustfs — 버킷 `airflow-logs`(버킷 Job 이 만든다). 없으면 태스크는 돌아도 로그 업로드만 실패한다.
-- Ansible `airflow_repo_prereq` — 스케줄 가능한 **모든 노드**에 `/project/data_pipeline/data_layer_airflow`(root:root 0755) + 코드 rsync
+- Ansible `airflow_repo_prereq` — 스케줄 가능한 **모든 노드**에 `/data_layer_project/data_pipeline/data_layer_airflow`(root:root 0755 — ap 은 모노레포 체크아웃 그 자체) + 코드 rsync
   (`bin/start_airflow_repo_prereq.sh /data_layer_project/Infrastructure-as-Code-Ansible all`). 컨테이너는 UID 50000 으로 **읽기만** 하므로 쓰기 권한은 주지 않는다.
 - 104-argocd + `argocd/airflow.yaml` 등록.
 
@@ -157,9 +157,11 @@ kubectl -n data-layer get pods -l app.kubernetes.io/component=worker          # 
 
 ### 코드 반영 — 3노드 rsync (재빌드가 아니다)
 
-원본은 ap 의 `/project/data_pipeline/data_layer_airflow`(ap 에서는 원본이 곧 마운트 대상), 목적지는 노드마다 같은 경로다
+원본은 ap 의 모노레포 체크아웃 `/data_layer_project/data_pipeline/data_layer_airflow`(ap 에서는 원본이 곧 마운트 대상), 목적지는 노드마다 같은 경로다
 (양쪽 끝의 `/` 를 빠뜨리면 `--delete` 가 한 단계 안쪽에 트리를 다시 만든다).
-상시 동기화는 304-airflow-rsync 의 Sync Pod 몫이다(ap 원본을 inotify 로 감시해 s1·s2 로 rsync — 아직 helm 차트, 배포 전엔 아래 Ansible 로).
+상시 동기화는 Argo 앱 `airflow-rsync`(304-airflow-rsync Sync Pod) 몫이다 — ap 원본을 inotify 로 감시해 저장 5초 뒤 s1·s2 로 rsync, 실패하면 30초마다 재시도.
+아래 Ansible·손 rsync 는 Sync Pod 를 쓸 수 없을 때의 수동 보조다. 2026-11-01 경로를 `/project/...` 에서 지금 위치로 옮겼다
+(브랜치 sync 때 초기화 Job 13초 → scheduler·dag-processor 만 재생성, api-server 그대로 · merge CD 는 초기화 Job 만 재실행).
 
 정본은 Ansible 롤이다 — 손으로 칠 때도 옵션을 줄이지 않는다(아래 ⚠ 가 이유다).
 
@@ -172,7 +174,7 @@ for n in ap s1 s2; do
   rsync -a --delete --delay-updates --delete-delay --chmod=Da+rx,Fa+r \
     --exclude '.git/' --exclude 'logs/' --exclude '__pycache__/' --exclude '*.pyc' \
     --exclude '*.env' --exclude '.env*' \
-    /project/data_pipeline/data_layer_airflow/ root@$n:/project/data_pipeline/data_layer_airflow/
+    /data_layer_project/data_pipeline/data_layer_airflow/ root@$n:/data_layer_project/data_pipeline/data_layer_airflow/
 done
 kubectl -n data-layer logs deploy/airflow-dag-processor --tail=20   # 30초 안에 재스캔 로그
 ```
@@ -197,12 +199,13 @@ kubectl -n data-layer logs deploy/airflow-dag-processor --tail=20   # 30초 안�
 
 ```bash
 # ① 노드에 경로가 있는가 — 없으면 파드가 아예 못 뜬다(Pending / hostPath type check failed)
-for n in ap s1 s2; do ssh root@$n "stat -c '%n %U:%G %a' /project/data_pipeline/data_layer_airflow"; done   # root:root 755
+for n in ap s1 s2; do ssh root@$n "stat -c '%n %U:%G %a' /data_layer_project/data_pipeline/data_layer_airflow"; done   # root:root 755
 # ② UID 50000 이 읽을 수 있는가 — 0755 면 읽기는 되지만 rsync 가 원본의 좁은 모드를 옮겨 올 수 있다
 kubectl -n data-layer exec deploy/airflow-dag-processor -- ls /opt/airflow/dags
 # ③ rsync 가 그 노드까지 갔는가 — 파드가 어느 노드에 떴는지부터 본다
 kubectl -n data-layer get pod -l app=airflow-dag-processor -o wide
-for n in ap s1 s2; do ssh root@$n 'ls /project/data_pipeline/data_layer_airflow/dags | wc -l'; done
+for n in ap s1 s2; do ssh root@$n 'ls /data_layer_project/data_pipeline/data_layer_airflow/dags | wc -l'; done
+kubectl -n data-layer get pod -l app=airflow-rsync; kubectl -n data-layer logs deploy/airflow-rsync --tail=4   # Sync Pod 1/1 + 노드별 OK 인가
 # ④ DAGS_FOLDER·PYTHONPATH 가 마운트와 맞는가 — 둘 다 airflowHome 파생이라 어긋나면 누군가 경로를 박은 것이다
 kubectl -n data-layer exec deploy/airflow-dag-processor -- printenv AIRFLOW__CORE__DAGS_FOLDER PYTHONPATH
 kubectl -n data-layer logs deploy/airflow-dag-processor --tail=50   # 파싱/import 에러는 여기에만 남는다
