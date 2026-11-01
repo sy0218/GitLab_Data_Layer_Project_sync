@@ -74,6 +74,12 @@
     - data_pipeline/data_layer_airflow/requirements.txt
     - Infrastructure-as-Code-Terraform.kubernetes/304-airflow/**/*
 
+  # Airflow rsync 관련 소스 (rsync 이미지 + 차트)
+  #   - 304-airflow/**/* 와 경로가 겹치지 않는다 → 이 차트만 바뀐 커밋엔 airflow 배포가 돌지 않는다 (그 반대도)
+  airflow-rsync: &changes-airflow-rsync
+    - data_pipeline/data_layer_rsync/**/*
+    - Infrastructure-as-Code-Terraform.kubernetes/304-airflow-rsync/**/*
+
 # ----------------------------------------------------------------
 # CI (feature → develop PR)
 #   - 변경된 컴포넌트만 CI ⤵
@@ -127,6 +133,11 @@
     - if: *if-mr-develop
       changes: *changes-airflow
 
+.rules:airflow-rsync:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-airflow-rsync
+
 # ----------------------------------------------------------------
 # CD (develop Merge)
 #   - 변경된 컴포넌트만 CD → 이미지 승격 / 배포
@@ -170,6 +181,11 @@
   rules:
     - if: *if-mg-develop
       changes: *changes-airflow
+
+.rules:airflow-rsync:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-airflow-rsync
 
 # ----------------------------------------------------------------
 # CD (develop Merge)
