@@ -53,3 +53,11 @@ sync:
     - "*.pyc"
     - "*.env"
     - ".env*"
+
+
+# ===============================================
+# [이미지 태그 → 여기 두지 않는다]
+# - CD 가 ArgoCD 앱 파라미터로 넣는다: --helm-set-string imageTag=<해시 12자리>
+# - 해시 = data_pipeline/data_layer_rsync 폴더 해시(dir-hash.sh) → 폴더(지금은 Dockerfile 하나)가 바뀔 때만 새 태그
+# - 로컬 helm lint / template 에도 필요: --set-string imageTag=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_rsync)
+# ===============================================

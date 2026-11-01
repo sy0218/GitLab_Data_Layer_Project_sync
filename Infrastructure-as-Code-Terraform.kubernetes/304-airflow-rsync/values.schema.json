@@ -10,7 +10,8 @@
     "repoPath",
     "targets",
     "ssh",
-    "sync"
+    "sync",
+    "imageTag"
   ],
   "properties": {
     "global": {
@@ -19,7 +20,6 @@
       "required": [
         "namespace",
         "harborRegistry",
-        "imageTag",
         "nodes"
       ],
       "properties": {
@@ -33,11 +33,6 @@
           "type": "string",
           "description": "스킴 없는 레지스트리 주소 — 밑줄 금지(Docker 이미지 참조 파서의 domain 규칙)",
           "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?(:[0-9]+)?$"
-        },
-        "imageTag": {
-          "type": "string",
-          "description": "rsync 이미지 태그 — build_and_push.sh 에 넘긴 값과 같아야 한다(공용 태그라 다른 차트와 함께 올린다)",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
         },
         "nodes": {
           "type": "array",
@@ -151,6 +146,11 @@
           }
         }
       }
+    },
+    "imageTag": {
+      "type": "string",
+      "description": "rsync 이미지 태그 — values.yaml 에 두지 않는다. CD 가 ArgoCD 파라미터(--helm-set-string)로 data_pipeline/data_layer_rsync 폴더 해시 12자리(.gitlab/scripts/dir-hash.sh)를 넣는다",
+      "pattern": "^[0-9a-f]{12}$"
     }
   }
 }

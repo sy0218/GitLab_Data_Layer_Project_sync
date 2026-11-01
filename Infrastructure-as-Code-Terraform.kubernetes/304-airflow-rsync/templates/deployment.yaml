@@ -62,7 +62,7 @@ spec:
       containers:
         - name: rsync
 
-          image: {{ .Values.global.harborRegistry }}/data-layer/rsync:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/rsync:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           # ConfigMap 스크립트 실행

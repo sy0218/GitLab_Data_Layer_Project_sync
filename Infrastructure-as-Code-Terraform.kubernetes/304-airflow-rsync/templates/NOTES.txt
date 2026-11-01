@@ -1,7 +1,7 @@
 [Airflow DAG 동기화 배포 완료]
 Release: {{ .Release.Name }}
 Chart  : {{ .Chart.Name }}-{{ .Chart.Version }}
-Image  : {{ .Values.global.harborRegistry }}/data-layer/rsync:{{ .Values.global.imageTag }}
+Image  : {{ .Values.global.harborRegistry }}/data-layer/rsync:{{ .Values.imageTag }}
 
 
 [구성]
@@ -29,7 +29,7 @@ airflow-rsync Pod
 - 300-data-layer-base : Namespace
 - Ansible airflow_repo_prereq all : 노드 디렉토리 {{ .Values.repoPath }} (최초 1회 — 이후 sync 태그는 이 파드가 대신한다)
 - {{ .Values.source.nodeName }} 의 {{ .Values.ssh.keyHostPath }} 로 {{ .Values.ssh.user }}@<대상 노드> 비대화형 SSH 가 열려 있을 것
-- Harbor : rsync:{{ .Values.global.imageTag }} (build_and_push.sh <TAG> rsync)
+- Harbor : rsync:{{ .Values.imageTag }} (build_and_push.sh <TAG> rsync)
 
 
 [확인]
