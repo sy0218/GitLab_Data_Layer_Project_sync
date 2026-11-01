@@ -10,9 +10,9 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 
 - **Terraform 은 100~200 여섯 스택뿐**(100-base · 101-metallb · 102-ingress · 103-cnpg · 104-argocd · 200-harbor). **300 이후는 전부 Helm 차트** 15개
   (300 · 301-elasticsearch/hadoop/kafka/rustfs/neo4j · 302 · 303 · 304-airflow · 304-airflow-rsync · 305 · 306 · 307 · 308-spark · 400).
-- **배포 경로는 둘** — 기본은 사람이 `helm install/upgrade`. `argocd/<앱>.yaml` 에 Application 이 있는 차트(**현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres**)만 Argo CD 가 배포하고, sync 는 develop merge 후 GitLab CD 잡이 건다(아래 'Argo CD').
+- **배포 경로는 둘** — 기본은 사람이 `helm install/upgrade`. `argocd/<앱>.yaml` 에 Application 이 있는 차트(**현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres · 304-airflow**)만 Argo CD 가 배포하고, sync 는 develop merge 후 GitLab CD 잡이 건다(아래 'Argo CD').
 - 이 디렉토리는 GitLab 모노레포 `gitlab.com/sw444149/data_layer_project`(기본 브랜치 `develop`)의 하위 디렉토리다. CI/CD 정의는 저장소 루트 `.gitlab-ci.yml` · `.gitlab/`(`ci/` · `cd/` · `scripts/` · `rules.yml`).
-- 이미지(`build_and_push.sh` 의 27종 — 단 Argo 앱 이미지 — elasticsearch·hadoop·kafka 4종(kafka·schema-registry·kafka-ui·kafka-exporter)·rustfs·neo4j·monitoring 3종(alloy·prometheus·grafana)·postgres — 은 MR CI 가 디렉토리 해시 태그로 따로 빌드, postgres 만 `<PG 버전>-<해시>`)와 값 원천 문서(`.env` · `data_layer_airflow/airflow.env`)는 `/project/data_pipeline` 소유. 매니페스트·env 조립은 이 저장소 몫.
+- 이미지(`build_and_push.sh` 의 27종 — 단 Argo 앱 이미지 — elasticsearch·hadoop·kafka 4종(kafka·schema-registry·kafka-ui·kafka-exporter)·rustfs·neo4j·monitoring 3종(alloy·prometheus·grafana)·postgres·airflow — 은 MR CI 가 디렉토리 해시 태그로 따로 빌드, postgres 만 `<PG 버전>-<해시>`, airflow 는 빌드 입력 3파일만의 해시)와 값 원천 문서(`.env` · `data_layer_airflow/airflow.env`)는 `/project/data_pipeline` 소유. 매니페스트·env 조립은 이 저장소 몫.
   노드 선행작업(디렉토리·hosts·containerd 레지스트리 신뢰·Longhorn OS 준비·inotify 한도)은 같은 모노레포의 `Infrastructure-as-Code-Ansible/`(`/data_layer_project/Infrastructure-as-Code-Ansible` — 2026-10-27 이관, 옛 `/project/...`·GitHub 는 보관용) 담당.
 - **공통값의 단일 출처는 루트 `values.common.yaml` 의 `global.*`** — `namespace` `harborRegistry`(`data-layer-harbor:80`) `imageTag`(`v0.1.0`) `ingressClassName` `nodes` `kafka` `hadoop` `alloy` `prometheus`
   `postgres` `objstore` `neo4jBoltUri` `hosts` `ingressVip` `env` `secrets`. 차트 values.yaml 에는 `global` 이 없고 **모든 helm 명령에 `-f values.common.yaml`** 을 붙인다
@@ -117,11 +117,15 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
   앱 계정은 superuser 가 아니다(임시 관리는 `kubectl exec <현재 primary> -c postgres -- psql -U postgres`). 계정 Secret `<clusterName>-app-user` 는 300 소유(305·308 도 secretKeyRef).
   외부 접속은 `-external` LoadBalancer → VIP `192.168.0.241:5432`(selector `instanceRole: primary`), `-metrics` 9187 은 302 가 긁는다. 백업 없음(`RUNBOOK.md` — `max_slot_wal_keep_size=-1` 이라 replica 방치 시 WAL 이 디스크를 채운다).
   ⚠ 권한 모델·`enableServiceLinks` 규약의 문서화된 예외(CNPG 가 SA/Role·파드 템플릿 소유). ⚠ `kubectl delete cluster` = PVC 까지 삭제(Argo 앱 삭제로는 안 지워진다).
-- `304-airflow` — Airflow 3, KubernetesExecutor: apiserver(Ingress `global.hosts.airflow`)/scheduler/dag-processor/triggerer(`replicas: 0`) + 메타DB 초기화 Job. **코드(DAG·패키지)는 이미지에 없다** — 노드 `/project/data_pipeline/data_layer_airflow`(`repo.hostPath`) 의 `repo.dirs`(dags·collector·processor·publisher·utils)를
-  `/opt/airflow/<dir>` 에 읽기 전용 hostPath(`type: Directory` — 경로 없는 노드에선 파드가 아예 안 뜬다; scheduler·dag-processor·triggerer·태스크 파드 원형 `airflow-pod-template` 이 마운트, apiserver 는 안 한다). 반영은 rsync(304-airflow-rsync) → dag-processor 재스캔이라 `helm upgrade` 가 끼지 않고, 재빌드 사유는 `requirements.txt` 뿐이라 공용 `global.imageTag`.
-  **태스크 로그는 301-rustfs `s3://airflow-logs`**(`REMOTE_BASE_LOG_FOLDER` ← `global.objstore.buckets.airflowLogs`, Connection `objstore_logs` = `conn_type: aws` + `endpoint_url: global.objstore.endpoint`, `region_name` us-east-1 — RustFS 는 리전을 검사하지 않는다). Secret `airflow-env` = `AIRFLOW__*` + Variable 4종 + Connection 4종(`collector_db`·`collector_kafka`·`data_node_ssh`·`objstore_logs`); `cdc_*` Connection 은 400 자격증명이라 UI 등록.
-  `_helpers.tpl` 3종(`postgresHost`·`sqlAlchemyConn`·`kafkaBootstrap`). envFrom 순서 `data-layer-env` → `data-layer-secrets` → `airflow-env`(겹치면 Airflow 쪽이 이긴다). ⚠ 초기화 Job 은 `post-install,post-upgrade` 훅이라 코어 **뒤**에 돈다 — 신규 설치 때 코어 CrashLoopBackOff 는 정상,
-  그래서 **`--wait`/`--atomic` 금지, `--timeout 10m`**(300s < 480). 노드 디렉토리(root:root 0755, 컨테이너 UID 50000 읽기)는 Ansible `airflow_repo_prereq`. `helm uninstall` 안전(PVC 없음, hook Job `airflow-init` 은 남는다).
+- `304-airflow` — **Argo CD 로 배포**(Application `airflow` — 처음부터 Argo 로 설치해 helm 릴리스 기록이 없다, 2026-11-01). Airflow 3.1.5, KubernetesExecutor: apiserver(Ingress `global.hosts.airflow`)/scheduler/dag-processor/triggerer(`replicas: 0`) + 메타DB 초기화 Job. **코드(DAG·패키지)는 이미지에 없다** — 노드 `/project/data_pipeline/data_layer_airflow`(`repo.hostPath`) 의 `repo.dirs`(dags·collector·processor·publisher·utils)를
+  `/opt/airflow/<dir>` 에 읽기 전용 hostPath(`type: Directory` — 경로 없는 노드에선 파드가 아예 안 뜬다; scheduler·dag-processor·triggerer·태스크 파드 원형 `airflow-pod-template` 이 마운트, apiserver 는 안 한다). 반영은 rsync(304-airflow-rsync — 아직 helm 차트·미배포라 지금은 Ansible `sync` 태그) → dag-processor 재스캔이라 배포가 끼지 않는다.
+  **태스크 로그는 301-rustfs `s3://airflow-logs`**(`REMOTE_BASE_LOG_FOLDER` ← `global.objstore.buckets.airflowLogs`, Connection `objstore_logs` = `conn_type: aws` + `endpoint_url: global.objstore.endpoint`, `region_name` us-east-1 — RustFS 는 리전을 검사하지 않는다, 핸들러는 베이스 이미지의 amazon 프로바이더). Secret `airflow-env` = `AIRFLOW__*` + Variable 4종 + Connection 4종(`collector_db`·`collector_kafka`·`data_node_ssh`·`objstore_logs`); `cdc_*` Connection 은 400 자격증명이라 UI 등록.
+  `_helpers.tpl` 3종(`postgresHost`·`sqlAlchemyConn`·`kafkaBootstrap`). envFrom 순서 `data-layer-env` → `data-layer-secrets` → `airflow-env`(겹치면 Airflow 쪽이 이긴다).
+  **초기화 Job = Argo `Sync` 훅 + sync-wave** — Secret·ConfigMap·Service(0) → `airflow-init`(1 — `db migrate` + 관리자 계정, 성공해야 다음) → 코어 4종·Ingress(2). helm 의 post-* 훅을 두면 Argo PostSync = 앞 리소스 Healthy 뒤라 첫 설치가 교착하고(코어는 migrate 전 Healthy 불가 → 600초 Degraded), PreSync 는 Secret 보다 먼저라 첫 설치에 Secret 이 없다.
+  Job 은 sync 마다 다시 돈다(`BeforeHookCreation` — migrate 실패 = sync 실패·옛 파드 유지, 예산 DB 대기 300 < 480 < 900). ⚠ 훅 이름 `Sync` 는 대소문자를 가린다(`sync` 면 Argo 가 Job 을 조용히 건너뛴다).
+  readiness 가 곧 green(CD 앞뒤 확인 없음): api-server `/api/v2/monitor/health`(인증 없음·HTTP 는 늘 200 = 응답 여부만) · scheduler `:8974/health`(자기 heartbeat, DB 실패도 503) · dag-processor·triggerer **startupProbe** `airflow jobs check --job-type … --local`(첫 heartbeat, 10s × 18 — Service 가 없고 검사가 무거워 첫 성공까지만). 롤링 api-server RollingUpdate / 나머지 Recreate.
+  **`imageTag` = 빌드 입력 3파일 해시**(차트 로컬 값, 스키마 required `^[0-9a-f]{12}$`) — `data_layer_airflow/` 에 DAG 코드·`airflow.env` 가 같이 있어 `dir-hash.sh` 대신 `.gitlab/scripts/airflow-tag.sh`(Dockerfile·Dockerfile.dockerignore·requirements.txt), `rules.yml` `changes-airflow` 도 같은 3파일 + 차트(DAG 만 바뀐 커밋엔 파이프라인 없음). Dockerfile 은 `apache-airflow==${AIRFLOW_VERSION}` 을 함께 pip install(몰래 바뀐 버전으로 sync 마다 도는 Job 이 메타DB 를 migrate 하지 않게).
+  노드 디렉토리(root:root 0755, 컨테이너 UID 50000 읽기)는 Ansible `airflow_repo_prereq`. PVC 없음 — 앱을 지워도 메타DB·로그·코드는 남는다(훅 Job 은 남을 수 있다). 2026-11-01 첫 설치: Job 완료와 같은 초에 코어 생성·재시작 0(helm 시절 migrate 전 CrashLoop 소멸), merge CD 는 Job 만 다시 돌고 코어 그대로.
 - `304-airflow-rsync` — 304 의 코드 디렉토리를 노드 간에 맞추는 Sync Pod(Deployment 1, `Recreate`, `source.nodeName`(ap) nodeAffinity, 이미지 `rsync`). 원본 `repoPath` 를 읽기 전용 hostPath 로 **`inotifywait -m` 상시 감시**(파이프 → `read` 루프 — rsync 중 변경도 큐에 남는다) → 신호 뒤 `sync.debounceSeconds`(5) 모으고 쌓인 신호를 비워 rsync 1번 · `sync.intervalSeconds`(1800) 주기로도 `targets.nodeNames`(IP 는 `global.nodes` 파생, 없는 이름은 렌더 실패)에 root SSH rsync
   (`ssh.keyHostPath` `/root/.ssh/id_ed25519` 를 hostPath `File` 로). 옵션 `--archive --delete --delay-updates --delete-delay --chmod=Da+rx,Fa+r --timeout=60` 고정, 제외 목록 `sync.excludes` 는 Ansible 과 같은 커밋. `dags/` 가 없으면 `--delete` 를 막고 not-ready 로 멈춘다.
   ConfigMap `airflow-rsync-script`(`checksum/script`). Ready = 마지막 동기화 전 대상 성공, 루프 정지는 heartbeat liveness 로 재시작, inotifywait 가 죽으면 `exit 1` → Pod 재시작.
@@ -159,9 +163,8 @@ helm template api ./305-api -f values.common.yaml                           # �
 helm template api ./305-api -f values.common.yaml | kubectl diff -f -       # 라이브와 대조
 helm template api ./305-api -f values.common.yaml | kubectl apply --dry-run=server -f -       # API 서버 검증 (CR 을 가진 303 은 필수)
 helm install data-layer-base ./300-data-layer-base -f values.common.yaml -n default          # 300 만 default
-helm install airflow ./304-airflow -f values.common.yaml -n data-layer --timeout 10m         # hook Job 예산 (아래 표)
 
-# Argo 앱 차트 (301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres) — imageTag 가 필수라 해시를 직접 넣는다 (경로는 이 디렉토리 기준)
+# Argo 앱 차트 (301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres · 304-airflow) — imageTag 가 필수라 해시를 직접 넣는다 (경로는 이 디렉토리 기준)
 HASH=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_elasticsearch)
 helm lint 301-elasticsearch -f values.common.yaml --set-string imageTag=$HASH
 argocd app get elasticsearch --show-params                                  # Synced/Healthy + 주입된 imageTag (배포는 CD 잡)
@@ -190,10 +193,14 @@ helm lint 303-postgres -f values.common.yaml --set-string imageTag=$TAG
 helm template postgres 303-postgres -f values.common.yaml --set-string imageTag=$TAG | kubectl apply --dry-run=server -f -   # CR 이라 CNPG 웹훅까지
 argocd app get postgres --show-params
 (cd .. && CI_PROJECT_DIR=$PWD GITLAB_SCRIPTS_DIR=$PWD/.gitlab/scripts APP_IMAGE_DIR=$PWD/data_pipeline/data_layer_postgres APP_IMAGE_TAG_SCRIPT=postgres-tag.sh ARGOCD_APP=postgres POSTGRES_GREEN_RETRIES=1 sh .gitlab/scripts/postgres-green.sh)   # CD 와 같은 green
+TAG=$(sh ../.gitlab/scripts/airflow-tag.sh ../data_pipeline/data_layer_airflow)   # 304-airflow — 태그 = 빌드 입력 3파일 해시 (DAG 코드는 해시에 없다)
+helm lint 304-airflow -f values.common.yaml --set-string imageTag=$TAG
+argocd app get airflow --show-params
+curl -s http://data-layer-airflow/api/v2/monitor/health                     # metadatabase · scheduler · dag_processor = healthy (CD 는 앞뒤 확인 없음)
 
 # 이미지 빌드/push (200-harbor apply 뒤, 300번대 설치 전 — Terraform/Helm 밖 수동 단계)
 /project/data_pipeline/scripts/build_and_push.sh <TAG>              # 27종 전부 → data-layer-harbor:80/data-layer/<name>:<TAG>
-/project/data_pipeline/scripts/build_and_push.sh <TAG> <이름>...    # 선별 (Argo 앱 이미지 — 303 postgres 포함 — 는 MR CI 가 해시 태그로 빌드한다)
+/project/data_pipeline/scripts/build_and_push.sh <TAG> <이름>...    # 선별 (Argo 앱 이미지 — 303 postgres · 304 airflow 포함 — 는 MR CI 가 해시 태그로 빌드한다)
 sh /data_layer_project/data_pipeline/scripts/harbor_backup.sh backup | list | restore   # Harbor 이미지 ↔ RustFS harbor-backup (ap 에서, restore 는 HARBOR_PASSWORD)
 
 # 노드 선행작업 (../Infrastructure-as-Code-Ansible/bin/ — 2인자: <Ansible 절대경로 = /data_layer_project/Infrastructure-as-Code-Ansible> <all|태그>)
@@ -205,14 +212,13 @@ bin/start_server_configuration.sh <경로> etc_hosts
 | 차트 | 릴리스 이름 | 비고 |
 |---|---|---|
 | 300-data-layer-base | `data-layer-base` | `-n default`, `--create-namespace` 금지 |
-| 301-elasticsearch / 301-hadoop / 301-kafka / 301-rustfs / 301-neo4j / 302-monitoring / 303-postgres | Argo 앱 `elasticsearch` / `hadoop` / `kafka` / `rustfs` / `neo4j` / `monitoring` / `postgres` | helm 으로 배포하지 않는다 — develop merge 후 CD 잡 (303 은 103 apply 이후) |
-| 304-airflow | `airflow` | `--timeout 10m`, `--wait`/`--atomic` 금지 |
+| 301-elasticsearch / 301-hadoop / 301-kafka / 301-rustfs / 301-neo4j / 302-monitoring / 303-postgres / 304-airflow | Argo 앱 `elasticsearch` / `hadoop` / `kafka` / `rustfs` / `neo4j` / `monitoring` / `postgres` / `airflow` | helm 으로 배포하지 않는다 — develop merge 후 CD 잡 (303 은 103 apply 이후) |
 | 304-airflow-rsync | `airflow-rsync` | `source.nodeName` 의 원본 디렉토리·개인키가 hostPath 라 없으면 파드가 안 뜬다 |
 | 305-api / 306-cdc / 307-pipeline / 308-spark | `api` / `cdc` / `pipeline` / `spark` | — |
 | 400-test-rdb | `test-rdb` | `--timeout 20m` |
 
 **`terraform apply`/`destroy` 와 `helm install`/`upgrade`/`uninstall`, `argocd app set`/`sync`/`delete`·`kubectl apply -f argocd/*.yaml` 은 사용자(또는 CD 잡)가 실행한다.** Claude 는 파일 작성과 `plan`/`fmt`/`validate`/`helm lint`/`helm template`/`--dry-run=server`·`argocd app get` 수준 검증까지만 하고 실행 명령어는 안내로 제공할 것.
-`global.imageTag` 를 올릴 때는 이름 인자 없이 전부 push 한다 — 선별 빌드하면 나머지 차트가 **없는 태그**를 가리켜 다음 upgrade 에서 ImagePullBackOff(Argo 앱의 해시 태그 — 303 은 `<PG 버전>-<해시>` — 는 별도 규칙).
+`global.imageTag` 를 올릴 때는 이름 인자 없이 전부 push 한다 — 선별 빌드하면 나머지 차트가 **없는 태그**를 가리켜 다음 upgrade 에서 ImagePullBackOff(Argo 앱의 해시 태그 — 303 은 `<PG 버전>-<해시>`, 304 는 빌드 입력 3파일 해시 — 는 별도 규칙).
 
 ## 규칙 (이 저장소의 비자명한 결정들)
 
@@ -243,11 +249,12 @@ bin/start_server_configuration.sh <경로> etc_hosts
   종류별 튠 노브(`CDM_CONSUMER_<종류>_BATCH_*`·`*_LOG_LEVEL`)는 값이 같아도 독립 노브라 합치지 않는다. 사본 키를 지울 때는 **소비 차트 먼저 upgrade, 300 은 나중에**.
 - **300 공용 ConfigMap 의 값 키는 `global.env` 한 곳**(키 이름 = env 이름) — 추가·변경은 values.common.yaml 만 고친다(`configmap.yaml` 은 `range` 라 그대로, 필수로 고정하려면 300 스키마 `env.required` 에도).
   값은 따옴표 문자열만(따옴표 없는 `60.0` → `"60"`, `1000000` → `"1e+06"` 으로 렌더된다 — 스키마가 string 강제). 조립 18키·Secret 8키는 `env` 에 두면 스키마 `false` 로 실패한다 → 주소는 `configmap.yaml` 에서 조립, 인증정보는 `global.secrets`.
-- **설정 ConfigMap 과 파드가 같은 릴리스면 `checksum/<이름>: {{ include ... | sha256sum }}`** 을 파드 템플릿에 심어 `helm upgrade` 만으로 롤아웃(304 · 304-airflow-rsync · 307 warehouse · 308 · 301-kafka · 301-hadoop · 302 — 뒤의 Argo 앱 셋은 Argo sync 만으로 롤아웃. checksum 은 렌더 결과 전체라 ConfigMap 템플릿의 주석만 고쳐도 롤링된다). 다른 릴리스(300 을 읽는 306 등)면 README 에 '사람이 재기동'.
-- **hook Job**: `spec.template` 불변은 `helm.sh/hook-delete-policy` 로 푼다 — `before-hook-creation,hook-succeeded`(301-kafka·hadoop·rustfs: 성공하면 스스로 사라짐) / `before-hook-creation`(304 `airflow-init`·400 `cdc-mssql-init`: 남는다).
+- **설정 ConfigMap 과 파드가 같은 릴리스면 `checksum/<이름>: {{ include ... | sha256sum }}`** 을 파드 템플릿에 심어 `helm upgrade` 만으로 롤아웃(304-airflow-rsync · 307 warehouse · 308 · 304 · 301-kafka · 301-hadoop · 302 — 뒤의 Argo 앱 넷은 Argo sync 만으로 롤아웃. checksum 은 렌더 결과 전체라 ConfigMap 템플릿의 주석만 고쳐도 롤링된다). 다른 릴리스(300 을 읽는 306 등)면 README 에 '사람이 재기동'.
+- **hook Job**: `spec.template` 불변은 `helm.sh/hook-delete-policy` 로 푼다 — `before-hook-creation,hook-succeeded`(301-kafka·hadoop·rustfs: 성공하면 스스로 사라짐) / `before-hook-creation`(400 `cdc-mssql-init`: 남는다).
   Argo 앱(301-hadoop · 301-kafka · 301-rustfs)에서는 helm hook 이 PostSync 훅으로 바뀌어 매 sync 마다 돈다 — 예산의 바깥은 helm `--timeout` 대신 CD 의 `ARGOCD_WAIT_TIMEOUT`.
+  워크로드보다 **먼저** 돌아야 하는 Job(304 `airflow-init` — migrate)은 helm hook 대신 Argo `Sync` 훅 + `sync-wave` 로 직접 적는다(PostSync 는 앞 리소스 Healthy 뒤라 교착, PreSync 는 Secret 보다 먼저라 첫 설치에 Secret 이 없다).
   대기 예산은 **스크립트 루프 < `activeDeadlineSeconds` < helm `--timeout`** 으로 닫고 명령에 `--timeout` 을 적어 둔다(기본 5m). 실패 로그를 남기려면 `backoffLimit: 0` + `restartPolicy: Never` 한 쌍(400 mssql 만 3+OnFailure 예외). hook 리소스는 `helm uninstall` 이 지우지 않는다 — 남은 Job 은 `kubectl delete job`.
-- **`helm uninstall` 의 결과는 차트마다 다르다 — README '주의' 를 먼저 읽는다.** 네임스페이스째(300) / PVC 잔존(400) / 안전(304 · 304-airflow-rsync · 305 · 306 · 307 · 308). 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres 는 Argo 앱이라 `helm uninstall` 대상이 아니다(ES·hadoop 은 이관 전 helm 릴리스 기록이 남아 있어 uninstall 하면 Argo 관리 오브젝트가 지워진다, kafka·rustfs·neo4j·monitoring·postgres 는 처음부터 Argo 로 설치해 기록이 없다). Argo 앱 삭제(`argocd app delete`, 기본 연쇄)는 PV·StorageClass(`Delete=false`)와 PVC(STS 소유 — 301-neo4j·302 는 PVC 자체에 `Delete=false`, 303 은 PVC 의 주인인 Cluster 에 `Delete=false,Prune=false`)를 남긴다. 303 의 `kubectl delete cluster` 는 PVC 까지 지운다 = 데이터 소실.
+- **`helm uninstall` 의 결과는 차트마다 다르다 — README '주의' 를 먼저 읽는다.** 네임스페이스째(300) / PVC 잔존(400) / 안전(304-airflow-rsync · 305 · 306 · 307 · 308). 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres · 304-airflow 는 Argo 앱이라 `helm uninstall` 대상이 아니다(ES·hadoop 은 이관 전 helm 릴리스 기록이 남아 있어 uninstall 하면 Argo 관리 오브젝트가 지워진다, kafka·rustfs·neo4j·monitoring·postgres·airflow 는 처음부터 Argo 로 설치해 기록이 없다). Argo 앱 삭제(`argocd app delete`, 기본 연쇄)는 PV·StorageClass(`Delete=false`)와 PVC(STS 소유 — 301-neo4j·302 는 PVC 자체에 `Delete=false`, 303 은 PVC 의 주인인 Cluster 에 `Delete=false,Prune=false`)를 남긴다. 303 의 `kubectl delete cluster` 는 PVC 까지 지운다 = 데이터 소실.
   PVC 선택 삭제는 `app.kubernetes.io/name` 까지 걸어서 — `part-of=data-layer` 만으로 지우면 다른 차트의 PVC 까지 잡힌다.
 - **StatefulSet 의 `serviceName`·`podManagementPolicy` 는 불변** → `kubectl delete sts <이름> --cascade=orphan` 후 `helm upgrade`(Argo 앱은 다시 sync — 같은 라벨의 파드를 재기동 없이 입양).
 - **hostNetwork + 정적 local PV 패턴(301-kafka · 301-hadoop · 301-elasticsearch)**: 자기 StorageClass(no-provisioner, WaitForFirstConsumer, Retain) + 노드마다 PV 를 range 로 찍고 `claimRef` 로 STS PVC 이름(`<volume>-<sts>-<ordinal>`)에 미리 묶는다.
@@ -277,7 +284,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 - env 기본형은 `envFrom: [configMapRef: data-layer-env, secretRef: data-layer-secrets]` + 워크로드 전용 `env:`. **예외**: 301-rustfs·301-neo4j(서버가 `RUSTFS_*`/`NEO4J_*` 접두 env 를 설정으로 해석 → secretKeyRef), 400(픽스처에 플랫폼 자격증명 금지 → 자기 Secret), 미들웨어(301-kafka 브로커 · 301-hadoop · 301-elasticsearch · 302 alloy/prometheus · 308 — 앱 env 불필요).
 - **모든 파드 spec 에 `enableServiceLinks: false`**(도커 링크식 Service env 가 설정을 조용히 덮는다 — `SCHEMA_REGISTRY_PORT` 사고). 예외는 303(CNPG 소유).
 - **`data-layer` 안의 오브젝트를 `kubectl` 로 직접 수정하지 말 것**(Helm 3-way merge 가 되돌리거나 충돌, Argo 앱은 다음 sync 가 덮는다). 예외는 문서화된 수동 단계뿐(노드 라벨, RustFS `config` 시드, 커넥터/Airflow 커넥션 등록, `--cascade=orphan` 재입양).
-- 이미지는 예외 없이 Harbor 경유(`{{ .Values.global.harborRegistry }}/data-layer/<name>:{{ .Values.global.imageTag }}`), `imagePullPolicy: IfNotPresent`. 서드파티(prometheus·alloy·neo4j·elasticsearch·test-rdb 4종)도 `FROM` 한 줄 Dockerfile 로(rustfs 는 공식 이미지 + `mc` 다단계) `build_and_push.sh` `IMAGES` 에서 함께(노드 containerd 가 Harbor 만 insecure 신뢰). 태그는 불변(재사용하면 IfNotPresent 라 롤아웃이 조용히 안 일어난다). 예외는 Argo 앱의 `imageTag`·`imageTags.*`(디렉토리 해시 — 차트 로컬 값, 303 만 앞에 PG 버전).
+- 이미지는 예외 없이 Harbor 경유(`{{ .Values.global.harborRegistry }}/data-layer/<name>:{{ .Values.global.imageTag }}`), `imagePullPolicy: IfNotPresent`. 서드파티(prometheus·alloy·neo4j·elasticsearch·test-rdb 4종)도 `FROM` 한 줄 Dockerfile 로(rustfs 는 공식 이미지 + `mc` 다단계) `build_and_push.sh` `IMAGES` 에서 함께(노드 containerd 가 Harbor 만 insecure 신뢰). 태그는 불변(재사용하면 IfNotPresent 라 롤아웃이 조용히 안 일어난다). 예외는 Argo 앱의 `imageTag`·`imageTags.*`(디렉토리 해시 — 차트 로컬 값, 303 은 앞에 PG 버전, 304 는 빌드 입력 3파일만).
 - nodeSelector 금지(예외: 200-harbor). **노드 후보는 values `nodeNames` + nodeAffinity**(302 · 303 · 304-airflow-rsync · 307 tcp-socket · 308 — `global.nodes` 에 없는 이름은 렌더 실패). hostNetwork + local PV 는 PV 의 nodeAffinity 가 고정. 한 노드에 하나만 = required podAntiAffinity(`kubernetes.io/hostname` — 303 · 306 · 301-elasticsearch · 301-kafka · 301-hadoop · 301-rustfs).
 - hostNetwork 파드(301-kafka · 301-hadoop · 301-elasticsearch · 302 alloy · 307 tcp-socket)는 `dnsPolicy: ClusterFirstWithHostNet` 필수. 포트는 노드 전체에서 유일(`ss -lnt` 로 설치 전 확인).
 - Deployment 가 RWO PVC 를 쓰면 `strategy: Recreate`(301-neo4j · 302 — RollingUpdate 는 Multi-Attach 로 죽는다).
@@ -298,10 +305,10 @@ bin/start_server_configuration.sh <경로> etc_hosts
 - **Application 1파일 = 앱 1개**(`argocd/<앱>.yaml`, ns `argocd`, project `default`). source = 이 모노레포 `develop` 의 차트 경로, `helm.valueFiles: [../values.common.yaml]`(차트 기준 상대경로), `releaseName` = 기존 helm 릴리스 이름(처음부터 Argo 로 설치한 kafka·rustfs·neo4j·monitoring·postgres 는 앱 이름), destination `data-layer`.
 - **자동 sync 없음**(`syncPolicy` 없음) → 배포 시점은 CD 잡이 정한다. `.gitlab/scripts/argocd-deploy.sh` = Harbor 에 해시 태그 존재 확인 → `argocd app set --helm-set-string imageTag=<해시>` → `argocd app sync --revision <CI_COMMIT_SHA>`(develop 이 앞서가도 검증한 커밋만) → `argocd app wait --health`.
   이미지가 여럿인 차트(301-kafka · 302-monitoring)는 `APP_IMAGES`(`<helm 파라미터>:<이미지>:<디렉토리>` 공백 구분 — `.gitlab/ci/<앱>.yml` 의 `.kafka:images`·`.monitoring:images`)로 넘겨, 전부 Harbor 확인을 통과해야 파라미터를 한 번에 set 한다(비우면 ES·hadoop 의 단일 `imageTag:<APP_IMAGE_NAME>:<APP_IMAGE_DIR>`).
-  태그 형식이 다른 이미지는 `APP_IMAGE_TAG_SCRIPT`(기본 `dir-hash.sh`)로 계산 스크립트를 바꾼다 — 303 은 `postgres-tag.sh`(= `<PG 버전>-<해시>`, 이미지 정보는 `.gitlab/ci/postgres.yml` 의 `.postgres:image` 를 cd 도 extends).
-  앱별 상태 확인(ES 는 사전 green, hadoop 은 `hdfs-green.sh`, kafka 는 `kafka-green.sh`, rustfs 는 `rustfs-green.sh`(노드별 `/health/ready` + `/minio/health/cluster`)를 배포 앞뒤로, postgres 는 `postgres-green.sh`(phase healthy · Ready = instances · 인스턴스 파드 전부 이번 태그 — CNPG Cluster 헬스엔 generation 비교가 없어 sync 직후 옛 healthy 를 읽는다)를 배포 뒤에만 — neo4j·monitoring 은 없음: 지킬 쿼럼이 없고 readiness 가 실제 동작(neo4j 는 쿼리, monitoring 은 TSDB·DB·스크랩 경로)을 봐서 `app wait --health` 가 곧 green)은 `.gitlab/cd/<앱>.yml` 에, `resource_group` 으로 앱당 배포 하나씩.
-  sync 타임아웃도 `ARGOCD_WAIT_TIMEOUT` — PostSync 훅(helm hook 이 바뀐 것)이 있는 앱은 훅이 모든 리소스 Healthy 뒤에 돌아 `argocd app sync` 가 롤링 전체를 기다린다. `--helm-set-string` 인 이유: 숫자뿐인 해시가 int 가 되면 스키마(string) 위반.
-- **이미지 태그는 Git 에 없고 앱 파라미터에만 있다.** 태그 = 소스 디렉토리 해시 12자리(`.gitlab/scripts/dir-hash.sh` — 303 만 앞에 PG 버전, `postgres-tag.sh`) → 내용이 같으면 태그가 같아 CI 빌드도 롤링도 생략된다.
+  태그 형식이 다른 이미지는 `APP_IMAGE_TAG_SCRIPT`(기본 `dir-hash.sh`)로 계산 스크립트를 바꾼다 — 303 은 `postgres-tag.sh`(= `<PG 버전>-<해시>`, 이미지 정보는 `.gitlab/ci/postgres.yml` 의 `.postgres:image` 를 cd 도 extends), 304 는 `airflow-tag.sh`(빌드 입력 3파일 해시 — 폴더에 DAG 코드가 같이 있어서, `.airflow:image`).
+  앱별 상태 확인(ES 는 사전 green, hadoop 은 `hdfs-green.sh`, kafka 는 `kafka-green.sh`, rustfs 는 `rustfs-green.sh`(노드별 `/health/ready` + `/minio/health/cluster`)를 배포 앞뒤로, postgres 는 `postgres-green.sh`(phase healthy · Ready = instances · 인스턴스 파드 전부 이번 태그 — CNPG Cluster 헬스엔 generation 비교가 없어 sync 직후 옛 healthy 를 읽는다)를 배포 뒤에만 — neo4j·monitoring·airflow 는 없음: 지킬 쿼럼이 없고 readiness 가 실제 동작(neo4j 는 쿼리, monitoring 은 TSDB·DB·스크랩 경로, airflow 는 HTTP·heartbeat·startupProbe)을 봐서 `app wait --health` 가 곧 green)은 `.gitlab/cd/<앱>.yml` 에, `resource_group` 으로 앱당 배포 하나씩.
+  sync 타임아웃도 `ARGOCD_WAIT_TIMEOUT` — PostSync 훅(helm hook 이 바뀐 것)이 있는 앱은 훅이 모든 리소스 Healthy 뒤에 돌아 `argocd app sync` 가 롤링 전체를 기다린다(304 의 Sync 훅은 wave 1 에서 기다리고, 마지막 wave 는 적용 즉시 끝난다). `--helm-set-string` 인 이유: 숫자뿐인 해시가 int 가 되면 스키마(string) 위반.
+- **이미지 태그는 Git 에 없고 앱 파라미터에만 있다.** 태그 = 소스 디렉토리 해시 12자리(`.gitlab/scripts/dir-hash.sh` — 303 은 앞에 PG 버전 `postgres-tag.sh`, 304 는 빌드 입력 3파일만 `airflow-tag.sh`) → 내용이 같으면 태그가 같아 CI 빌드도 롤링도 생략된다.
   `argocd/<앱>.yaml` 을 다시 `kubectl apply` 해도 파라미터는 남는다(3-way merge — 파일에 없는 필드는 안 건드린다, 2026-10-16 hadoop 앱 server dry-run 으로 확인). 지워지는 건 `kubectl replace` 나 앱 삭제 후 재생성 → 그때는 그 앱의 최근 deploy 잡 Retry 로 복구.
 - Argo 앱이 된 차트에는 **`helm install/upgrade/uninstall` 을 섞지 않는다** — 수동 배포는 CD 잡 재실행 또는 `argocd app set/sync`. Argo 는 `helm template` 으로 렌더하므로 `helm ls/status` 는 상태를 반영하지 않는다(이관 전 릴리스 메타데이터가 남아 있으면 `helm uninstall` 이 Argo 관리 오브젝트를 지운다).
 - Application 에 finalizer 가 없다 → Application 이나 104 를 지워도 워크로드는 남는다.
@@ -309,8 +316,9 @@ bin/start_server_configuration.sh <경로> etc_hosts
   ④ `.gitlab/ci/<앱>.yml`(`helm lint/template --set-string imageTag=$HASH` · 이미지 빌드) ⑤ `.gitlab/cd/<앱>.yml`(사전 상태 확인 + `argocd-deploy.sh`) ⑥ 루트 `.gitlab-ci.yml` `include`. 커밋은 단계마다 따로.
   Deployment + 템플릿 PVC 차트(301-neo4j · 302-monitoring)는 ①에 PVC `Delete=false` + sync-wave(PVC 0 → 워크로드 1 — 302 는 Prometheus 1 → Grafana·Alloy 2, DaemonSet 은 Degraded 가 없어 마지막)를 더한다 — STS 의 PVC 와 달리 Argo 가 직접 관리해서 앱 삭제가 PVC 까지 지운다.
   CR 차트(303-postgres — CNPG)는 ①에 Cluster `Delete=false,Prune=false`(PVC 주인이 Cluster) + 리스트 항목의 CRD 기본값 그대로 적기(`managed.roles` — 안 적으면 영구 OutOfSync, 서버 dry-run 결과와 렌더를 비교해 찾는다) + Argo 내장 헬스가 Degraded 로 보는 상태를 피하는 설정(`primaryUpdateMethod: switchover`)을 더한다 — CR 의 Argo 헬스 Lua 를 먼저 읽고 정한다.
+  워크로드보다 먼저 끝나야 하는 Job 이 있는 차트(304-airflow — `db migrate`)는 ①에 helm post-* 훅 → Argo `Sync` 훅 + sync-wave(설정 0 → Job 1 → 워크로드 2)를 더한다 — PostSync 로 두면 첫 설치가 교착한다.
   ⚠ 이관 전에 라이브를 helm upgrade 로 한 번 맞춘다 — 라이브에 helm 이 넣은 필드의 **종류**가 바뀌면(probe `tcpSocket` → `exec` 등) Argo(kubectl apply)는 옛 필드를 못 지워 `may not specify more than 1 handler type` 으로 첫 sync 가 실패한다(301-hadoop 이관 때 `kubectl diff` 로 재현). 확인은 `helm template ... | kubectl diff -f -` 가 이미지 줄만 바꾸는지.
-- **클러스터에 아직 없는 차트의 첫 설치**(기준 301-kafka 2026-10-17 · 301-rustfs 2026-10-25 도 같은 절차 · 시작 전 green 이 없는 301-neo4j·302-monitoring(2026-10-27)·303-postgres(2026-10-28, switchover 리허설 포함) 은 Application 만 등록돼 있으면 merge CD 가 설치까지 하지만 첫 기동을 merge 전에 보려고 같은 절차로 했다 — 302 때 ap 의 Alloy 가 inotify 한도로 CrashLoop 해 노드 선행 `user_open_files` 를 추가했다) — CD 는 '떠 있는 앱'을 갱신하는 구조라(시작 전 green) 빈 클러스터에선 merge 해도 막힌다 → MR 단계에서 손으로 1회:
+- **클러스터에 아직 없는 차트의 첫 설치**(기준 301-kafka 2026-10-17 · 301-rustfs 2026-10-25 도 같은 절차 · 시작 전 green 이 없는 301-neo4j·302-monitoring(2026-10-27)·303-postgres(2026-10-28, switchover 리허설 포함)·304-airflow(2026-11-01, 훅 순서·태스크 실행 확인) 은 Application 만 등록돼 있으면 merge CD 가 설치까지 하지만 첫 기동을 merge 전에 보려고 같은 절차로 했다 — 302 때 ap 의 Alloy 가 inotify 한도로 CrashLoop 해 노드 선행 `user_open_files` 를 추가했다) — CD 는 '떠 있는 앱'을 갱신하는 구조라(시작 전 green) 빈 클러스터에선 merge 해도 막힌다 → MR 단계에서 손으로 1회:
   MR CI 로 이미지가 Harbor 에 다 있는지 확인 → `kubectl apply -f argocd/<앱>.yaml` → `argocd app set <앱> --revision <feature 브랜치> --helm-set-string ...`(`app set` 은 targetRevision 으로 렌더해 검증하는데 develop 엔 아직 차트가 없다)
   → `argocd app sync` → 확인 → **merge 전에** `argocd app set <앱> --revision develop --validate=false`(안 되돌리면 merge 때 브랜치가 지워진 뒤 CD 의 `app set` 검증이 실패) → merge(같은 매니페스트라 CD 가 파드 재시작 없이 이어받는다). 절차·명령은 301-kafka README '첫 설치'.
   Harbor 확인 전에 sync 하면 ImagePullBackOff 로 wave 0 에서 멈춘다 → `argocd app terminate-op` → STS 삭제(위 'hostNetwork + 정적 local PV 패턴' 의 ⚠) → 이미지 준비 후 다시 sync(Deployment 인 301-neo4j 는 이미지가 생기면 kubelet 이 다시 pull 해 저절로 풀린다).
@@ -359,7 +367,6 @@ bin/start_server_configuration.sh <경로> etc_hosts
 
 ## 알려진 문서 잔재 (코드가 정본이다)
 
-- **304-airflow 의 `README.md`·`Chart.yaml` 은 태스크 로그를 WebHDFS 로 적고 있다** — 실제는 301-rustfs `s3://airflow-logs`(위 304 항목). 같은 README 의 `/my_project/...` 는 `/project/...`, 헬퍼 "2개"는 3개.
 - 300 README '추후 ArgoCD' 의 `/my_project/test/README.md` 는 존재하지 않는다(Argo 정본은 위 'Argo CD').
 - 루트 README: 'secrets.auto.tfvars' 절의 "일부러 gitignore 하지 않는다" 는 현재 루트 `.gitignore` 와 반대다.
 - 302 ConfigMap 템플릿 주석 3곳(`configmap-alloy.yaml`·`configmap-prometheus.yaml` 의 "Helm upgrade 로 반영", prometheus 쪽 "StatefulSet 의 --config.file")은 낡았지만 고치지 않았다 — checksum 대상이라 주석만 바꿔도 Prometheus·Grafana 가 Recreate 된다. 설정을 바꾸는 커밋에서 같이 고친다.
