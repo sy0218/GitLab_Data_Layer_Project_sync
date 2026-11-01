@@ -8,4 +8,6 @@
 # ===============================================
 FROM alpine:3.24.1
 
+# apk 패키지 버전 고정 X
+# hadolint ignore=DL3018
 RUN apk add --no-cache rsync openssh-client inotify-tools
