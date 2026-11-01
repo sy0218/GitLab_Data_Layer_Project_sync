@@ -23,9 +23,9 @@ Image  : {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.image
 {{- end }}
 
 5. airflow-init   Job
-   - Helm hook : post-install,post-upgrade
-   - 메타DB 마이그레이션 + 관리자 계정 생성
-   - 완료 전 Helm 배포 대기
+   - Argo Sync 훅 (wave 1) : 설정(Secret·ConfigMap·Service, wave 0) 뒤 · 코어 4종·Ingress(wave 2) 앞
+   - 메타DB 마이그레이션 + 관리자 계정 생성 — sync 마다 다시 돈다
+   - 성공해야 코어를 적용 (실패하면 sync 실패 · 옛 파드 유지)
 
 
 [스토리지]
@@ -46,12 +46,13 @@ Image  : {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.image
 [배포 전제]
 - 300-data-layer-base : Namespace / 공용 설정 / Pod 생성 권한
 - 303-postgres : Airflow 메타DB
-- Harbor : airflow:{{ .Values.imageTag }}
+- Harbor : airflow:{{ .Values.imageTag }} (빌드 입력 3파일 해시 — MR CI 가 push)
 - 3노드 : {{ .Values.repo.hostPath }} 디렉토리 + DAG/코드 rsync
 - 301-rustfs : 버킷 {{ .Values.global.objstore.buckets.airflowLogs }} (global.objstore.buckets — 301-rustfs 의 버킷 Job 이 만든다)
 
 
 [확인]
+argocd app get airflow --show-params
 kubectl -n {{ .Values.global.namespace }} logs job/airflow-init
 kubectl -n {{ .Values.global.namespace }} rollout status deploy/airflow-apiserver
 kubectl -n {{ .Values.global.namespace }} get deploy,job,svc,ing -l app.kubernetes.io/name=airflow
@@ -61,13 +62,13 @@ kubectl -n {{ .Values.global.namespace }} get deploy,job,svc,ing -l app.kubernet
 
 
 [운영 주의]
-- 설정 변경 : helm upgrade 사용
+- 배포 : Argo CD 앱 airflow — develop merge 후 CD (손으로는 argocd app sync airflow, helm 을 섞지 않는다)
 - DAG 반영 : 3노드에 rsync → 최대 {{ .Values.dagRefreshInterval }}초 후 반영
 - [주의] → DAG/코드는 모든 노드에 동일하게 동기화
 - 실행 중 태스크 로그 : kubectl logs
 - 실패 태스크 Pod : 원인 확인 후 직접 삭제
-- helm uninstall 후에도 메타DB / RustFS 로그 / hostPath 코드는 유지
-- airflow-init Job : 필요 시 직접 삭제
+- 앱을 지워도 메타DB / RustFS 로그 / hostPath 코드는 유지 (PVC 없음)
+- airflow-init Job : 다음 sync 직전에 Argo 가 지우고 새로 만든다
 - Variable / Connection (DAG 이 읽는 것 — Secret airflow-env 의 AIRFLOW_VAR_* / AIRFLOW_CONN_*)
   Variable   : collector_crypto_key · collector_db_query · collector_kafka_config · collector_snapshot_config
   Connection : collector_db · collector_kafka · data_node_ssh · {{ .Values.logs.connId }}
