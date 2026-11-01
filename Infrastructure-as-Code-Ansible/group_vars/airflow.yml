@@ -9,6 +9,7 @@
 # 노드의 hostPath 경로와 rsync 원본 경로
 # ap에서는 원본과 마운트 경로가 같아 rsync는 no-op이고, --chmod로 권한만 조정한다.
 # s1/s2에는 같은 경로로 복사하며, .env와 logs/는 --delete 대상에서도 제외한다.
+# 원본은 모노레포 체크아웃이다 → merge 때 code-sync 가 develop 을 받고, 상시 동기화는 304-airflow-rsync 가 한다(sync 태그는 수동 보조).
 airflow_repo_dir: /data_layer_project/data_pipeline/data_layer_airflow
 airflow_repo_src: /data_layer_project/data_pipeline/data_layer_airflow
 

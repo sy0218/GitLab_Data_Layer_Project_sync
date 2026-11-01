@@ -255,7 +255,7 @@ data_pipeline
 | **Harbor 주소** | `data-layer-harbor:80` |
 | **이미지 Tag** | `global.imageTag` = `build_and_push.sh <TAG>` |
 | **Local PV 경로** | Ansible 디렉토리 ↔ Helm 경로 일치 |
-| **DAG 경로** | `/project/data_pipeline/data_layer_airflow` |
+| **DAG 경로** | `/data_layer_project/data_pipeline/data_layer_airflow` (ap 은 모노레포 체크아웃 그 자체 — `304-airflow-rsync` 가 s1·s2 에 맞춘다) |
 | **Kafka Topic / Mapper** | Topic 16개 + Mapper 8개 |
 | **Iceberg Catalog** | `cdm` |
 | **도메인 / DQ 설정** | RustFS `config` = 런타임 원천 |
@@ -332,7 +332,7 @@ ansible-playbook --syntax-check k8s_ansible.yml
 # Terraform / Helm 검증
 cd /data_layer_project/Infrastructure-as-Code-Terraform.kubernetes
 terraform -chdir=100-base validate
-helm lint 305-api -f values.common.yaml   # argocd/ 등록 차트(301-elasticsearch·hadoop·kafka·rustfs·neo4j·302-monitoring·303-postgres·304-airflow)는 이미지 해시를 넣어야 한다 → 각 README
+helm lint 305-api -f values.common.yaml   # argocd/ 등록 차트(301-elasticsearch·hadoop·kafka·rustfs·neo4j·302-monitoring·303-postgres·304-airflow·airflow-rsync)는 이미지 해시를 넣어야 한다 → 각 README
 ```
 
 ---

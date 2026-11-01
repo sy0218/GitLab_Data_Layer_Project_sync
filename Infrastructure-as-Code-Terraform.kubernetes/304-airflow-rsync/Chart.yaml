@@ -9,6 +9,11 @@
 # - 기존 Ansible sync 작업을 상시 Sync Pod로 전환
 # - 공유 스토리지 없이 각 워커가 로컬 디렉토리를 사용
 # - 원본 노드의 기존 root SSH 키(hostPath)를 사용
+# - 원본 = ap 의 모노레포 체크아웃(/data_layer_project/data_pipeline/data_layer_airflow)
+#
+# 배포
+# - Argo CD 앱 airflow-rsync (develop merge → GitLab CD), helm install/upgrade 를 쓰지 않는다
+# - 이미지 태그 = data_pipeline/data_layer_rsync 폴더 해시 → Argo 파라미터 imageTag
 #
 # 의존성
 # - 300-data-layer-base: Namespace 제공

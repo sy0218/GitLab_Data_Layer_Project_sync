@@ -41,7 +41,7 @@ spec:
   template:
     metadata:
       annotations:
-        # 스크립트 변경 시 Helm upgrade만으로 Pod 재생성
+        # 스크립트 변경 시 Argo sync 만으로 Pod 재생성 (ConfigMap 템플릿은 주석만 바꿔도 해시가 바뀐다)
         checksum/script: {{ include (print $.Template.BasePath "/configmap-sync-script.yaml") . | sha256sum }}
 
       labels:
