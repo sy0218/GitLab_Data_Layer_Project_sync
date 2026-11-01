@@ -601,7 +601,7 @@ class CallbackModule(CallbackBase):
 /data_layer_project/Infrastructure-as-Code-Ansible/bin/start_rustfs_prereq.sh /data_layer_project/Infrastructure-as-Code-Ansible all
 
 # Airflow 노드 선행작업 (airflow_repo_prereq_ansible.yml)
-#   → 304-airflow 선행 구성 / DAG 수정 후 반영은 TARGET=sync
+#   → 304-airflow · 304-airflow-rsync 선행 구성 / DAG 반영은 304-airflow-rsync 가 상시 (TARGET=sync 는 수동 보조)
 /data_layer_project/Infrastructure-as-Code-Ansible/bin/start_airflow_repo_prereq.sh /data_layer_project/Infrastructure-as-Code-Ansible all
 ```
 
