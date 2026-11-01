@@ -1,0 +1,128 @@
+# ===============================================
+# [동기화 스크립트 ConfigMap]
+# - Sync Pod에서 실행할 sync.sh 저장
+# - 스크립트 변경 시 이미지 재빌드 없이 Helm upgrade로 반영(checksum/script)
+# - rsync 옵션은 데이터 정합성을 위해 values가 아니라 스크립트에 고정
+# ===============================================
+
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: airflow-rsync-script
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: airflow-rsync
+    app.kubernetes.io/name: airflow-rsync
+    app.kubernetes.io/part-of: data-layer
+
+data:
+  sync.sh: |
+    #!/bin/sh
+
+    # 원본 디렉토리의 파일 변경을 감지하고 대상 노드에 동기화
+    # REPO_PATH / TARGETS / SSH_USER / INTERVAL / DEBOUNCE / EXCLUDES는 Deployment에서 주입
+    set -u
+    set -f
+
+    # 원본 노드의 SSH 키 사용
+    SSH="ssh -i /ssh/key -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known_hosts -o ConnectTimeout=10"
+
+    # 속성 유지(--archive), 삭제 반영, 안전한 파일 교체, 전송 시간 제한
+    # --chmod: 원본이 0600이어도 읽기 권한을 붙여 Airflow(uid 50000)가 읽게 한다
+    RSYNC="rsync --archive --delete --delay-updates --delete-delay --chmod=Da+rx,Fa+r --timeout=60"
+
+    # 동기화에서 제외할 파일 및 디렉토리
+    for p in $EXCLUDES; do
+      RSYNC="$RSYNC --exclude=$p"
+    done
+
+    log() {
+      echo "$(date '+%Y-%m-%dT%H:%M:%S') $*"
+    }
+
+    sync_all() {
+
+      # 원본 DAG 디렉토리가 없으면 동기화 중단
+      # --delete로 대상 노드의 기존 파일까지 삭제되는 상황 방지
+      if [ ! -d "$REPO_PATH/dags" ]; then
+        log "SKIP $REPO_PATH/dags 가 없다"
+        rm -f /tmp/in-sync
+        return 1
+      fi
+
+      ok=1
+
+      # 모든 대상 노드에 순차적으로 파일 동기화
+      for ip in $TARGETS; do
+        if $RSYNC -e "$SSH" "$REPO_PATH/" "$SSH_USER@$ip:$REPO_PATH/"; then
+          log "OK   $ip"
+        else
+          log "FAIL $ip"
+          ok=0
+        fi
+      done
+
+      # 모든 대상 노드의 동기화가 성공한 경우에만 Ready 표시
+      if [ "$ok" = 1 ]; then
+        touch /tmp/in-sync
+      else
+        rm -f /tmp/in-sync
+      fi
+
+      [ "$ok" = 1 ]
+    }
+
+    log "source=$REPO_PATH targets=[$TARGETS] interval=${INTERVAL}s debounce=${DEBOUNCE}s"
+
+    touch /tmp/heartbeat
+
+    # [1] 원본 디렉토리의 파일 변경 감시
+    # -m : 감시를 종료하지 않고 계속 실행
+    # -r : 하위 디렉토리까지 감시
+    # -q : 감시 준비 메시지만 끈다 (-qq 금지 — 이벤트 줄까지 꺼져 루프가 변경을 못 본다)
+    # -t 는 쓰지 않는다 — -m 이어도 그 시간 동안 조용하면 끝나 버린다(주기는 아래 read -t 가 맡는다)
+    # 파일 저장, 생성, 삭제, 이동, 권한 변경 이벤트를 감지
+    #
+    # [2] 파이프(|)를 통해 변경 이벤트를 while의 표준 입력으로 전달
+    inotifywait -m -r -q \
+      -e close_write,create,delete,move,attrib "$REPO_PATH" |
+    while :; do
+
+      # [3] 최초 실행 또는 변경 이벤트 발생 후 전체 동기화
+      sync_all
+
+      # livenessProbe에서 Pod의 동작 상태를 확인하는 heartbeat 갱신
+      touch /tmp/heartbeat
+
+      # [4] 다음 파일 변경 이벤트 또는 주기적인 동기화까지 대기
+      # read는 inotifywait가 출력한 이벤트를 한 줄씩 읽음
+      # -t : 이벤트가 없으면 INTERVAL초 후 대기 종료
+      start=$(date +%s)
+
+      if read -r -t "$INTERVAL" _; then
+
+        # [5] 파일 변경 이벤트 발생
+        # 연속적인 파일 변경을 DEBOUNCE 시간 동안 모아서 처리
+        sleep "$DEBOUNCE"
+
+        # 대기 중 추가로 쌓인 변경 이벤트를 비움
+        # 여러 이벤트로 인해 불필요한 rsync가 반복 실행되는 것을 방지
+        # -t 0 금지 — busybox는 줄을 꺼내지 않고 성공만 돌려줘 무한 루프가 된다
+        while read -r -t 0.1 _; do :; done
+
+      elif [ $(( $(date +%s) - start )) -lt "$INTERVAL" ]; then
+
+        # 설정한 대기 시간보다 일찍 read가 종료되면 감시 프로세스 종료로 판단
+        # (busybox read는 시간 초과와 파이프 닫힘이 같은 종료 코드 1이라 걸린 시간으로 구분)
+        # 파일 변경 감시가 중단된 상태로 Pod가 실행되는 것을 방지
+        break
+      fi
+
+      # [6] 다시 [3]으로 돌아가 전체 동기화 반복
+    done
+
+    # 파일 변경 감시가 종료되면 Pod를 재시작
+    # 재시작 후 감시를 다시 시작하고 전체 동기화 수행
+    log "inotifywait 종료 → Pod 재시작"
+    exit 1
