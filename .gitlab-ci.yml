@@ -150,6 +150,7 @@ include:
   - local: '.gitlab/ci/neo4j.yml'         # Neo4j CI
   - local: '.gitlab/ci/monitoring.yml'    # 모니터링 CI
   - local: '.gitlab/ci/postgres.yml'      # PostgreSQL CI
+  - local: '.gitlab/ci/airflow.yml'       # Airflow CI
 
   # ------------------------------------
   # [Data Pipeline]
@@ -171,6 +172,7 @@ include:
   - local: '.gitlab/cd/neo4j.yml'         # Neo4j deploy
   - local: '.gitlab/cd/monitoring.yml'    # 모니터링 deploy
   - local: '.gitlab/cd/postgres.yml'      # PostgreSQL deploy
+  - local: '.gitlab/cd/airflow.yml'       # Airflow deploy
 
   # ------------------------------------
   # [공통]
