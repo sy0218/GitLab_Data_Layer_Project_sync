@@ -45,6 +45,10 @@ sync:
   # 이벤트가 없어도 주기적으로 전체 동기화
   intervalSeconds: 1800
 
+  # 동기화가 실패하면 intervalSeconds 대신 이 간격으로 다시 시도
+  # → 배포 중 대상 노드가 잠깐 끊겨도 600초(Argo Degraded) 전에 Ready 로 돌아온다
+  retrySeconds: 30
+
   # 동기화에서 제외할 파일/디렉토리
   excludes:
     - ".git/"

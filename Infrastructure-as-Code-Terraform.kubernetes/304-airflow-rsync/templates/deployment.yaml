@@ -91,6 +91,9 @@ spec:
             - name: INTERVAL
               value: {{ .Values.sync.intervalSeconds | quote }}
 
+            - name: RETRY
+              value: {{ .Values.sync.retrySeconds | quote }}
+
             - name: DEBOUNCE
               value: {{ .Values.sync.debounceSeconds | quote }}
 
@@ -109,11 +112,12 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 3
 
-          # 모든 대상 노드와 동기화된 경우에만 Ready
+          # 모든 대상 노드와 동기화된 경우에만 Ready → Argo 는 이걸로 Healthy(배포 성공)를 판정한다
+          #   10초 간격 → 첫 동기화 뒤 10초 안에 Ready / 파일 유무만 봐서 failureThreshold 1 로도 흔들리지 않는다
           readinessProbe:
             exec:
               command: ["/bin/sh", "-c", "test -f /tmp/in-sync"]
-            periodSeconds: 30
+            periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 1
 

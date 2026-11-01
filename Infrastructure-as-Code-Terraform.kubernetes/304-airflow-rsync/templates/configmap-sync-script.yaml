@@ -21,7 +21,7 @@ data:
     #!/bin/sh
 
     # 원본 디렉토리의 파일 변경을 감지하고 대상 노드에 동기화
-    # REPO_PATH / TARGETS / SSH_USER / INTERVAL / DEBOUNCE / EXCLUDES는 Deployment에서 주입
+    # REPO_PATH / TARGETS / SSH_USER / INTERVAL / RETRY / DEBOUNCE / EXCLUDES는 Deployment에서 주입
     set -u
     set -f
 
@@ -73,7 +73,7 @@ data:
       [ "$ok" = 1 ]
     }
 
-    log "source=$REPO_PATH targets=[$TARGETS] interval=${INTERVAL}s debounce=${DEBOUNCE}s"
+    log "source=$REPO_PATH targets=[$TARGETS] interval=${INTERVAL}s retry=${RETRY}s debounce=${DEBOUNCE}s"
 
     touch /tmp/heartbeat
 
@@ -90,17 +90,23 @@ data:
     while :; do
 
       # [3] 최초 실행 또는 변경 이벤트 발생 후 전체 동기화
-      sync_all
+      # 성공하면 다음 주기는 INTERVAL, 실패하면 RETRY 초 뒤 다시 시도
+      # (INTERVAL 1800초를 기다리면 그동안 NOT Ready → 배포 중이면 Argo 가 600초에 Degraded 로 본다)
+      if sync_all; then
+        delay=$INTERVAL
+      else
+        delay=$RETRY
+      fi
 
       # livenessProbe에서 Pod의 동작 상태를 확인하는 heartbeat 갱신
       touch /tmp/heartbeat
 
       # [4] 다음 파일 변경 이벤트 또는 주기적인 동기화까지 대기
       # read는 inotifywait가 출력한 이벤트를 한 줄씩 읽음
-      # -t : 이벤트가 없으면 INTERVAL초 후 대기 종료
+      # -t : 이벤트가 없으면 delay 초 후 대기 종료
       start=$(date +%s)
 
-      if read -r -t "$INTERVAL" _; then
+      if read -r -t "$delay" _; then
 
         # [5] 파일 변경 이벤트 발생
         # 연속적인 파일 변경을 DEBOUNCE 시간 동안 모아서 처리
@@ -111,7 +117,7 @@ data:
         # -t 0 금지 — busybox는 줄을 꺼내지 않고 성공만 돌려줘 무한 루프가 된다
         while read -r -t 0.1 _; do :; done
 
-      elif [ $(( $(date +%s) - start )) -lt "$INTERVAL" ]; then
+      elif [ $(( $(date +%s) - start )) -lt "$delay" ]; then
 
         # 설정한 대기 시간보다 일찍 read가 종료되면 감시 프로세스 종료로 판단
         # (busybox read는 시간 초과와 파이프 닫힘이 같은 종료 코드 1이라 걸린 시간으로 구분)

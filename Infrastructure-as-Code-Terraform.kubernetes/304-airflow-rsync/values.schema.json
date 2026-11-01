@@ -123,6 +123,7 @@
       "required": [
         "debounceSeconds",
         "intervalSeconds",
+        "retrySeconds",
         "excludes"
       ],
       "properties": {
@@ -134,6 +135,11 @@
         "intervalSeconds": {
           "type": "integer",
           "description": "이벤트 없이도 전체를 다시 맞추는 주기(초) — 0 이면 busybox read -t 0 이 기다리지 않아 rsync 가 쉬지 않고 돈다",
+          "minimum": 5
+        },
+        "retrySeconds": {
+          "type": "integer",
+          "description": "동기화 실패 뒤 다시 시도할 간격(초) — intervalSeconds 를 기다리면 그동안 NOT Ready 라 Argo 가 600초에 Degraded 로 본다. 0 이면 busybox read -t 0 이 기다리지 않아 실패한 rsync 가 쉬지 않고 돈다",
           "minimum": 5
         },
         "excludes": {
