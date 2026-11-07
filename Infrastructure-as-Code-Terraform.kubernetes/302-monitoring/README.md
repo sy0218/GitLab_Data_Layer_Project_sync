@@ -111,6 +111,28 @@ kubectl -n data-layer delete pod -l app=grafana     # env 는 기동 때만 읽�
 연락처 시험은 Alerting → Contact points → discord → **Test**. 실제 알림의 마지막 전송 시각·오류는
 `/api/alertmanager/grafana/config/api/v1/receivers` 의 `lastNotifyAttempt` 에 남는다(관리자 계정 필요, Test 는 남지 않는다).
 
+시험 기록(2026-11-07, UTC) — dev 에서 안전하게 일으킬 수 있는 A6·A4 만. Discord 전송은 위 전송 기록에서 4번 모두 오류 없음:
+
+```text
+A6 할당·처리 실패
+  11:08:47  IP 를 지정하지 않은 LB Service 생성 → 11:08:57 AllocationFailed "no available IPs"
+  11:09:38  Firing (controller 인스턴스만, speaker 는 Normal)        ← 생성 51초 뒤
+  11:09:55  Discord FIRING
+  11:10:18  Service 삭제
+  11:18:41  Normal (식이 '최근 10분 증가량'이라 약 10분 뒤)
+  11:19:55  Discord RESOLVED (묶음 간격 5분 눈금에 맞춰 나간다)
+A4 Controller 없음
+  11:20:02  controller replicas 0
+  11:21:23  Pending (수집 대상이 사라져 값 0)
+  11:26:25  Firing (for 5m)
+  11:26:51  Discord FIRING                                            ← 줄이고 6분 49초 뒤
+  11:27:05  replicas 1 → 11:27:17 Ready → 11:27:37 Normal
+  11:31:51  Discord RESOLVED
+그동안 A1 은 내내 0 (할당 수를 1시간 기억 → controller 가 없어도 거짓 알림이 없다), VIP 주인은 두 VIP 모두 ap 그대로
+```
+
+A1·A2·A3 는 dev 에서 일으키면 실제 VIP 장애라(Grafana 접속도 .240) 식 논리만 확인했다 → LAN 노드를 늘린 뒤 운영 리허설(speaker 파드 삭제 / LAN 케이블 / 7946 차단)에서 본다.
+
 ## 배포 = MR → merge → CD
 
 ```text
