@@ -11,7 +11,7 @@
 #   → 각 메트릭 엔드포인트를 Scrape
 #
 # 설정은 이미지와 분리한다.
-# → 설정 변경 시 이미지 재빌드 없이 Helm upgrade로 반영
+# → 설정 변경 시 이미지 재빌드 없이 merge 후 Argo sync 로 반영(checksum/config 로 자동 재시작)
 #
 # Scrape 대상:
 # - alloy-node     : 서버 리소스
@@ -19,7 +19,8 @@
 # - kafka-exporter : Kafka 토픽 / Offset / Consumer Lag
 # - kafka-jmx      : Kafka Broker JVM / JMX
 # - postgres       : PostgreSQL 인스턴스 메트릭
-# - cnpg-operator  : CloudNativePG 오퍼레이터(조정 루프) → 유일하게 cnpg-system 을 본다
+# - cnpg-operator  : PostgreSQL 클러스터 생성 및 상태 관리 → cnpg-system 네임스페이스 확인
+# - metallb        : 외부 IP 할당 및 VIP 광고 → metallb-system 네임스페이스 확인
 # =====================================================
 apiVersion: v1
 kind: ConfigMap
@@ -35,7 +36,7 @@ metadata:
 
 data:
   # ConfigMap의 key가 Pod 내부 파일명으로 사용된다.
-  # StatefulSet의 --config.file 경로와 일치해야 한다.
+  # Deployment 의 --config.file 경로와 일치해야 한다.
   prometheus.yml: |
 
     # -------------------------------------------------
@@ -212,3 +213,49 @@ data:
           # kafka-0 / kafka-1 / kafka-2를 instance로 사용한다.
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: instance
+
+
+      # -------------------------------------------------
+      # MetalLB
+      # -------------------------------------------------
+      # VIP 할당(controller) 및 광고(speaker) 상태를 수집한다.
+      # → speaker 는 각 노드에서 실행되는 DaemonSet 이다 → 노드가 늘면 수집 대상도 자동으로 는다.
+      # → 메트릭 수집 시 HTTPS + ServiceAccount 토큰 인증이 필요하다.
+      # → 수집 간격은 전역(scrapeInterval 60s)을 따른다.
+      - job_name: metallb
+        scheme: https
+        tls_config:
+          # MetalLB 가 스스로 만든 자체 서명 인증서
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        # metallb_speaker_announced 는 자체 node 라벨이 있다 → 그대로 둔다(아래 node 와 값이 같음)
+        honor_labels: true
+
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [metallb-system]
+            # 노드 라벨(data-layer.io/lan)을 대상에 붙이려고 켠다
+            attach_metadata:
+              node: true
+
+        relabel_configs:
+          # MetalLB 의 metrics 포트만 대상으로 선택한다.
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+            regex: metallb;metricshttps
+            action: keep
+
+          # controller / speaker 구분
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
+            target_label: component
+
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+
+          # LAN 노드 표시 → 노드에 data-layer.io/lan=true 가 있으면 lan="true"
+          - source_labels: [__meta_kubernetes_node_label_data_layer_io_lan]
+            target_label: lan
