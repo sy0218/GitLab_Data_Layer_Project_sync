@@ -7,15 +7,16 @@
 |---|---|---|
 | Alloy | DaemonSet `alloy` (2) | 노드마다 1개(hostNetwork :12345, privileged), 서버(node)·컨테이너(cadvisor) 메트릭 노출. 설정 `alloy-config` |
 | Prometheus | PVC `prometheus-data` (0) · Deployment `prometheus` + Service + Ingress (1) | 스크랩·저장·질의. `nodeNames` s1, UI `http://data-layer-prometheus`(무인증). 설정 `prometheus-config` |
-| Grafana | PVC `grafana-data` (0) · Deployment `grafana` + Service + Ingress (2) | 대시보드. `nodeNames` s2, `http://data-layer-grafana`. 데이터소스 `grafana-datasource` |
+| Grafana | PVC `grafana-data` (0) · Deployment `grafana` + Service + Ingress (2) | 대시보드 + 알림(→ Discord, 아래 '알림'). `nodeNames` s2, `http://data-layer-grafana`. 데이터소스 `grafana-datasource` |
 
 선행
-- 300-data-layer-base — 네임스페이스, Grafana 계정(공용 Secret `GF_SECURITY_ADMIN_*`)·`GRAFANA_URL`(공용 ConfigMap), Prometheus `kubernetes_sd` 가 쓰는 권한(ClusterRoleBinding).
+- 300-data-layer-base — 네임스페이스, Grafana 계정(공용 Secret `GF_SECURITY_ADMIN_*`)·Discord 웹훅(공용 Secret `DISCORD_WEBHOOK_URL` — 비면 Grafana 가 기동하지 못한다, 아래 '알림')·`GRAFANA_URL`(공용 ConfigMap), Prometheus `kubernetes_sd` 가 쓰는 권한(ClusterRoleBinding).
   권한이 없으면 파드는 정상 기동한 채 `/targets` 만 **조용히** 빈다 — readiness 로는 못 잡는다(아래 '확인').
 - 100-base — StorageClass `longhorn`(`Immediate` — wave 0 PVC 가 파드 없이 혼자 Bound 된다).
 - **노드 inotify 한도** — Ansible `user_open_files` 롤(`fs.inotify.max_user_instances` 512). 커널 기본 128 은 root 가 containerd-shim(컨테이너마다)·kubelet·
   컨트롤플레인으로 거의 다 써서, Alloy 의 cAdvisor 가 `inotify_init: too many open files` 로 기동하지 못한다(아래 '첫 설치').
 - 노드마다 포트 12345 가 비어 있어야 한다(Alloy 가 hostNetwork 라 노드 포트를 그대로 쓴다).
+- 102-ingress — LAN 노드 라벨 `data-layer.io/lan`(metallb 수집 잡이 `lan` 라벨로 붙인다 → 알림 A3 와 MetalLB 대시보드가 쓴다).
 - 104-argocd + `argocd/monitoring.yaml` 등록.
 
 ## 설계
@@ -52,10 +53,63 @@ alloy·prometheus 이미지는 `FROM` 한 줄(Harbor 경유 목적)이라 설정
 
 checksum 은 렌더 결과 전체라 **ConfigMap 템플릿의 주석만 고쳐도 롤아웃된다**(Prometheus·Grafana 는 Recreate 라 짧게 끊긴다).
 
-Grafana 대시보드 JSON 만은 이미지에 굽는다(`data_pipeline/data_layer_grafana/provisioning/dashboards`) — values 에서 파생될 값이 없는 순수 콘텐츠라서다.
+Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이미지에 굽는다(`data_pipeline/data_layer_grafana/provisioning/{dashboards,alerting}`) — values 에서 파생될 값이 없는 순수 콘텐츠라서다(웹훅 URL 만은 300 공유 Secret 에서 env 로 받는다).
 고치면 grafana 디렉토리 해시가 바뀌어 MR CI 가 새 태그를 빌드하고, merge 후 CD 가 Grafana 만 재기동한다.
 반대로 데이터소스는 URL 이 prometheus Service 의 네임스페이스·포트에서 파생되므로 ConfigMap 이 소유한다
 (이미지에 구우면 `prometheus.port` 를 바꿔도 따라오지 않는 복사본이 된다).
+
+## 알림 (Grafana → Discord)
+
+규칙·연락처·정책은 전부 **Grafana 이미지에 구운 파일**이다(`data_pipeline/data_layer_grafana/provisioning/alerting/`) — Alertmanager 가 없어 Grafana 알림을 쓴다.
+화면에서는 읽기 전용이고, 바꾸려면 파일을 고쳐 MR 을 올린다(대시보드와 같은 경로 → merge 후 Grafana 만 재기동).
+
+| 파일 | 내용 |
+|---|---|
+| `metallb.yaml` | 101-metallb 규칙 6개(폴더 `MetalLB`, 1분 평가) — 식(A)은 값만 내고 threshold(C)가 판정한다 |
+| `contactpoints.yaml` | 연락처 `discord` = **webhook + `payload.template`**(Discord JSON 을 직접 만든다), 해제 알림도 보낸다 |
+| `policies.yaml` | 모든 알림 → `discord`. 30초 모아 보내고, 묶음에 새 알림이 더해지면 5분 간격, 계속 울리면 6시간마다 다시 |
+
+| 규칙 | 뜻 | for | 등급 |
+|---|---|---|---|
+| A1 VIP 가 나갈 길 없음 | 할당된 VIP 중 주인이 없거나 주인 노드의 LAN NIC 가 끊긴 것 | 1m | critical |
+| A2 VIP 주인 2대 이상 | split-brain(LAN 노드가 둘 이상일 때만 생긴다) | 3m | critical |
+| A3 넘겨받을 수 없는 LAN 노드 | LAN 노드의 speaker 다운 또는 LAN NIC 끊김 | 5m | warning |
+| A4 Controller 없음 | 새 VIP 할당과 MetalLB 설정 변경이 막힘(지금 VIP 는 유지) | 5m | warning |
+| A5 설정 거부 | 잘못된 CR 이 들어와 이전 설정으로 동작 중 | 5m | warning |
+| A6 할당·처리 실패 | AllocationFailed 등(`metallb_k8s_client_update_errors_total` 증가) | 0s | warning |
+
+웹훅 URL 이 들어오는 길:
+
+```text
+values.common.yaml  global.secrets.discordWebhookUrl     ← 공개 저장소 평문(2026-11-07 결정) → 새면 Discord 에서 웹훅을 다시 만들고 여기만 바꾼다
+  ↓ helm upgrade data-layer-base (300 은 사람이 올린다)
+Secret data-layer-secrets  DISCORD_WEBHOOK_URL
+  ↓ envFrom (Grafana 가 기동할 때만 읽는다)
+contactpoints.yaml  url: $DISCORD_WEBHOOK_URL            ← Grafana 가 프로비저닝 때 환경변수로 치환
+  ↓
+CI/CD 알림과 같은 Discord 채널 → 웹훅 이름 "Grafana 짱짱이"가 봇 이름으로 보인다
+```
+
+- **`type: discord` 를 쓰지 않는 이유** — Discord 연동은 링크 카드의 url 에 Grafana 자기 주소(`http://data-layer-grafana/alerting/list`)를 넣는다.
+  점 없는 호스트라 Discord 가 `400 {"embeds": ["0"]}` 로 거절했다(2026-11-07 Grafana 로그). 이 링크를 끄는 설정이 없어서
+  webhook 연락처의 사용자 정의 페이로드(`coll.Dict` / `data.ToJSON`)로 링크 없는 embed 를 만든다.
+- **프로비저닝 파일의 문자열은 Grafana 가 환경변수로 치환한다** — 그래서 `$DISCORD_WEBHOOK_URL` 이 동작하고, 반대로 템플릿 변수의 `$` 는 `$$` 로 적는다(`$$color` → `$color`).
+- **URL 이 비면 알림 프로비저닝이 실패해 Grafana 가 기동하지 못한다** — 300 스키마가 Discord 웹훅 형식을 강제하고, 300 upgrade 를 Grafana 배포보다 먼저 한다.
+  템플릿 오류는 기동을 막지 않고 그 알림 전송만 실패한다.
+- **규칙의 고정 라벨은 `subsystem`** — `component` 로 두면 metallb 메트릭의 `component`(controller / speaker) 라벨을 덮어써서 A6 의 두 결과가 한 인스턴스로 합쳐진다(2026-11-07 시험에서 발견).
+- 규칙이 기대는 값 — `lan="true"`(102 LAN 노드 라벨 → metallb 수집 잡), LAN NIC 이름 `eth0`(= 102 `lan_interface`, A1·A3 와 대시보드 변수 `lan_if`).
+
+```bash
+# 프로비저닝 확인 → starting … → finished … (Failed 가 없어야 한다)
+kubectl -n data-layer logs deploy/grafana | grep -E "provision alerting|Failed to provision"
+
+# 웹훅 URL 교체 → values.common.yaml 을 고친 뒤
+helm upgrade data-layer-base ./300-data-layer-base -f values.common.yaml -n default
+kubectl -n data-layer delete pod -l app=grafana     # env 는 기동 때만 읽는다. spec 을 안 바꿔 Argo drift 가 없다
+```
+
+연락처 시험은 Alerting → Contact points → discord → **Test**. 실제 알림의 마지막 전송 시각·오류는
+`/api/alertmanager/grafana/config/api/v1/receivers` 의 `lastNotifyAttempt` 에 남는다(관리자 계정 필요, Test 는 남지 않는다).
 
 ## 배포 = MR → merge → CD
 
@@ -171,7 +225,7 @@ done
 ```
 
 2026-10-27 기준 수집 대상은 alloy-node 3 · alloy-cadvisor 3 · kafka-jmx 3 · kafka-exporter 1 · cnpg-operator 1 = 11개 모두 up 이다
-(postgres 잡은 303 이 아직 설치되지 않아 대상이 0개). 2026-10-28 303 설치 뒤로는 postgres 2개(primary·replica)가 더해져 13개다.
+(postgres 잡은 303 이 아직 설치되지 않아 대상이 0개). 2026-10-28 303 설치 뒤로는 postgres 2개(primary·replica)가 더해져 13개다. 2026-11-07 metallb 잡(controller 1 + speaker 3)이 더해져 17개다.
 
 ## 주의
 
@@ -179,4 +233,5 @@ done
 - Argo 앱을 지워도 PVC 두 개는 남는다(`Delete=false`) — 지워지는 건 `kubectl delete pvc` 뿐이고, 그러면 longhorn reclaimPolicy 가 Delete 라
   화면에서 만든 대시보드와 보관 메트릭이 함께 삭제된다. 지우기 전에 대시보드는 JSON export 를 받아 이미지 provisioning 에 넣는다.
 - 노드를 새로 만들거나 늘리면 Ansible `user_open_files` 를 먼저 돌린다 — 없으면 컨테이너가 많은 노드에서 Alloy 만 CrashLoop 한다.
+- 알림 파일(`provisioning/alerting/`)이 깨지면 Grafana 가 기동하지 못한다 → 되돌리기는 `argocd app set monitoring --helm-set-string imageTags.grafana=<이전 태그>` + `argocd app sync monitoring`, 그다음 MR revert.
 - Alloy DaemonSet 에 `maxSurge` 를 켜지 않는다 — hostNetwork 라 새 파드와 옛 파드가 같은 노드 포트 12345 를 두고 부딪친다(기본 maxUnavailable 1 이 옛 파드를 먼저 내린다).

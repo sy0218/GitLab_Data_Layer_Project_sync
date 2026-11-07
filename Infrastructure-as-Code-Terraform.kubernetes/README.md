@@ -1396,6 +1396,7 @@ kubectl -n data-layer get pod -l app=neo4j -o wide -w
 - **sync-wave: ConfigMap·PVC(0) → Prometheus(1) → Grafana·Alloy(2)** → DaemonSet 은 Argo 에서 Degraded 가 없어 마지막 (→ `302-monitoring/README.md` '설계')
 - `Prometheus/Grafana` 는 `values.yaml` 의 `nodeNames(nodeAffinity)`로 배치 노드를 고정 (`Alloy` 는 `DaemonSet` 이라 대상이 아님)
 - **설정 `ConfigMap` 3종(`alloy-config`/`prometheus-config`/`grafana-datasource`)을 이 차트가 소유 → 파드의 `checksum` 어노테이션이 해시를 들고 있어 merge 후 Argo sync 만으로 롤아웃**
+- **대시보드 JSON · 알림 설정(규칙 / 연락처 / 정책)은 Grafana 이미지에 굽는다** → 알림은 Discord(웹훅 URL = 300 공유 Secret `DISCORD_WEBHOOK_URL`, 연락처는 webhook + Discord JSON 페이로드) (→ `302-monitoring/README.md` '알림')
 
 ```bash
 # =====================================================
