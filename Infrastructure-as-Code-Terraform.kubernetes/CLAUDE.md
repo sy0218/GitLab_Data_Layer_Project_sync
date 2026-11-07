@@ -57,7 +57,7 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 
 ### 워크로드 — Helm 차트 (300 이후, 릴리스 네임스페이스 `data-layer`)
 
-- `300-data-layer-base` — **ns `data-layer` + ConfigMap `data-layer-env`(63키) + Secret `data-layer-secrets`(Opaque 8키) + Secret `<clusterName>-app-user`(basic-auth, `cnpg.io/reload`) + ClusterRoleBinding `data-layer-default-admin` 의 소유자.**
+- `300-data-layer-base` — **ns `data-layer` + ConfigMap `data-layer-env`(63키) + Secret `data-layer-secrets`(Opaque 9키 — Discord 웹훅 `DISCORD_WEBHOOK_URL` 포함) + Secret `<clusterName>-app-user`(basic-auth, `cnpg.io/reload`) + ClusterRoleBinding `data-layer-default-admin` 의 소유자.**
   워크로드·이미지·values.yaml 없음(전부 `global`). ConfigMap 63키 = `global.env` 45키(`range` 로 키 이름 그대로) + global 원본에서 조립·참조하는 18키, Secret 은 `global.secrets`. `_helpers.tpl` 6종(`svcSuffix` · `kafkaBootstrap` · `kafkaBootstrapPlaintext` · `postgresHost` · `postgresDsn` · `icebergCatalogUri`).
   ⚠ release 는 **`-n default`**(`data-layer` 는 이 차트가 만든다 — `--create-namespace` 는 "already exists" 충돌). ⚠ `helm uninstall` = **네임스페이스째 삭제**. 값 변경 후 소비 워크로드 재기동은 사람이(다른 릴리스라 checksum 없음).
 - `301-hadoop` — **Argo CD 로 배포**(Application `hadoop` — helm 으로 install/upgrade 하지 않는다). HDFS HA: ZooKeeper ×3 · JournalNode ×3 · NameNode ×2(+ZKFC) · DataNode ×3 = STS 4종이 `templates/hadoop-statefulset.yaml` 한 파일. hostNetwork(Service 없음) + 정적 local PV `hadoop-local` 11개(`claimRef` 로 ordinal ↔ `global.hadoop.<구성요소>.nodeNames[N]` 고정, NameNode 는 ap·s1).
@@ -252,7 +252,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 - **공용 ConfigMap/Secret 의 키는 '읽는 이름'당 하나.** 다른 이름으로 읽는 워크로드는 300 에 사본 키를 두지 않고 자기 `env:` 에 `valueFrom` 으로 번역한다(301-rustfs `RUSTFS_ACCESS_KEY/SECRET_KEY`, 302 `GF_SERVER_ROOT_URL`, 305 `COLLECTOR_DB_USER/PASSWORD`, 306 `BOOTSTRAP_SERVERS`, 307 `*_PG_DSN`·`NEO4J_*`·`TCP_SOCKET_*`).
   종류별 튠 노브(`CDM_CONSUMER_<종류>_BATCH_*`·`*_LOG_LEVEL`)는 값이 같아도 독립 노브라 합치지 않는다. 사본 키를 지울 때는 **소비 차트 먼저 upgrade, 300 은 나중에**.
 - **300 공용 ConfigMap 의 값 키는 `global.env` 한 곳**(키 이름 = env 이름) — 추가·변경은 values.common.yaml 만 고친다(`configmap.yaml` 은 `range` 라 그대로, 필수로 고정하려면 300 스키마 `env.required` 에도).
-  값은 따옴표 문자열만(따옴표 없는 `60.0` → `"60"`, `1000000` → `"1e+06"` 으로 렌더된다 — 스키마가 string 강제). 조립 18키·Secret 8키는 `env` 에 두면 스키마 `false` 로 실패한다 → 주소는 `configmap.yaml` 에서 조립, 인증정보는 `global.secrets`.
+  값은 따옴표 문자열만(따옴표 없는 `60.0` → `"60"`, `1000000` → `"1e+06"` 으로 렌더된다 — 스키마가 string 강제). 조립 18키·Secret 9키는 `env` 에 두면 스키마 `false` 로 실패한다 → 주소는 `configmap.yaml` 에서 조립, 인증정보는 `global.secrets`.
 - **설정 ConfigMap 과 파드가 같은 릴리스면 `checksum/<이름>: {{ include ... | sha256sum }}`** 을 파드 템플릿에 심어 `helm upgrade` 만으로 롤아웃(307 warehouse · 308 · 304 · 304-airflow-rsync · 301-kafka · 301-hadoop · 302 — 뒤의 Argo 앱 다섯은 Argo sync 만으로 롤아웃. checksum 은 렌더 결과 전체라 ConfigMap 템플릿의 주석만 고쳐도 롤링된다). 다른 릴리스(300 을 읽는 306 등)면 README 에 '사람이 재기동'.
 - **hook Job**: `spec.template` 불변은 `helm.sh/hook-delete-policy` 로 푼다 — `before-hook-creation,hook-succeeded`(301-kafka·hadoop·rustfs: 성공하면 스스로 사라짐) / `before-hook-creation`(400 `cdc-mssql-init`: 남는다).
   Argo 앱(301-hadoop · 301-kafka · 301-rustfs)에서는 helm hook 이 PostSync 훅으로 바뀌어 매 sync 마다 돈다 — 예산의 바깥은 helm `--timeout` 대신 CD 의 `ARGOCD_WAIT_TIMEOUT`.

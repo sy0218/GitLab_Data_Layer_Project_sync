@@ -319,7 +319,8 @@
             "grafanaAdminUser",
             "grafanaAdminPassword",
             "collectorCryptoKey",
-            "dataLayerApiKey"
+            "dataLayerApiKey",
+            "discordWebhookUrl"
           ],
           "properties": {
             "objstoreAccessKey": {
@@ -363,6 +364,11 @@
             "dataLayerApiKey": {
               "type": "string",
               "minLength": 1
+            },
+            "discordWebhookUrl": {
+              "type": "string",
+              "description": "Grafana 알림(Discord) 웹훅 URL → DISCORD_WEBHOOK_URL. 302 알림 연락처가 읽는다(비거나 틀리면 Grafana 가 기동하지 못하니 여기서 먼저 막는다)",
+              "pattern": "^https://([a-z]+\\.)?(discord|discordapp)\\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$"
             }
           }
         }

@@ -1,0 +1,20 @@
+# ===============================================
+# [알림 받을 곳 → Discord]
+#   - URL 원본 = values.common.yaml global.secrets.discordWebhookUrl
+#     → 300 의 공유 Secret data-layer-secrets(DISCORD_WEBHOOK_URL) → Grafana envFrom → Grafana 가 $DISCORD_WEBHOOK_URL 을 치환한다.
+#   - URL 이 비면 프로비저닝이 실패해 Grafana 가 뜨지 않는다 → 300 스키마가 값 없는 렌더를 먼저 막는다.
+# ===============================================
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: discord
+    receivers:
+      - uid: discord-grafana
+        type: discord
+        settings:
+          url: $DISCORD_WEBHOOK_URL
+          # Discord 에서 웹훅에 붙인 이름(Grafana 짱짱이)을 쓴다 → false 면 "Grafana" 로 고정
+          use_discord_username: true
+        # 문제가 풀렸을 때도 보낸다
+        disableResolveMessage: false
