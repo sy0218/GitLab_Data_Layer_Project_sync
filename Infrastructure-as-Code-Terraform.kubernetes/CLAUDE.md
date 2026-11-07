@@ -35,8 +35,10 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
   `local-path` 는 200-harbor(PVC 5개) · 303(복제는 CNPG 가) · 400. 301-kafka/hadoop/elasticsearch/rustfs 는 프로비저너 없는 자기 StorageClass + 정적 local PV.
   **`nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod`** 는 301-neo4j·302 노드 장애 페일오버의 전제라 지우지 말 것. 노드 OS 선행은 Ansible `longhorn_prereq`.
 - `101-metallb` — MetalLB 0.16.1 차트만. **VIP 풀은 갖지 않는다**(`IPAddressPool`/`L2Advertisement` 는 이 차트가 만드는 CRD 라 같은 스택에 두면 첫 `plan` 이 타입을 못 찾는다). ⚠ `frrk8s.enabled = false` 필수(기본 `true` 면 노드마다 FRR 컨테이너).
-- `102-ingress` — VIP 풀 둘(`ingress-vip` .240 · `postgres-vip` .241, /32 + `autoAssign: false` + L2Advertisement) + ingress-nginx 4.15.1(replicaCount 2, required podAntiAffinity, `externalTrafficPolicy: Local`).
-  **101 apply 후에만 plan 통과.** `helm_release` 는 CR 두 개에 `depends_on`(풀이 없으면 EXTERNAL-IP 를 영영 못 받아 timeout). VIP 요청은 `metallb.io/loadBalancerIPs` 어노테이션. Ingress 오브젝트는 각 앱 차트 소유.
+- `102-ingress` — VIP 풀 둘(`ingress-vip` .240 · `postgres-vip` .241, /32 + `autoAssign: false` + L2Advertisement) + ingress-nginx 4.15.1(replicaCount `ingress_replicas`(1), `externalTrafficPolicy: Local`).
+  **VIP 후보 = LAN 노드 라벨 `data-layer.io/lan=true`** — `kubernetes_labels` 가 `lan_nodes`(지금 `["ap"]`, 빈 목록은 validation 이 막는다)마다 붙이고, L2Advertisement nodeSelector(+ `interfaces` = `lan_interface` eth0)와 ingress-nginx nodeSelector 가 같은 라벨을 본다(ETP=Local 이라 ingress 파드가 있는 LAN 노드만 .240 을 받는다).
+  s1·s2 는 ap 위 VM 이라 LAN NIC 가 없다 → dev 는 VIP 넘김 없음. 운영은 `lan_nodes` 를 늘리고 `ingress_replicas` ≥ 2 + 노드 분산(anti-affinity) — 노드를 추가하면 해시 순서상 그 노드가 1등인 VIP 가 옮겨간다(고정 없음).
+  **101 apply 후에만 plan 통과.** `helm_release` 와 L2Advertisement 는 라벨에, `helm_release` 는 CR 두 개에도 `depends_on`(라벨보다 먼저 바뀌면 후보 0대 → VIP 철회 / 풀이 없으면 EXTERNAL-IP 를 영영 못 받아 timeout). VIP 요청은 `metallb.io/loadBalancerIPs` 어노테이션. Ingress 오브젝트는 각 앱 차트 소유.
   `kubernetes_manifest` + `templatefile` 을 쓰는 곳은 이 스택(MetalLB CR)뿐.
 - `103-cnpg` — CloudNativePG **오퍼레이터+CRD 만**(차트 0.29.0 = 오퍼레이터 1.30.0, ns `cnpg-system`). Cluster/Database CR 은 303 소유 → "103 apply 후에만 303 첫 sync 가능"(`helm template` 은 CRD 를 검증하지 않는다).
   오퍼레이터 이미지는 차트 기본(ghcr.io) — Harbor 대상이 아니다. PodMonitor/Grafana 대시보드는 꺼 둔다(302 는 hand-rolled Prometheus, CRD 없음).
@@ -102,7 +104,8 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 - `302-monitoring` — **Argo CD 로 배포**(Application `monitoring` — 처음부터 Argo 로 설치해 helm 릴리스 기록이 없다, 2026-10-27). alloy(DaemonSet, hostNetwork :12345, privileged) + prometheus(`nodeNames` s1) + grafana(`nodeNames` s2, Ingress `global.hosts.grafana`/`prometheus`), 둘 다 `Recreate` + `longhorn` PVC(`Delete=false`).
   Argo sync-wave ConfigMap·PVC(0) → Prometheus(1, Grafana 의 데이터소스) → Grafana·Alloy(2) — **DaemonSet 은 Argo 에서 Degraded 가 없고 Progressing 으로만 남아** 앞 wave 에 두면 다른 배포를 타임아웃까지 붙잡으므로 마지막.
   readiness(버전별 소스 확인): Prometheus `/-/ready`(TSDB + 설정 로드 뒤 200) · Grafana `/api/health`(DB `SELECT 1`, 10초) · Alloy startup = cadvisor 경로 → readiness = node 경로(HTTP 서버가 설정 로드 **전에** 떠서 `/-/healthy` 는 로드 전에도 200 — 컴포넌트 경로는 로드 전·이름 불일치면 404). Alloy 는 Service 가 없어 readiness 는 롤링·Argo Healthy 용.
-  ConfigMap 3종 + `checksum/config`(alloy·prometheus)·`checksum/datasource`(grafana) → merge 후 Argo sync 만으로 롤아웃(alloy·prometheus 이미지는 `FROM` 한 줄; Grafana 대시보드 JSON 만 이미지에). 스크랩 잡 6개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator) 전부 kubernetes_sd — neo4j/elasticsearch/spark/rustfs 잡은 없다.
+  ConfigMap 3종 + `checksum/config`(alloy·prometheus)·`checksum/datasource`(grafana) → merge 후 Argo sync 만으로 롤아웃(alloy·prometheus 이미지는 `FROM` 한 줄; Grafana 대시보드 JSON 만 이미지에). 스크랩 잡 7개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator · metallb) 전부 kubernetes_sd — neo4j/elasticsearch/spark/rustfs 잡은 없다.
+  metallb 잡은 `metallb-system` 포트 `metricshttps`(9120)를 HTTPS(자체 서명 → `insecure_skip_verify`) + SA 토큰(없으면 401)으로 긁고, `honor_labels`(announced 의 자체 `node` 라벨 유지) + `attach_metadata.node` 로 102 의 LAN 노드 라벨을 `lan="true"` 로 붙인다.
   **`imageTags.{alloy,prometheus,grafana}` 는 차트 로컬 값**(스키마 required `^[0-9a-f]{12}$`, `global.imageTag` 안 씀) — `data_pipeline/data_layer_{alloy,prometheus,grafana}` 디렉토리 해시(이미지 표 `.gitlab/ci/monitoring.yml` 의 `.monitoring:images`). **CD 잡에 앞뒤 상태 확인이 없다**(지킬 쿼럼이 없고 readiness 가 실제 동작을 본다 — 단 SD 권한이 없어 `/targets` 가 비는 건 못 잡는다).
   `ARGOCD_WAIT_TIMEOUT` 900(sync·wait 각각 → 잡 40m) — Deployment 는 600초 뒤 Degraded 로 즉시 실패, DaemonSet 이 막히면 wait 는 타임아웃까지 간다. `values.common.yaml` 만 바뀐 merge 는 CD 가 안 돌아 `argocd app sync monitoring` 으로 반영.
   grafana 만 `envFrom` + `GF_SERVER_ROOT_URL` ← `GRAFANA_URL` configMapKeyRef. 300 이 먼저 있어야 한다(SD 권한 없으면 `/targets` 가 **조용히** 빈다). **노드 선행 = Ansible `user_open_files`(inotify 인스턴스 512)** — 커널 기본 128 은 root(컨테이너마다 containerd-shim 등)가 거의 다 써서 cAdvisor 가 `inotify_init: too many open files` 로 기동 실패(2026-10-27 첫 설치 때 ap).
@@ -286,7 +289,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 - **모든 파드 spec 에 `enableServiceLinks: false`**(도커 링크식 Service env 가 설정을 조용히 덮는다 — `SCHEMA_REGISTRY_PORT` 사고). 예외는 303(CNPG 소유).
 - **`data-layer` 안의 오브젝트를 `kubectl` 로 직접 수정하지 말 것**(Helm 3-way merge 가 되돌리거나 충돌, Argo 앱은 다음 sync 가 덮는다). 예외는 문서화된 수동 단계뿐(노드 라벨, RustFS `config` 시드, 커넥터/Airflow 커넥션 등록, `--cascade=orphan` 재입양).
 - 이미지는 예외 없이 Harbor 경유(`{{ .Values.global.harborRegistry }}/data-layer/<name>:{{ .Values.global.imageTag }}`), `imagePullPolicy: IfNotPresent`. 서드파티(prometheus·alloy·neo4j·elasticsearch·test-rdb 4종)도 `FROM` 한 줄 Dockerfile 로(rustfs 는 공식 이미지 + `mc` 다단계) `build_and_push.sh` `IMAGES` 에서 함께(노드 containerd 가 Harbor 만 insecure 신뢰). 태그는 불변(재사용하면 IfNotPresent 라 롤아웃이 조용히 안 일어난다). 예외는 Argo 앱의 `imageTag`·`imageTags.*`(디렉토리 해시 — 차트 로컬 값, 303 은 앞에 PG 버전, 304 는 빌드 입력 3파일만).
-- nodeSelector 금지(예외: 200-harbor). **노드 후보는 values `nodeNames` + nodeAffinity**(302 · 303 · 304-airflow-rsync · 307 tcp-socket · 308 — `global.nodes` 에 없는 이름은 렌더 실패). hostNetwork + local PV 는 PV 의 nodeAffinity 가 고정. 한 노드에 하나만 = required podAntiAffinity(`kubernetes.io/hostname` — 303 · 306 · 301-elasticsearch · 301-kafka · 301-hadoop · 301-rustfs).
+- nodeSelector 금지(예외: 200-harbor · 102 ingress-nginx — LAN 노드 라벨 `data-layer.io/lan`, VIP 를 받을 수 있는 노드에만 떠야 한다). **노드 후보는 values `nodeNames` + nodeAffinity**(302 · 303 · 304-airflow-rsync · 307 tcp-socket · 308 — `global.nodes` 에 없는 이름은 렌더 실패). hostNetwork + local PV 는 PV 의 nodeAffinity 가 고정. 한 노드에 하나만 = required podAntiAffinity(`kubernetes.io/hostname` — 303 · 306 · 301-elasticsearch · 301-kafka · 301-hadoop · 301-rustfs).
 - hostNetwork 파드(301-kafka · 301-hadoop · 301-elasticsearch · 302 alloy · 307 tcp-socket)는 `dnsPolicy: ClusterFirstWithHostNet` 필수. 포트는 노드 전체에서 유일(`ss -lnt` 로 설치 전 확인).
 - Deployment 가 RWO PVC 를 쓰면 `strategy: Recreate`(301-neo4j · 302 — RollingUpdate 는 Multi-Attach 로 죽는다).
 
@@ -346,6 +349,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 | 301-kafka `imageTags` 키 · Harbor 이미지 이름 · `data_pipeline/data_layer_kafka*` 디렉토리 | `.gitlab/ci/kafka.yml` `.kafka:images`(파라미터:이미지:디렉토리) · `.gitlab/rules.yml` `changes-kafka` |
 | 302-monitoring `imageTags` 키 · Harbor 이미지 이름 · `data_pipeline/data_layer_{alloy,prometheus,grafana}` 디렉토리 | `.gitlab/ci/monitoring.yml` `.monitoring:images` · `.gitlab/rules.yml` `changes-monitoring` |
 | `global.alloy.*MetricsPath` | 302 `configmap-alloy.yaml` 의 컴포넌트 이름(어긋나면 Alloy startup/readiness 가 404 로 막힌다 — 저장소 안 커플링) |
+| 102 LAN 노드 라벨 키 `data-layer.io/lan` | 302 `configmap-prometheus.yaml` metallb 잡의 `__meta_kubernetes_node_label_data_layer_io_lan`(키의 `.`·`/`·`-` 가 `_` 로 바뀐 이름 — 어긋나면 `lan` 라벨이 조용히 빠진다, 저장소 안 커플링) |
 | 302 Alloy(cAdvisor)가 노드에서 여는 inotify 인스턴스 | Ansible `group_vars/server_configuration.yml` 의 `inotify_max_user_instances`(512 — `user_open_files` 롤) |
 | `global.kafka.data/metadata.path` | Ansible `group_vars/kafka.yml` |
 | 301-hadoop 노드 디렉토리 경로 · `dfs.datanode.data.dir.perm=770` | Ansible `group_vars/hadoop.yml`(경로 · `hadoop_data_mode: '2770'`) |
@@ -372,7 +376,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 
 - 300 README '추후 ArgoCD' 의 `/my_project/test/README.md` 는 존재하지 않는다(Argo 정본은 위 'Argo CD').
 - 루트 README: 'secrets.auto.tfvars' 절의 "일부러 gitignore 하지 않는다" 는 현재 루트 `.gitignore` 와 반대다.
-- 302 ConfigMap 템플릿 주석 3곳(`configmap-alloy.yaml`·`configmap-prometheus.yaml` 의 "Helm upgrade 로 반영", prometheus 쪽 "StatefulSet 의 --config.file")은 낡았지만 고치지 않았다 — checksum 대상이라 주석만 바꿔도 Prometheus·Grafana 가 Recreate 된다. 설정을 바꾸는 커밋에서 같이 고친다.
+- 302 `configmap-alloy.yaml` 머리 주석의 "Helm upgrade 로 반영" 은 낡았지만 고치지 않았다 — checksum 대상이라 주석만 바꿔도 Alloy DaemonSet 이 롤링된다. Alloy 설정을 바꾸는 커밋에서 같이 고친다(`configmap-prometheus.yaml` 쪽 2곳은 metallb 잡 커밋에서 고쳤다).
 - 304-airflow-rsync `configmap-sync-script.yaml` 머리 주석의 "Helm upgrade로 반영" 은 낡았지만 고치지 않았다 — checksum 대상이라 주석만 바꿔도 Sync Pod 가 Recreate 된다(30초 공백). 스크립트를 바꾸는 커밋에서 같이 고친다.
 - `104-argocd/argocd.tf` 의 RBAC 주석 "조회/sync 만 (삭제/수정 불가)" 와 달리 정책에는 `update` 가 있다(`argocd app set` 에 필요).
 - Ansible 저장소의 `data_layer_dns_names: [data-layer-neo4j]`(노드 IP 계열)·`data_layer_vip_dns_names` 의 `data-layer-headlamp` 는 이 저장소에 대응 스택이 없다. `build_and_push.sh` 배너의 "26종" 은 27종.

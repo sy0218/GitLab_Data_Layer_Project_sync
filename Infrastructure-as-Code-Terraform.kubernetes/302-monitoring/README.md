@@ -145,8 +145,10 @@ ap 의 Alloy 만 `inotify_init: too many open files` 로 CrashLoopBackOff 였다
   그 키를 `configMapKeyRef` 로 번역해 넣는다(300 에 사본 키 없음) — Ingress 주소와 Grafana 가 믿는 자기 주소가 어긋날 수 없다.
 - `alloy.*MetricsPath` — config.alloy 컴포넌트 이름과 결합된 경로. Prometheus 스크랩 경로와 Alloy 프로브(startup = cadvisor, readiness = node)가
   같은 값을 본다 → 컴포넌트 이름만 바꾸고 경로를 안 바꾸면 Alloy 가 Ready 가 안 돼 롤링이 첫 노드에서 멈춘다.
-- 스크랩 잡 6개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator) 전부 kubernetes_sd 다.
+- 스크랩 잡 7개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator · metallb) 전부 kubernetes_sd 다.
   kafka-jmx 잡은 파드 라벨 `app=kafka` + 포트 이름 `metrics` 로 301-kafka 브로커 파드(:9404)를 발견한다 — static 타깃도, 복사본 값도 없다(instance = 파드 이름 kafka-N).
+  metallb 잡은 `metallb-system` 의 포트 이름 `metricshttps`(9120)를 HTTPS + SA 토큰으로 긁는다(controller 1 + 노드마다 speaker). `attach_metadata.node` 로
+  102 의 LAN 노드 라벨(`data-layer.io/lan`)을 `lan` 라벨로 붙인다 → VIP 를 받을 수 있는 노드의 speaker 만 `lan="true"`.
 - `values.schema.json` 이 필수 키·형식(호스트명 밑줄 금지, 태그 12자리 해시 등)을 렌더 시점에 강제한다.
 - 값 변경 = values 수정 → MR → merge → CD. kubectl 로 직접 고치지 않는다(다음 sync 가 덮는다).
 

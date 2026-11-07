@@ -19,7 +19,8 @@ data_layer_dns_names:
 
 # Ingress VIP를 사용하는 서비스
 #   → 모든 이름이 ingress_vip를 가리킴
-#   → MetalLB가 장애 시 VIP를 다른 노드로 이동
+#   → VIP 는 MetalLB 가 LAN 노드(102-ingress lan_nodes) 중 한 대에서 광고 → 장애 시 다른 LAN 노드로 이동
+#     (dev 는 LAN 노드가 ap 하나라 이동 없음)
 data_layer_vip_dns_names:
   - data-layer-harbor
   - data-layer-kafka-ui

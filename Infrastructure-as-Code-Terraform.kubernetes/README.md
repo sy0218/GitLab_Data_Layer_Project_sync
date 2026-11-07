@@ -236,10 +236,15 @@ kubectl get ds -n metallb-system
   - `ingress-vip` → `ingress-nginx`를 통한 **HTTP(L7) 단일 진입점**
   - `postgres-vip` → `303-postgres-external` Service를 통한 **PostgreSQL TCP(L4) 전용 진입점**
 
-- **ingress-nginx HA 구성**
-  - `replicaCount: 2` + `podAntiAffinity`로 노드 분산
+- **VIP 후보 = LAN 노드 라벨**
+  - `lan_nodes`(지금 `["ap"]`)마다 `data-layer.io/lan=true` 라벨 → `L2Advertisement` 와 `ingress-nginx` 가 같은 라벨로 노드를 고른다
+  - 광고(ARP 응답)는 라벨 붙은 노드의 `lan_interface`(eth0)에서만 → s1·s2 는 ap 위 VM 이라 LAN NIC 가 없어 후보가 아니다(dev 는 VIP 넘김 없음)
+
+- **ingress-nginx 배치**
+  - LAN 노드에만 뜬다(`replicaCount` = `ingress_replicas` 1)
   - `externalTrafficPolicy: Local`로 **클라이언트 원본 IP 보존**
-  - MetalLB는 `ingress-nginx` Pod가 실행 중인 노드에서만 VIP 광고
+  - MetalLB는 LAN 노드 중 `ingress-nginx` Pod가 실행 중인 노드에서만 VIP 광고
+  - 운영에서 LAN 노드를 늘리면 `ingress_replicas` ≥ 2 + 노드 분산(anti-affinity) — 파드가 한 노드에 몰리면 .240 이 넘어갈 곳이 없다
 
 - **Ingress 리소스 관리**
   - 이 스택에서는 **Ingress Controller만 설치**
@@ -258,7 +263,8 @@ kubectl get ipaddresspool,l2advertisement -n metallb-system
 # 2. ingress-nginx Service가 VIP를 받았는지 확인 (EXTERNAL-IP = ingress_vip, <pending> 아님)
 kubectl get svc -n ingress-nginx ingress-nginx-controller
 
-# 3. 컨트롤러 파드 2개가 서로 다른 노드에 떠 있는지 확인
+# 3. LAN 노드 라벨과 컨트롤러 파드 위치 확인 (파드는 라벨 붙은 노드에만)
+kubectl get nodes -L data-layer.io/lan
 kubectl get pods -n ingress-nginx -o wide
 
 # 4. VIP를 광고 중인 노드가 컨트롤러 파드가 있는 노드인지 확인 (externalTrafficPolicy: Local)
@@ -2548,7 +2554,7 @@ kubectl -n data-layer get pod -l app=airflow-rsync
 | `301-kafka` · `301-hadoop` · `301-elasticsearch` · `301-rustfs` | `global.kafka.brokers` / `global.hadoop.*.nodeNames` / `nodeNames` → **ordinal ↔ 노드** 를 정적 PV `claimRef` 가 고정 | 3노드 (NameNode 는 ap·s1) |
 
 - `global.nodes` 에 없는 이름은 **렌더 단계에서 실패**한다 → 노드 라벨링 없이 값만 고친다
-- 유일한 nodeSelector 예외는 `200-harbor`(`harbor_node_name` — PVC 5종이 local-path 라 어차피 고정)
+- nodeSelector 예외는 둘 → `200-harbor`(`harbor_node_name` — PVC 5종이 local-path 라 어차피 고정) / `102-ingress` 의 ingress-nginx(LAN 노드 라벨 `data-layer.io/lan` — VIP 를 받을 수 있는 노드에만 떠야 한다)
 - `tcp-socket-collector` 는 hostNetwork 라 **장비가 보내는 대상 IP = 파드가 뜬 노드 IP** → 후보를 둘 이상 주면 장비 쪽 대상 IP 가 전부를 커버해야 한다
 
 ```text
@@ -2562,9 +2568,9 @@ kubectl -n data-layer get pod -l app=airflow-rsync
 ```text
 사용자
  ↓
-VIP 192.168.0.240:80        ← MetalLB 가 살아 있는 노드로 옮긴다
+VIP 192.168.0.240:80        ← MetalLB 가 살아 있는 LAN 노드로 옮긴다 (dev 는 LAN 노드가 ap 하나라 넘김 없음)
  ↓
-ingress-nginx (replica 2, required podAntiAffinity → 서로 다른 노드)
+ingress-nginx (LAN 노드에만 → 지금 ap 1개 / 운영은 replica 2 + 노드 분산)
  ↓  Host 헤더로 분기
 Service → Pod
 ```
