@@ -1,0 +1,235 @@
+# ===============================================
+# [MetalLB 알림 규칙 → Grafana 파일 프로비저닝]
+#   - 모든 식은 "값"을 내고, 판정은 아래 threshold(C) 가 한다.
+#   - LAN 노드 = 노드 라벨 data-layer.io/lan=true (수집 잡이 lan="true" 로 붙임)
+#   - LAN NIC 이름 = eth0 (102-ingress 의 lan_interface 와 같은 값)
+#   - component 라벨 → 나중에 컴포넌트별로 알림 받을 곳을 나눌 때 쓴다
+# ===============================================
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: metallb
+    folder: MetalLB
+    # 수집이 60초라 평가도 1분마다(더 자주 봐도 새 값이 없다)
+    interval: 1m
+    rules:
+
+      # -------------------------------------------
+      # A1. VIP 가 나갈 길 없음 (critical)
+      #   할당된 VIP 수 − "LAN NIC 가 살아 있는 노드가 주인"인 VIP 수
+      #   → 주인 없음 / 주인 노드 LAN NIC 끊김 / 주인 노드에 LAN NIC 없음 을 모두 잡는다.
+      #   → 컨트롤러가 죽어도 할당 수는 1시간 기억(last_over_time).
+      # -------------------------------------------
+      - uid: metallb-vip-no-path
+        title: "[MetalLB] VIP 가 나갈 길 없음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                (sum(max by (pool) (last_over_time(metallb_allocator_addresses_in_use_total[1h]))) or vector(0))
+                -
+                (count(count by (ip) (
+                    metallb_speaker_announced
+                      and on (node) (max by (node) (node_network_carrier{device="eth0"}) == 1)
+                )) or vector(0))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 식이 항상 값을 내도록 만들었으니, 값이 없으면 식이 깨진 것
+        noDataState: Alerting
+        execErrState: Error
+        for: 1m
+        labels:
+          severity: critical
+          component: metallb
+        annotations:
+          summary: "할당된 VIP 중 실제로 나가지 못하는 VIP 가 있음"
+          description: "원인: 주인 노드 없음(ingress 파드 NotReady / postgres primary 없음 / speaker 다운) 또는 주인 노드 LAN NIC 끊김. 확인: 대시보드 VIP 표 → kubectl -n metallb-system get servicel2statuses → speaker 로그"
+
+      # -------------------------------------------
+      # A2. VIP 주인 2대 이상 = split-brain (critical, 운영에서만 생김)
+      #   for 3m → speaker 롤링 때 옛 파드 시계열이 약 2주기 남는 겹침을 흡수
+      # -------------------------------------------
+      - uid: metallb-vip-multi-owner
+        title: "[MetalLB] VIP 주인 2대 이상"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: count by (ip) (count by (ip, node) (metallb_speaker_announced))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [1] }
+        # 주인이 하나도 없으면 비는 게 정상(그 경우는 A1 이 잡음)
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        labels:
+          severity: critical
+          component: metallb
+        annotations:
+          summary: "VIP {{ $labels.ip }} 를 여러 노드가 동시에 광고 중(split-brain)"
+          description: "speaker 끼리 memberlist(7946 tcp/udp) 통신이 끊김. 막힌 곳을 복구하면 최대 1분 안에 한 노드로 돌아온다."
+
+      # -------------------------------------------
+      # A3. VIP 를 넘겨받을 수 없는 LAN 노드 있음 (warning)
+      #   LAN 노드 전체 − (speaker 정상 + LAN NIC 정상) 인 LAN 노드
+      #   → NIC 이름이 틀려도 "정상"에서 빠져서 울린다(설정 실수도 잡음).
+      # -------------------------------------------
+      - uid: metallb-lan-node-unready
+        title: "[MetalLB] 넘겨받을 수 없는 LAN 노드"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                count(
+                  group by (node) (up{job="metallb", component="speaker", lan="true"})
+                  unless on (node)
+                  (
+                    (max by (node) (up{job="metallb", component="speaker", lan="true"}) == 1)
+                      and on (node)
+                    (max by (node) (node_network_carrier{device="eth0"}) == 1)
+                  )
+                ) or vector(0)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          component: metallb
+        annotations:
+          summary: "VIP 를 받을 수 없는 LAN 노드가 있음(speaker 다운 또는 LAN NIC 끊김)"
+          description: "dev: LAN 노드가 하나라 곧 A1 로 이어짐. 운영: 넘김 후보가 줄었고, 선출은 NIC 를 안 봐서 고장 난 노드로 VIP 가 넘어갈 수 있음 → NIC 복구 또는 그 노드의 data-layer.io/lan 라벨을 빼서 후보에서 제외."
+
+      # -------------------------------------------
+      # A4. Controller 없음 (warning)
+      # -------------------------------------------
+      - uid: metallb-controller-down
+        title: "[MetalLB] Controller 없음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: count(up{job="metallb", component="controller"} == 1) or vector(0)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          component: metallb
+        annotations:
+          summary: "MetalLB Controller 가 없음"
+          description: "지금 있는 VIP 는 유지된다. 새 VIP 할당과 MetalLB 설정 변경(웹훅 failurePolicy=Fail → 102 apply)이 막힌다. kubectl -n metallb-system get pods"
+
+      # -------------------------------------------
+      # A5. 설정 거부 (warning)
+      #   stale=1 → 새 설정을 거부하고 이전 설정으로 동작 중 / loaded=0 → 설정을 아직 못 읽음
+      # -------------------------------------------
+      - uid: metallb-config-rejected
+        title: "[MetalLB] 설정 거부"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                max by (pod) (metallb_k8s_client_config_stale_bool)
+                  + (1 - min by (pod) (metallb_k8s_client_config_loaded_bool))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          component: metallb
+        annotations:
+          summary: "{{ $labels.pod }} 가 MetalLB 설정을 적용하지 못함"
+          description: "최근 바뀐 IPAddressPool / L2Advertisement 확인(102 apply). kubectl -n metallb-system get configurationstates"
+
+      # -------------------------------------------
+      # A6. 할당 / 처리 실패 (warning)
+      #   AllocationFailed 는 controller_runtime_reconcile_errors 가 아니라 여기에만 잡힌다.
+      # -------------------------------------------
+      - uid: metallb-update-errors
+        title: "[MetalLB] 할당·처리 실패"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: sum by (component) (increase(metallb_k8s_client_update_errors_total[10m]))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          component: metallb
+        annotations:
+          summary: "MetalLB {{ $labels.component }} 처리 실패(최근 10분)"
+          description: "controller → IP 할당 실패: kubectl get events -A --field-selector reason=AllocationFailed / speaker → 광고 처리 실패: speaker 로그"

@@ -11,3 +11,6 @@ FROM grafana/grafana:12.0.2
 
 # 기본 대시보드 자동 로드
 COPY provisioning/dashboards /etc/grafana/provisioning/dashboards
+
+# 알림 규칙 / 연락처 / 정책 자동 로드 (깨진 파일이면 Grafana 가 기동하지 못한다)
+COPY provisioning/alerting /etc/grafana/provisioning/alerting
