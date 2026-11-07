@@ -2,7 +2,10 @@
 # [알림 받을 곳 → Discord]
 #   - URL 원본 = values.common.yaml global.secrets.discordWebhookUrl
 #     → 300 의 공유 Secret data-layer-secrets(DISCORD_WEBHOOK_URL) → Grafana envFrom → Grafana 가 $DISCORD_WEBHOOK_URL 을 치환한다.
-#   - URL 이 비면 프로비저닝이 실패해 Grafana 가 뜨지 않는다 → 300 스키마가 값 없는 렌더를 먼저 막는다.
+#   - type: discord 를 쓰지 않는 이유 → Grafana 가 링크 카드에 자기 주소(http://data-layer-grafana/...)를 넣는데
+#     점 없는 호스트라 Discord 가 400({"embeds": ["0"]})으로 거절한다 → webhook + 사용자 정의 페이로드로 링크 없이 보낸다.
+#   - 이 파일의 문자열은 Grafana 가 환경변수로 치환한다 → 템플릿 변수의 $ 는 $$ 로 적는다($$color → $color).
+#   - 템플릿이 틀려도 Grafana 기동은 막히지 않는다(그 알림 전송만 실패) → Contact points 의 Test 로 확인한다.
 # ===============================================
 apiVersion: 1
 
@@ -11,10 +14,29 @@ contactPoints:
     name: discord
     receivers:
       - uid: discord-grafana
-        type: discord
+        type: webhook
         settings:
           url: $DISCORD_WEBHOOK_URL
-          # Discord 에서 웹훅에 붙인 이름(Grafana 짱짱이)을 쓴다 → false 면 "Grafana" 로 고정
-          use_discord_username: true
+          httpMethod: POST
+          # 한 메시지에 알림 최대 10개 → Discord embed 설명 4096자 한도 안
+          maxAlerts: 10
+          payload:
+            # Discord 웹훅 JSON 을 직접 만든다 → 제목 / 색(critical 빨강 / warning 주황 / 해제 초록) / 알림별 요약
+            # username 을 보내지 않는다 → Discord 웹훅 이름(Grafana 짱짱이)이 그대로 보인다
+            template: |
+              {{- $$color := 15158332 -}}
+              {{- if eq .Status "resolved" -}}
+                {{- $$color = 3066993 -}}
+              {{- else if eq .CommonLabels.severity "warning" -}}
+                {{- $$color = 15105570 -}}
+              {{- end -}}
+              {{- $$desc := "" -}}
+              {{- range .Alerts -}}
+                {{- $$mark := "🔴" -}}
+                {{- if eq .Status "resolved" -}}{{- $$mark = "🟢" -}}{{- end -}}
+                {{- $$desc = printf "%s%s **%s**\n%s\n\n" $$desc $$mark .Annotations.summary .Annotations.description -}}
+              {{- end -}}
+              {{- $$title := printf "[%s:%d] %s" (toUpper .Status) (len .Alerts) .CommonLabels.alertname -}}
+              {{- data.ToJSON (coll.Dict "embeds" (coll.Slice (coll.Dict "title" $$title "description" $$desc "color" $$color))) -}}
         # 문제가 풀렸을 때도 보낸다
         disableResolveMessage: false
