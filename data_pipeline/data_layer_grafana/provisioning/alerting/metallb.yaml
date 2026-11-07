@@ -3,7 +3,8 @@
 #   - 모든 식은 "값"을 내고, 판정은 아래 threshold(C) 가 한다.
 #   - LAN 노드 = 노드 라벨 data-layer.io/lan=true (수집 잡이 lan="true" 로 붙임)
 #   - LAN NIC 이름 = eth0 (102-ingress 의 lan_interface 와 같은 값)
-#   - component 라벨 → 나중에 컴포넌트별로 알림 받을 곳을 나눌 때 쓴다
+#   - subsystem 라벨 → 나중에 컴포넌트별로 알림 받을 곳을 나눌 때 쓴다
+#     (component 는 쓰지 않는다 → metallb 메트릭의 component 라벨과 겹쳐 A6 의 controller / speaker 가 한 인스턴스로 합쳐진다)
 # ===============================================
 apiVersion: 1
 
@@ -52,7 +53,7 @@ groups:
         for: 1m
         labels:
           severity: critical
-          component: metallb
+          subsystem: metallb
         annotations:
           summary: "할당된 VIP 중 실제로 나가지 못하는 VIP 가 있음"
           description: "원인: 주인 노드 없음(ingress 파드 NotReady / postgres primary 없음 / speaker 다운) 또는 주인 노드 LAN NIC 끊김. 확인: 대시보드 VIP 표 → kubectl -n metallb-system get servicel2statuses → speaker 로그"
@@ -86,7 +87,7 @@ groups:
         for: 3m
         labels:
           severity: critical
-          component: metallb
+          subsystem: metallb
         annotations:
           summary: "VIP {{ $labels.ip }} 를 여러 노드가 동시에 광고 중(split-brain)"
           description: "speaker 끼리 memberlist(7946 tcp/udp) 통신이 끊김. 막힌 곳을 복구하면 최대 1분 안에 한 노드로 돌아온다."
@@ -129,7 +130,7 @@ groups:
         for: 5m
         labels:
           severity: warning
-          component: metallb
+          subsystem: metallb
         annotations:
           summary: "VIP 를 받을 수 없는 LAN 노드가 있음(speaker 다운 또는 LAN NIC 끊김)"
           description: "dev: LAN 노드가 하나라 곧 A1 로 이어짐. 운영: 넘김 후보가 줄었고, 선출은 NIC 를 안 봐서 고장 난 노드로 VIP 가 넘어갈 수 있음 → NIC 복구 또는 그 노드의 data-layer.io/lan 라벨을 빼서 후보에서 제외."
@@ -161,7 +162,7 @@ groups:
         for: 5m
         labels:
           severity: warning
-          component: metallb
+          subsystem: metallb
         annotations:
           summary: "MetalLB Controller 가 없음"
           description: "지금 있는 VIP 는 유지된다. 새 VIP 할당과 MetalLB 설정 변경(웹훅 failurePolicy=Fail → 102 apply)이 막힌다. kubectl -n metallb-system get pods"
@@ -196,7 +197,7 @@ groups:
         for: 5m
         labels:
           severity: warning
-          component: metallb
+          subsystem: metallb
         annotations:
           summary: "{{ $labels.pod }} 가 MetalLB 설정을 적용하지 못함"
           description: "최근 바뀐 IPAddressPool / L2Advertisement 확인(102 apply). kubectl -n metallb-system get configurationstates"
@@ -229,7 +230,7 @@ groups:
         for: 0s
         labels:
           severity: warning
-          component: metallb
+          subsystem: metallb
         annotations:
           summary: "MetalLB {{ $labels.component }} 처리 실패(최근 10분)"
           description: "controller → IP 할당 실패: kubectl get events -A --field-selector reason=AllocationFailed / speaker → 광고 처리 실패: speaker 로그"
