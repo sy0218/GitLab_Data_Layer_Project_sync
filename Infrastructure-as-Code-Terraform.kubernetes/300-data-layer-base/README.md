@@ -55,7 +55,7 @@ helm install data-layer-base ./300-data-layer-base -f values.common.yaml -n defa
 
 # 확인
 helm -n default ls
-kubectl -n data-layer get cm/data-layer-env secret/data-layer-secrets   # DATA 63 / 8
+kubectl -n data-layer get cm/data-layer-env secret/data-layer-secrets   # DATA 63 / 9
 kubectl get clusterrolebinding data-layer-default-admin
 ```
 

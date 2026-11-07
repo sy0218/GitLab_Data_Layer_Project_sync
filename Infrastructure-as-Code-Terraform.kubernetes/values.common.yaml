@@ -325,3 +325,7 @@ global:
 
     # Data Layer API 인증 키
     dataLayerApiKey: "b8f79dd470abff9e6b2c2de6b57f1f46081352f03aff4ce3bd1eb359cdbd1abf"
+
+    # Grafana 알림 → Discord 웹훅 URL (300 → data-layer-secrets 의 DISCORD_WEBHOOK_URL → 302 Grafana 알림 연락처)
+    # [주의] 공개 저장소라 이 URL 을 아는 누구나 채널에 글을 쓸 수 있다 → 새면 Discord 에서 웹훅을 다시 만들고 여기만 바꾼다
+    discordWebhookUrl: "https://discord.com/api/webhooks/1568561245710458921/c4lf-gyA4OXiMXfyQNpvuy1-5y1KvTUwbHHXaAzbdzgqP_nmG38FQOu6CCfnL86KhfMK"
