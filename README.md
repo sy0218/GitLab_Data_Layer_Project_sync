@@ -154,6 +154,8 @@ Kubernetes Secret
 
 ## 3️⃣ 컴포넌트별 모니터링 및 관측성
 
-- **🌐 베어메탈 로드밸런서 구성 및 VIP 광고 모니터링 (`MetalLB`) → [`📘 정리 문서`](./docs/monitoring/metallb.md)**
+| 모니터링 항목 | 정리 문서 | Grafana 대시보드 |
+|:---:|:---:|:---:|
+| 🌐 **베어메탈 로드밸런서 구성 및 VIP 광고 모니터링 (`MetalLB`)** | [📘 정리 문서](./docs/monitoring/metallb.md) | [📊 Grafana 대시보드](http://data-layer-grafana/d/data-layer-metallb) |
 
 ---
