@@ -113,7 +113,46 @@
 
 # 🔔 3. 모니터링 (관측성)
 
-> **프로젝트 주요 컴포넌트의 상태, 리소스 사용량 및 장애 지표를 수집하고 모니터링합니다.**
+> **프로젝트 주요 컴포넌트의 상태, 리소스 사용량 및 장애 지표를 수집/시각화하여 시스템의 상태를 파악하고 ↷
+> 장애 발생 및 복구 상황을 알림으로 전달합니다.**
+
+---
+
+## 1️⃣ 모니터링 구성
+
+- **`Prometheus`** → 컴포넌트 메트릭 수집 및 저장
+- **`Grafana`** → 수집된 메트릭 시각화 및 대시보드 구성
+- **`Grafana Alerting`** → 장애 조건 감지 및 알림 관리
+- **`Discord Webhook`** → 장애 발생 및 복구 알림 전달
+
+---
+## 2️⃣ Discord 알림 및 검증
+
+> **`Grafana Alerting`과 `Discord Webhook`을 연동하여 장애 발생(`FIRING`) 및 복구(`RESOLVED`) 상태를 전달합니다.**
+
+
+### 🚨 알림 구성
+
+```text
+Kubernetes Secret
+└── DISCORD_WEBHOOK_URL
+        │
+        │ envFrom
+        ▼
+     Grafana
+     └── Alerting
+         └── 연락처 (Contact Point)
+             └── Webhook + Discord JSON 페이로드
+                     │
+                     ▼
+                  Discord
+                  ├── 장애 발생 (FIRING)
+                  └── 장애 복구 (RESOLVED)
+```
+
+---
+
+## 3️⃣ 컴포넌트별 모니터링 및 관측성
 
 - **🌐 베어메탈 로드밸런서 구성 및 VIP 광고 모니터링 (`MetalLB`) → [`📘 정리 문서`](./docs/monitoring/metallb.md)**
 
