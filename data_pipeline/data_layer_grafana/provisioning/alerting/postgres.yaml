@@ -1,0 +1,248 @@
+# ===============================================
+# [PostgreSQL(CNPG) 알림 규칙 → Grafana 파일 프로비저닝]
+#   - 모든 식은 "값"을 내고, 판정은 아래 threshold(C) 가 한다.
+#   - primary 는 role 라벨이 아니라 in_recovery 값으로 고른다
+#     (role 라벨은 Prometheus 가 파드 라벨 변경을 바로 다시 읽지 않아 늦게 바뀔 수 있다)
+#   - subsystem 라벨 → 나중에 컴포넌트별로 알림 받을 곳을 나눌 때 쓴다(component 는 쓰지 않는다)
+#   - uid 는 metallb.yaml 과 겹치면 안 된다 → 같은 uid 면 Grafana 가 에러 없이 앞 규칙을 덮어쓴다
+#   - 제목의 P1~P6 → 설명에서 서로 가리킬 때 쓰는 번호(대시보드 설명도 같은 번호)
+# ===============================================
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: postgres
+    folder: PostgreSQL
+    # 수집이 60초라 평가도 1분마다(더 자주 봐도 새 값이 없다)
+    interval: 1m
+    rules:
+
+      # -------------------------------------------
+      # P1. 쓸 수 있는 primary 없음 (critical)
+      #   1 − (PostgreSQL 이 살아 있고 in_recovery=0 인 인스턴스 수)
+      #   → for 2m: 정상 failover(수십 초) + 수집 1주기는 넘기고, failover 가 안 되면 울린다
+      # -------------------------------------------
+      - uid: postgres-no-primary
+        title: "[PostgreSQL] P1 쓸 수 있는 primary 없음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                1 - (count(
+                      cnpg_pg_replication_in_recovery{job="postgres"} == 0
+                        and on (pod) (cnpg_collector_up{job="postgres"} == 1)
+                    ) or vector(0))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 식이 항상 값을 내도록 만들었으니, 값이 없으면 식이 깨진 것
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+          subsystem: postgres
+        annotations:
+          summary: "PostgreSQL에 쓰기 가능한 Primary가 없음"
+          description: "앱에서 데이터 저장이 실패한다. CNPG 오퍼레이터가 정상이라면 다른 Pod를 Primary로 승격하는지 확인한다(P4 참고)."
+
+      # -------------------------------------------
+      # P2. replica 가 primary 에 붙어 있지 않음 (warning)
+      #   primary 의 HA 슬롯(_cnpg_<인스턴스>) 중 비활성 = 그 replica 가 스트리밍 중이 아님
+      #   → failover 대상 없음 + 슬롯이 WAL 을 계속 붙잡음(max_slot_wal_keep_size=-1)
+      #   → standby 의 HA 슬롯은 원래 비활성이라 primary 것만 본다
+      #   → for 5m: 첫 설치 / 롤링 때 replica 가 잠깐 끊기는 것은 넘긴다
+      # -------------------------------------------
+      - uid: postgres-replica-not-streaming
+        title: "[PostgreSQL] P2 replica 가 붙어 있지 않음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                max by (slot_name) (
+                  (1 - cnpg_pg_replication_slots_active{job="postgres", slot_name=~"_cnpg_.+"})
+                    and on (pod) (cnpg_pg_replication_in_recovery{job="postgres"} == 0)
+                )
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # primary 가 없으면 슬롯 메트릭도 없다(그 경우는 P1 이 잡음)
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          subsystem: postgres
+        annotations:
+          summary: "Replica가 Primary와 연결되지 않음 (슬롯 {{ $labels.slot_name }})"
+          description: "Primary에 장애가 발생하면 대신 운영할 Replica가 없다. 연결이 끊긴 동안 Primary에 전송 대기 중인 WAL이 계속 쌓일 수 있다."
+
+      # -------------------------------------------
+      # P3. 데이터 디스크 85% 넘음 (warning)
+      #   local-path 는 PVC 크기(40Gi)를 지키지 않는다 → 실제 한도 = 노드 루트 디스크(/)
+      #   → 같은 디스크를 Kafka / ES / HDFS / RustFS 도 쓴다
+      #   → for 10m: 디스크는 천천히 차고, 잠깐 튀는 임시 파일은 넘긴다
+      # -------------------------------------------
+      - uid: postgres-disk-usage-high
+        title: "[PostgreSQL] P3 데이터 디스크 85% 넘음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                100 * max by (node) (
+                  1 - node_filesystem_avail_bytes{job="alloy-node", mountpoint="/"}
+                    / node_filesystem_size_bytes{job="alloy-node", mountpoint="/"}
+                )
+                  and on (node) group by (node) (up{job="postgres"})
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [85] }
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          subsystem: postgres
+        annotations:
+          summary: "{{ $labels.node }} 노드의 디스크 사용량이 85% 초과"
+          description: "PostgreSQL 데이터가 저장되는 디스크 공간이 부족하다. 방치하면 PostgreSQL이 멈출 수 있다. WAL이 쌓이고 있다면 P2의 복제 슬롯부터 확인하고 Kafka / ES / HDFS 데이터도 확인한다."
+
+      # -------------------------------------------
+      # P4. CNPG 오퍼레이터 없음 (warning)
+      #   오퍼레이터가 failover / 파드 복구를 한다 → 없으면 primary 가 죽어도 넘김이 안 된다
+      #   → 대시보드 식(살아 있는 수) 앞에 1 − 를 씌워 다른 규칙처럼 0 이 정상
+      # -------------------------------------------
+      - uid: cnpg-operator-down
+        title: "[CNPG] P4 오퍼레이터 없음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 1 - (count(up{job="cnpg-operator"} == 1) or vector(0))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          subsystem: postgres
+        annotations:
+          summary: "CNPG 오퍼레이터가 실행되지 않음"
+          description: "PostgreSQL DB 자체는 계속 실행될 수 있지만, 장애 복구와 Primary 전환이 정상적으로 동작하지 않을 수 있다. Argo CD를 통한 DB 설정 변경도 실패할 수 있다."
+
+      # -------------------------------------------
+      # P5. 접속 수 80% 넘음 (warning)
+      #   max_connections(200)를 다 쓰면 새 접속이 "too many clients" 로 실패한다
+      # -------------------------------------------
+      - uid: postgres-connections-high
+        title: "[PostgreSQL] P5 접속 수 80% 넘음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                100 * sum by (pod) (cnpg_backends_total{job="postgres"})
+                  / on (pod) max by (pod) (cnpg_pg_settings_setting{job="postgres", name="max_connections"})
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [80] }
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          subsystem: postgres
+        annotations:
+          summary: "{{ $labels.pod }}의 DB 접속 수가 최대 허용치의 80% 초과"
+          description: "DB 접속 수가 한계에 가까워지고 있다. 어떤 애플리케이션이 접속을 많이 사용하는지 대시보드의 'DB 별 접속 수'에서 확인한다."
+
+      # -------------------------------------------
+      # P6. 앱이 붙는 rw Service 가 primary 1개를 안 가리킴 (critical)
+      #   |Ready 엔드포인트 수 − 1| + primary 가 아닌 엔드포인트 수
+      #   → 엔드포인트 없음(primary NotReady) / replica 를 가리킴 → 둘 다 P1 은 조용하다
+      #   → for 5m: switchover 때 옛 대상이 약 2분 남는 겹침을 넘긴다
+      # -------------------------------------------
+      - uid: postgres-rw-not-primary
+        title: "[PostgreSQL] P6 rw Service 가 primary 를 안 가리킴"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                abs((count(up{job="postgres-svc", service="data-layer-postgres-rw"}) or vector(0)) - 1)
+                  + (count(
+                      up{job="postgres-svc", service="data-layer-postgres-rw"}
+                        unless on (pod) (cnpg_pg_replication_in_recovery{job="postgres"} == 0)
+                    ) or vector(0))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 식이 항상 값을 낸다 → 값이 없으면 식이 깨진 것
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+          subsystem: postgres
+        annotations:
+          summary: "앱이 사용하는 data-layer-postgres-rw가 Primary Pod 1개를 가리키지 않음"
+          description: "클러스터 내부 앱에서 데이터 저장이 실패할 수 있다. 대시보드의 'Service → 파드'에서 Service가 어떤 Pod를 가리키는지 확인한다. postgres-svc 수집이 중단되어도 별도로 감지한다."
