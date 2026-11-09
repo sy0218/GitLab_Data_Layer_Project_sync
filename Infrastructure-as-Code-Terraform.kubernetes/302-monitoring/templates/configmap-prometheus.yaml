@@ -21,6 +21,7 @@
 # - postgres       : PostgreSQL 인스턴스 메트릭
 # - cnpg-operator  : PostgreSQL 클러스터 생성 및 상태 관리 → cnpg-system 네임스페이스 확인
 # - metallb        : 외부 IP 할당 및 VIP 광고 → metallb-system 네임스페이스 확인
+# - postgres-svc : 애플리케이션이 사용하는 PostgreSQL Service(-rw / -external)에 연결된 Pod
 # =====================================================
 apiVersion: v1
 kind: ConfigMap
@@ -259,3 +260,52 @@ data:
           # LAN 노드 표시 → 노드에 data-layer.io/lan=true 가 있으면 lan="true"
           - source_labels: [__meta_kubernetes_node_label_data_layer_io_lan]
             target_label: lan
+
+      # -------------------------------------------------
+      # PostgreSQL Service 엔드포인트 모니터링
+      # -------------------------------------------------
+      # PostgreSQL Service(-rw / -external)가 현재 어떤 Pod를 가리키는지 확인한다.
+      # → EndpointSlice에서 Service와 연결된 Pod 정보를 가져온다.
+      # → Pod가 추가되거나 Ready 상태가 변경되면 자동으로 반영된다.
+      # → 각 Pod의 Exporter 포트(9187)에 접근해 스크랩한다.
+      # → 실제 메트릭은 버리고 up 만 남겨 연결 및 응답 상태만 확인한다.
+      - job_name: postgres-svc
+
+        kubernetes_sd_configs:
+          - role: endpointslice
+            namespaces:
+              names: [{{ .Values.global.namespace }}]
+
+        relabel_configs:
+          # PostgreSQL Service(-rw / -external)만 선택
+          - source_labels: [__meta_kubernetes_service_name]
+            regex: data-layer-postgres-(rw|external)
+            action: keep
+
+          # 현재 트래픽을 받을 수 있는 Ready Pod만 선택
+          - source_labels: [__meta_kubernetes_endpointslice_endpoint_conditions_ready]
+            regex: "true"
+            action: keep
+
+          # PostgreSQL 통신 포트(5432)가 아닌 메트릭 수집 포트(9187)로 변경
+          - source_labels: [__meta_kubernetes_pod_ip]
+            target_label: __address__
+            replacement: $1:9187
+
+          # 어떤 Service에 연결된 Pod인지 표시
+          - source_labels: [__meta_kubernetes_service_name]
+            target_label: service
+
+          # Pod가 실행 중인 Node 표시
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+
+          # Pod 이름 표시
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+
+        metric_relabel_configs:
+          # 수집한 메트릭은 모두 버리고 Prometheus가 자동 생성하는 up만 유지
+          - source_labels: [__name__]
+            regex: .+
+            action: drop
