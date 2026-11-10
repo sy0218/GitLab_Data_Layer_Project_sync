@@ -157,5 +157,6 @@ Kubernetes Secret
 | 모니터링 항목 | 정리 문서 | Grafana 대시보드 |
 |:---:|:---:|:---:|
 | 🌐 **베어메탈 로드밸런서 구성 및 VIP 광고 모니터링 (`MetalLB`)** | [📘 정리 문서](./docs/monitoring/metallb.md) | [📊 Grafana 대시보드](http://data-layer-grafana/d/data-layer-metallb) |
+| 🐘 **PostgreSQL 고가용성(HA) 클러스터 및 앱 접속 경로 모니터링 (`CNPG`)** | [📘 정리 문서](./docs/monitoring/postgres.md) | [📊 Grafana 대시보드](http://data-layer-grafana/d/data-layer-postgres) |
 
 ---

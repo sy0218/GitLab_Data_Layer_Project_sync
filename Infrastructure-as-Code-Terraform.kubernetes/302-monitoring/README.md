@@ -17,6 +17,8 @@
   컨트롤플레인으로 거의 다 써서, Alloy 의 cAdvisor 가 `inotify_init: too many open files` 로 기동하지 못한다(아래 '첫 설치').
 - 노드마다 포트 12345 가 비어 있어야 한다(Alloy 가 hostNetwork 라 노드 포트를 그대로 쓴다).
 - 102-ingress — LAN 노드 라벨 `data-layer.io/lan`(metallb 수집 잡이 `lan` 라벨로 붙인다 → 알림 A3 와 MetalLB 대시보드가 쓴다).
+- 103-cnpg + 303-postgres — Service 이름 `data-layer-postgres-{metrics,rw,external}`(postgres · postgres-svc 수집 잡의 정규식 → 알림 P1~P6 와 PostgreSQL 대시보드가 쓴다).
+  없어도 Prometheus·Grafana 는 뜨지만 대상이 0 이라 P1(primary 없음)·P6(엔드포인트 없음)·P4(오퍼레이터 없음)가 울린다.
 - 104-argocd + `argocd/monitoring.yaml` 등록.
 
 ## 설계
@@ -66,6 +68,7 @@ Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이�
 | 파일 | 내용 |
 |---|---|
 | `metallb.yaml` | 101-metallb 규칙 6개(폴더 `MetalLB`, 1분 평가) — 식(A)은 값만 내고 threshold(C)가 판정한다 |
+| `postgres.yaml` | 103-cnpg + 303-postgres 규칙 6개(폴더 `PostgreSQL`, 1분 평가) — 제목 앞 `P1`~`P6` 는 설명끼리 서로 가리키는 번호 |
 | `contactpoints.yaml` | 연락처 `discord` = **webhook + `payload.template`**(Discord JSON 을 직접 만든다), 해제 알림도 보낸다 |
 | `policies.yaml` | 모든 알림 → `discord`. 30초 모아 보내고, 묶음에 새 알림이 더해지면 5분 간격, 계속 울리면 6시간마다 다시 |
 
@@ -77,6 +80,12 @@ Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이�
 | A4 Controller 없음 | 새 VIP 할당과 MetalLB 설정 변경이 막힘(지금 VIP 는 유지) | 5m | warning |
 | A5 설정 거부 | 잘못된 CR 이 들어와 이전 설정으로 동작 중 | 5m | warning |
 | A6 할당·처리 실패 | AllocationFailed 등(`metallb_k8s_client_update_errors_total` 증가) | 0s | warning |
+| P1 쓸 수 있는 primary 없음 | 살아 있고(`collector_up=1`) `in_recovery=0` 인 인스턴스가 0개 → 앱 쓰기 실패 | 2m | critical |
+| P2 replica 가 붙어 있지 않음 | primary 의 HA 슬롯(`_cnpg_*`) 비활성 → 넘겨받을 replica 없음 + WAL 누적(`max_slot_wal_keep_size=-1`) | 5m | warning |
+| P3 데이터 디스크 85% 넘음 | PostgreSQL 이 있는 노드의 루트 디스크(`/`) — local-path 는 PVC 40Gi 를 지키지 않는다 | 10m | warning |
+| P4 오퍼레이터 없음 | CNPG 오퍼레이터 up 0 → failover·복구가 멈추고 웹훅(failurePolicy=Fail) 때문에 Cluster 변경이 거부된다 | 5m | warning |
+| P5 접속 수 80% 넘음 | 인스턴스별 접속 수 / `max_connections`(200) | 5m | warning |
+| P6 rw Service 가 primary 를 안 가리킴 | `-rw` 의 Ready 엔드포인트가 primary 1개가 아님(엔드포인트 없음 / replica) — `postgres-svc` 잡이 멈춰도 울린다 | 5m | critical |
 
 웹훅 URL 이 들어오는 길:
 
@@ -98,6 +107,10 @@ CI/CD 알림과 같은 Discord 채널 → 웹훅 이름 "Grafana 짱짱이"가 �
   템플릿 오류는 기동을 막지 않고 그 알림 전송만 실패한다.
 - **규칙의 고정 라벨은 `subsystem`** — `component` 로 두면 metallb 메트릭의 `component`(controller / speaker) 라벨을 덮어써서 A6 의 두 결과가 한 인스턴스로 합쳐진다(2026-11-07 시험에서 발견).
 - 규칙이 기대는 값 — `lan="true"`(102 LAN 노드 라벨 → metallb 수집 잡), LAN NIC 이름 `eth0`(= 102 `lan_interface`, A1·A3 와 대시보드 변수 `lan_if`).
+- **PostgreSQL 규칙은 primary 를 `role` 라벨이 아니라 `in_recovery` 값으로 고른다** — Prometheus 3.5.0 SD 는 파드 phase 가 바뀔 때만 대상을 다시 읽어서
+  (라벨 변경은 무시, resync 꺼짐) switchover 뒤 `role` 이 늦게 바뀐다. P3 의 `mountpoint="/"` 는 local-path 경로가 노드 루트 디스크라서다.
+- **규칙 uid 는 파일끼리도 겹치면 안 된다** — 같은 uid 면 Grafana 12.0.2 가 에러 없이 앞 규칙을 폴더·그룹까지 덮어쓴다(파일 이름 순으로 읽는다).
+  새 파일을 metallb.yaml 복사로 시작했다면 uid 6개를 꼭 바꾼다.
 
 ```bash
 # 프로비저닝 확인 → starting … → finished … (Failed 가 없어야 한다)
@@ -132,6 +145,30 @@ A4 Controller 없음
 ```
 
 A1·A2·A3 는 dev 에서 일으키면 실제 VIP 장애라(Grafana 접속도 .240) 식 논리만 확인했다 → LAN 노드를 늘린 뒤 운영 리허설(speaker 파드 삭제 / LAN 케이블 / 7946 차단)에서 본다.
+
+시험 기록(2026-11-10, **KST**) — 쓰기를 멈추지 않고 일으킬 수 있는 P4·P2 만. 상태는 Grafana `/metrics`(인증 없음)의
+`grafana_alerting_alerts{state}` 와 `grafana_alerting_notification_latency_seconds_count`(전송 횟수)로 봤다 — 관리자 계정 없이 시험할 수 있다. Discord 전송 4번, 오류 0:
+
+```text
+P4 오퍼레이터 없음
+  00:56:36  kubectl -n cnpg-system scale deploy cloudnative-pg --replicas=0
+  00:58:07  식 = 1 (옛 수집 대상이 약 1.5분 남았다 사라짐) → 00:58:52 Pending
+  01:03:53  Firing (for 5m)
+  01:04:23  Discord FIRING                                            ← 줄이고 7분 47초 뒤
+  01:04:29  replicas 1 → 01:05:29 식 = 0 → 01:05:44 Normal
+  01:09:14  Discord RESOLVED (묶음 간격 5분 눈금)
+P2 replica 가 붙어 있지 않음 (replica -1 펜싱 — primary 를 펜싱하면 failover 없이 쓰기가 멈춘다)
+  01:09:14  kubectl -n data-layer annotate cluster data-layer-postgres cnpg.io/fencedInstances='["data-layer-postgres-1"]'
+  01:10:15  HA 슬롯 비활성(식 = 1) → 01:11:00 Pending
+  01:16:00  Firing (for 5m)
+  01:16:31  Discord FIRING → 펜싱 해제(annotate … cnpg.io/fencedInstances-)
+  01:17:16  식 = 0 → 01:18:01 Normal (replica 다시 스트리밍)
+  01:21:31  Discord RESOLVED
+그동안 primary(-2)는 1/1 그대로 → P1·P6·MetalLB 알림 오탐 없음. 끝 상태 = 오퍼레이터 1/1 · Cluster healthy 2/2 · 펜싱 없음 · 슬롯 active
+```
+
+P1·P3·P5·P6 은 dev 에서 일으키면 쓰기가 멈추거나 디스크를 채워야 해서 식 값만 확인했다
+(P6 는 엔드포인트 없음 / replica 를 가리킴 / 둘 다를 기존 시계열로 흉내 내 1 / 1 / 2).
 
 ## 배포 = MR → merge → CD
 
@@ -221,7 +258,9 @@ ap 의 Alloy 만 `inotify_init: too many open files` 로 CrashLoopBackOff 였다
   그 키를 `configMapKeyRef` 로 번역해 넣는다(300 에 사본 키 없음) — Ingress 주소와 Grafana 가 믿는 자기 주소가 어긋날 수 없다.
 - `alloy.*MetricsPath` — config.alloy 컴포넌트 이름과 결합된 경로. Prometheus 스크랩 경로와 Alloy 프로브(startup = cadvisor, readiness = node)가
   같은 값을 본다 → 컴포넌트 이름만 바꾸고 경로를 안 바꾸면 Alloy 가 Ready 가 안 돼 롤링이 첫 노드에서 멈춘다.
-- 스크랩 잡 7개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator · metallb) 전부 kubernetes_sd 다.
+- 스크랩 잡 8개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator · metallb · postgres-svc) 전부 kubernetes_sd 다.
+  postgres-svc 잡은 `role: endpointslice` 로 303 의 `-rw`·`-external` Service 의 Ready 엔드포인트만 골라 그 파드의 9187 을 긁고 샘플은 전부 버린다
+  → `up{service, pod}` 만 남아 'Service 가 지금 이 파드로 보낸다' 가 된다(알림 P6 · 대시보드 'Service → 파드'). EndpointSlice 는 Service 쪽에서 갱신돼 파드 라벨 지연이 없다.
   kafka-jmx 잡은 파드 라벨 `app=kafka` + 포트 이름 `metrics` 로 301-kafka 브로커 파드(:9404)를 발견한다 — static 타깃도, 복사본 값도 없다(instance = 파드 이름 kafka-N).
   metallb 잡은 `metallb-system` 의 포트 이름 `metricshttps`(9120)를 HTTPS + SA 토큰으로 긁는다(controller 1 + 노드마다 speaker). `attach_metadata.node` 로
   102 의 LAN 노드 라벨(`data-layer.io/lan`)을 `lan` 라벨로 붙인다 → VIP 를 받을 수 있는 노드의 speaker 만 `lan="true"`.
@@ -248,6 +287,7 @@ done
 
 2026-10-27 기준 수집 대상은 alloy-node 3 · alloy-cadvisor 3 · kafka-jmx 3 · kafka-exporter 1 · cnpg-operator 1 = 11개 모두 up 이다
 (postgres 잡은 303 이 아직 설치되지 않아 대상이 0개). 2026-10-28 303 설치 뒤로는 postgres 2개(primary·replica)가 더해져 13개다. 2026-11-07 metallb 잡(controller 1 + speaker 3)이 더해져 17개다.
+2026-11-10 postgres-svc 잡(`-rw` 1 + `-external` 1 — 둘 다 primary)이 더해져 19개다.
 
 ## 주의
 

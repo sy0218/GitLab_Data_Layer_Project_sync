@@ -127,6 +127,9 @@ CI_PROJECT_DIR=$PWD GITLAB_SCRIPTS_DIR=$PWD/.gitlab/scripts APP_IMAGE_DIR=$PWD/d
 APP_IMAGE_TAG_SCRIPT=postgres-tag.sh ARGOCD_APP=postgres POSTGRES_GREEN_RETRIES=1 sh .gitlab/scripts/postgres-green.sh
 ```
 
+떠 있는 동안의 감시는 302 가 한다 — 대시보드 `PostgreSQL · CNPG 모니터링`(uid `data-layer-postgres`) + 알림 P1~P6(폴더 `PostgreSQL` → Discord).
+판정·대응은 `RUNBOOK.md`, 무엇을 왜 보는지와 알림 시험 기록은 `docs/monitoring/postgres.md`(저장소 루트).
+
 ## 일상 운영
 
 ```bash
@@ -176,6 +179,8 @@ psql "host=192.168.0.241 port=5432 dbname=data_layer user=data_layer"
 
 - `global.postgres.clusterName` → 302-monitoring `prometheus-config.yaml` 의 keep regex
   (`data-layer-postgres-metrics;metrics`)와 304 의 `postgres_host` 가 이 이름에서 나온다.
+  302 의 postgres-svc 잡 정규식(`data-layer-postgres-(rw|external)`), Grafana 알림 `postgres.yaml` P6 와
+  대시보드 `postgres.json` 의 `service="data-layer-postgres-rw"` 도 같은 이름이다 → 바꾸면 수집 대상이 0 이 되어 P1·P6 가 울린다.
   (300 의 접속 호스트는 복사본이 아니라 같은 값에서 파생된다.)
 - `externalIp` → 102-ingress 의 `postgres_vip` (IPAddressPool `postgres-vip`)와 같은 값.
 - 차트 경로·이미지 디렉토리 → `argocd/postgres.yaml` 의 `source.path` · `.gitlab/rules.yml` 의 `changes-postgres` ·
