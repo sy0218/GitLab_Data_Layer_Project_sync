@@ -1,0 +1,348 @@
+# ===============================================
+# [Kafka 알림 규칙 → Grafana 파일 프로비저닝]
+#   - 모든 식은 "값"을 내고, 판정은 아래 threshold(C) 가 한다.
+#   - K = 클러스터 상태 / L = 데이터 흐름(305~308 이 올라오면 자동으로 감시 시작, 그 전엔 값이 없어 조용하다)
+#   - 3 = 브로커 수(values.common.yaml global.kafka.brokers 개수) → 브로커를 늘리면 K1 / K4 도 같이 바꾼다
+#   - L 규칙은 이름 규칙에 기댄다 → 컨슈머 그룹 전부(일회성 dlq-replay-* 만 제외) / 토픽 raw.* / dlq*
+#   - subsystem 라벨 → 나중에 컴포넌트별로 알림 받을 곳을 나눌 때 쓴다(component 는 쓰지 않는다)
+#   - uid 는 metallb.yaml / postgres.yaml 과 겹치면 안 된다 → 같은 uid 면 Grafana 가 에러 없이 앞 규칙을 덮어쓴다
+#   - 제목의 K1~K6 / L1~L3 → 설명에서 서로 가리킬 때 쓰는 번호(대시보드 설명도 같은 번호)
+# ===============================================
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: kafka
+    folder: Kafka
+    # 수집이 60초라 평가도 1분마다(더 자주 봐도 새 값이 없다)
+    interval: 1m
+    rules:
+
+      # -------------------------------------------
+      # K1. 브로커 빠짐 (warning)
+      #   3 − JMX 가 응답하는 브로커 수
+      #   → 파드가 SD 에서 사라져도(삭제 / Pending) 빠진 것으로 센다
+      #   → for 2m: 롤링(3대 46초) / 재시작은 넘긴다
+      # -------------------------------------------
+      - uid: kafka-broker-missing
+        title: "[Kafka] K1 브로커 빠짐"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 3 - (count(up{job="kafka-jmx"} == 1) or vector(0))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 식이 항상 값을 내도록 만들었으니, 값이 없으면 식이 깨진 것
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+          subsystem: kafka
+        annotations:
+          summary: "Kafka 브로커가 3대보다 적게 응답함"
+          description: "1대가 빠져도 복제(RF 3)로 서비스는 계속되지만, 1대 더 빠지면 쿼럼을 잃는다(K2 참고). 브로커는 노드와 local PV 에 고정이라 다른 노드로 옮겨 가지 않는다. 대시보드의 '브로커 응답'에서 어느 브로커인지 보고 그 노드와 파드를 확인한다."
+
+      # -------------------------------------------
+      # K2. Active 컨트롤러가 1개가 아님 (critical)
+      #   |Active 컨트롤러 수 − 1| → 1 = 쿼럼 잃음(3대 중 2대 이상 빠짐) / 2 = Active 가 둘
+      #   → for 2m: 컨트롤러 재선출(수 초) + 수집 1주기는 넘긴다
+      # -------------------------------------------
+      - uid: kafka-no-active-controller
+        title: "[Kafka] K2 Active 컨트롤러가 1개가 아님"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: abs((sum(kafka_controller_kafkacontroller_activecontrollercount{job="kafka-jmx"}) or vector(0)) - 1)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 식이 항상 값을 낸다 → 값이 없으면 식이 깨진 것
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+          subsystem: kafka
+        annotations:
+          summary: "Kafka에 Active 컨트롤러가 없거나 2개 이상"
+          description: "컨트롤러 쿼럼을 잃으면 리더 선출 / 토픽 생성 / 브로커 등록이 모두 멈춘다. 대시보드의 '브로커 응답'과 'Active 컨트롤러 이력'을 확인하고, 빠진 브로커부터 되살린다(K1 참고)."
+
+      # -------------------------------------------
+      # K3. 리더 없는 파티션 (critical)
+      #   컨트롤러 3대가 같은 값을 각자 낸다 → sum 이 아니라 max
+      #   → JMX 가 전부 끊겨 값이 없으면 조용하다(그 경우는 K1 / K2 가 잡음)
+      # -------------------------------------------
+      - uid: kafka-offline-partitions
+        title: "[Kafka] K3 리더 없는 파티션"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: max(kafka_controller_kafkacontroller_offlinepartitionscount{job="kafka-jmx"})
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+          subsystem: kafka
+        annotations:
+          summary: "리더가 없는 Kafka 파티션이 있음"
+          description: "그 파티션은 읽기와 쓰기가 실패한다. min.insync.replicas=1 이라 ISR 이 리더 1개로 줄어든 상태에서 그 리더가 죽으면 생긴다. 빠진 브로커부터 되살린다(K1 / K4 참고)."
+
+      # -------------------------------------------
+      # K4. 복제 부족 파티션 (warning)
+      #   브로커 3대가 다 응답할 때만 → 브로커가 빠져서 생긴 복제 부족은 K1 이 이미 알린다
+      #   → min.insync.replicas=1 이라 ISR 이 리더 1개로 줄어도 쓰기가 성공한다(Kafka 가 막아 주지 않음)
+      #   → for 10m: 재기동한 브로커가 따라잡는 시간은 넘긴다
+      # -------------------------------------------
+      - uid: kafka-under-replicated
+        title: "[Kafka] K4 복제 부족 파티션"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                sum(kafka_server_replicamanager_underreplicatedpartitions{job="kafka-jmx"})
+                  and on () (count(up{job="kafka-jmx"} == 1) == 3)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          subsystem: kafka
+        annotations:
+          summary: "브로커 3대가 다 응답하는데 복제가 부족한 파티션이 있음"
+          description: "팔로워가 리더를 못 따라오고 있다(디스크 / 네트워크). 이 상태에서 리더가 죽으면 파티션이 멈춘다(K3). 대시보드의 '브로커별 복제 부족'과 'ISR 줄어듦 / 늘어남'을 확인한다."
+
+      # -------------------------------------------
+      # K5. Kafka 노드 디스크 85% 넘음 (warning)
+      #   local PV 는 PV 크기(10Gi)를 지키지 않는다 → 실제 한도 = 노드 루트 디스크(/)
+      #   → 같은 디스크를 ES / HDFS / RustFS 도 쓴다(s1 / s2 는 PostgreSQL P3 와 같이 울린다)
+      #   → for 10m: 디스크는 천천히 차고, 잠깐 튀는 임시 파일은 넘긴다
+      # -------------------------------------------
+      - uid: kafka-disk-usage-high
+        title: "[Kafka] K5 노드 디스크 85% 넘음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                100 * max by (node) (
+                  1 - node_filesystem_avail_bytes{job="alloy-node", mountpoint="/"}
+                    / node_filesystem_size_bytes{job="alloy-node", mountpoint="/"}
+                )
+                  and on (node) group by (node) (up{job="kafka-jmx"})
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [85] }
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          subsystem: kafka
+        annotations:
+          summary: "{{ $labels.node }} 노드의 디스크 사용량이 85% 초과"
+          description: "디스크가 가득 차면 Kafka 브로커가 멈춘다. 같은 디스크를 ES / HDFS / RustFS 도 쓰니 어느 컴포넌트가 늘었는지 먼저 확인한다. Kafka 가 늘었다면 토픽 보존 기간(기본 7일)을 확인한다."
+
+      # -------------------------------------------
+      # K6. Schema Registry 없음 (warning)
+      #   SR 은 Kafka 그룹 schema-registry 의 멤버 → kafka-exporter 가 멤버 수를 낸다
+      #   → kafka-exporter 가 죽어도 울린다(둘 중 무엇인지 파드로 확인)
+      #   → for 5m: exporter 가 수집 1회에서 그룹 줄을 빠뜨리는 경우가 있다(11-08 15:00)
+      # -------------------------------------------
+      - uid: kafka-schema-registry-down
+        title: "[Kafka] K6 Schema Registry 없음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 1 - (count(kafka_consumergroup_members{job="kafka-exporter", consumergroup="schema-registry"} > 0) or vector(0))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 식이 항상 값을 낸다 → 값이 없으면 식이 깨진 것
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          subsystem: kafka
+        annotations:
+          summary: "Schema Registry가 Kafka 그룹에 없음"
+          description: "Avro 를 쓰는 프로듀서와 컨슈머(kafka_hook / data_quality / lineage)가 메시지를 보내거나 읽지 못한다. schema-registry 파드를 확인한다. kafka-exporter 가 죽어도 같은 알림이 나오니 kafka-exporter 파드도 같이 본다."
+
+      # -------------------------------------------
+      # L1. 컨슈머가 30분 안에 못 따라잡음 (warning)
+      #   값 = 따라잡는 데 걸리는 초 = lag ÷ 최근 5분 처리 속도
+      #   → 멈춤(속도 0) = +Inf / 느림 = 큰 값 / 한가함(lag 0) = 계산 안 함
+      #   → 커밋한 그룹은 이름과 상관없이 전부 본다(커밋하고 끝나는 일회성 dlq-replay-* 만 뺀다)
+      #   → for 10m: 쉬던 컨슈머가 몰린 배치를 처음 읽을 때 속도가 낮게 잡히는 것은 넘긴다
+      # -------------------------------------------
+      - uid: kafka-consumer-behind
+        title: "[Kafka] L1 컨슈머가 30분 안에 못 따라잡음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                (sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{job="kafka-exporter", consumergroup!~"dlq-replay-.+"}) > 0)
+                  / sum by (consumergroup, topic) (rate(kafka_consumergroup_current_offset_sum{job="kafka-exporter", consumergroup!~"dlq-replay-.+"}[5m]))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [1800] }
+        # 컨슈머가 없으면(305~308 배포 전) 값이 없다 → 정상
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          subsystem: kafka
+        annotations:
+          summary: "{{ $labels.consumergroup }} 그룹이 {{ $labels.topic }} 토픽을 30분 안에 못 따라잡음"
+          description: "커밋이 멈췄거나(값이 무한대) 처리가 들어오는 속도보다 느리다. 그 컨슈머 파드의 상태와 로그(저장소 연결 / 처리 오류)를 확인하고, 처리는 되는데 느리면 replicas 를 늘린다. 다 쓴 일회성 그룹이면 kafka-consumer-groups.sh --delete --group 으로 지운다."
+
+      # -------------------------------------------
+      # L2. 처리 실패 DLQ 에 메시지가 들어옴 (warning)
+      #   dlq 로 시작하는 토픽 전부(dlq.raw 는 입력 품질이라 L3 로 따로)
+      #   → 1시간 창 → 한 건이면 1시간 뒤 해제 / 계속 들어오면 계속 울림
+      # -------------------------------------------
+      - uid: kafka-dlq-incoming
+        title: "[Kafka] L2 처리 실패 DLQ 유입"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: sum by (topic) (increase(kafka_topic_partition_current_offset{job="kafka-exporter", topic=~"dlq.+", topic!="dlq.raw"}[1h]))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        # 1건이어도 바로 알린다(창이 1시간이라 이미 충분히 묶인다)
+        for: 0s
+        labels:
+          severity: warning
+          subsystem: kafka
+        annotations:
+          summary: "{{ $labels.topic }} 에 처리 실패 메시지가 들어옴 (최근 1시간)"
+          description: "매핑 / 저장 / lineage 처리에 실패한 메시지다. 메시지 헤더의 reason / origin_topic 으로 원인과 원래 토픽을 확인하고, 고친 뒤 dlq_replay 로 다시 넣는다. 대시보드의 'DLQ 유입(1시간)'과 'DLQ 쌓인 메시지' 참고."
+
+      # -------------------------------------------
+      # L3. 입력 불량 비율 5% 넘음 (warning)
+      #   최근 1시간 dlq.raw(품질 위반 / 깨진 줄) ÷ raw.* 유입
+      #   → dlq.raw 는 원천 데이터 문제라 평소에도 조금씩 들어올 수 있다 → 건수가 아니라 비율로
+      #   → 불량 10건 미만이면 계산 안 함 / 입력 0 인데 불량만 있으면 +Inf(TCP 의 깨진 줄은 raw 를 거치지 않는다)
+      # -------------------------------------------
+      - uid: kafka-input-reject-ratio
+        title: "[Kafka] L3 입력 불량 비율 5% 넘음"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                (sum(increase(kafka_topic_partition_current_offset{job="kafka-exporter", topic="dlq.raw"}[1h])) >= 10)
+                  / sum(increase(kafka_topic_partition_current_offset{job="kafka-exporter", topic=~"raw[.].+"}[1h]))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.05] }
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          subsystem: kafka
+        annotations:
+          summary: "최근 1시간 입력의 5% 넘게 dlq.raw 로 격리됨"
+          description: "원천 데이터가 품질 규칙을 어기거나 줄 형식이 깨졌다(원천 형식 변경 / 장비 이상). dlq.raw 메시지 헤더의 reason / origin_topic 으로 어느 원천 토픽인지 확인한다."
