@@ -1,9 +1,9 @@
-# 🐘 `PostgreSQL` · `CNPG` 모니터링
+# 🐘 `PostgreSQL` / `CNPG` 모니터링
 
 > **`CNPG` 로 운영하는 `PostgreSQL` 의 쓰기 가능 여부, 복제(HA) 상태 및 앱 접속 경로를 관측하여 ↷  
-> "DB 장애를 앱보다 먼저 알고 원인을 좁힙니다."**
+> "시스템의 가용성과 장애 원인을 파악" 합니다.**
 
-- 기준: `CloudNativePG` `1.30.0` (차트 `0.29.0`) / `PostgreSQL` `16.15` / 인스턴스 2 (primary + replica) / 소스 + `dev` 클러스터 실측
+- 기준: `CloudNativePG` `1.30.0` (차트 `0.29.0`) / `PostgreSQL` `16.15` / 인스턴스 2 (`primary` + `replica`) / 소스 + `dev` 클러스터 실측
 - 검증일: `2026-11-10`
 
 ---
@@ -13,7 +13,7 @@
 > **클러스터 안의 앱(`Airflow` / 수집기 / `Spark` `Iceberg` 카탈로그)은 모두 `data-layer-postgres-rw` 로,  
 > 클러스터 밖은 `MetalLB` VIP `192.168.0.241` 로 `PostgreSQL` 에 접속합니다.**
 
-- 두 `Service` 모두 primary 파드로만 보내고, primary 가 죽으면 `CNPG` 오퍼레이터가 replica 를 승격(failover)합니다.
+- 두 `Service` 모두 `primary` 파드로만 보내고, `primary` 가 죽으면 `CNPG` 오퍼레이터가 `replica` 를 승격(`failover`)합니다.
 
 ```text
 클러스터 안 앱                         클러스터 밖
@@ -32,7 +32,7 @@
 | 구분 | 관측 목적 |
 |---|---|
 | **상태 관측** | primary / replica / 오퍼레이터가 정상 동작하는지 확인 |
-| **동작 관측** | switchover · failover 로 primary 가 바뀌는 과정과 `Service` 가 새 primary 를 따라가는지 추적 |
+| **동작 관측** | switchover / failover 로 primary 가 바뀌는 과정과 `Service` 가 새 `primary` 를 따라가는지 추적 |
 | **장애 관측** | 쓰기 불가, 복제 끊김, 디스크 / 접속 수 포화 감지 |
 
 ---
@@ -59,7 +59,7 @@ Alloy ────────────────────┘   노드 �
 ```
 
 - 수집 잡은 3개입니다 → `postgres`(인스턴스 메트릭) / `cnpg-operator` / `postgres-svc`(`Service` 엔드포인트)
-  - 모두 `Kubernetes Service Discovery` 로 자동 탐색하므로 파드가 바뀌어도 수집 설정을 고칠 필요가 없습니다.
+  - **모두 `Kubernetes Service Discovery` 로 자동 탐색하므로 파드가 바뀌어도 수집 설정을 고칠 필요가 없습니다.**
 - `CNPG` 차트의 `PodMonitor` / 대시보드는 끄고, `302-monitoring` 의 `Prometheus` 가 직접 수집합니다.
 - 알림 규칙 / 대시보드는 파일로 `Grafana` 이미지에 포함하여 코드로 관리합니다.
 
@@ -70,9 +70,9 @@ Alloy ────────────────────┘   노드 �
 | 대상 | 장애 발생 시 영향 | 주요 메트릭 (`cnpg_` 생략) |
 |---|---|---|
 | **Primary** | 쓰기 불가 (앱 데이터 저장 실패) | `pg_replication_in_recovery` (0 = primary), `collector_up` |
-| **Replica / 복제** | 장애 때 넘겨받을 replica 가 없고, primary 에 WAL 이 쌓임 | `pg_replication_slots_active` (HA 슬롯), `pg_stat_replication_replay_diff_bytes` |
-| **접속 경로 (Service)** | primary 가 살아 있어도 앱이 못 붙거나, replica 로 붙어 쓰기 실패 | `up{job="postgres-svc"}` (`Service` → 파드) |
-| **CNPG 오퍼레이터** | DB 는 돌지만 자동 failover / 복구 / 설정 변경 불가 | `up{job="cnpg-operator"}` |
+| **Replica / 복제** | 장애 때 넘겨받을 `replica` 가 없고, `primary` 에 `WAL` 이 쌓임 | `pg_replication_slots_active` (HA 슬롯), `pg_stat_replication_replay_diff_bytes` |
+| **접속 경로 (Service)** | `primary` 가 살아 있어도 앱이 못 붙거나, `replica` 로 붙어 쓰기 실패 | `up{job="postgres-svc"}` (`Service` → 파드) |
+| **CNPG 오퍼레이터** | `DB` 는 돌지만 자동 `failover` / 복구 / 설정 변경 불가 | `up{job="cnpg-operator"}` |
 | **디스크** | 꽉 차면 `PostgreSQL` 정지 | `node_filesystem_avail_bytes{mountpoint="/"}` (Alloy) |
 | **접속 수** | `max_connections`(200)을 다 쓰면 새 접속 실패 | `backends_total`, `pg_settings_setting{name="max_connections"}` |
 
@@ -93,7 +93,7 @@ Alloy ────────────────────┘   노드 �
 
 ## 4️⃣ `Service` 엔드포인트 관측
 
-> `Service` 는 셀렉터(`cnpg.io/instanceRole=primary`) + Ready 여부로 파드를 고르는 규칙입니다.  
+> `Service` 는 셀렉터(`cnpg.io/instanceRole=primary`) + `Ready` 여부로 파드를 고르는 규칙입니다.  
 > 그래서 "떠 있는지" 보다 **"지금 어느 파드로 보내는지"** 를 봅니다.
 
 ```text
