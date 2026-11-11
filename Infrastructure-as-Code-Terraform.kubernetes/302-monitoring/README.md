@@ -19,6 +19,8 @@
 - 102-ingress — LAN 노드 라벨 `data-layer.io/lan`(metallb 수집 잡이 `lan` 라벨로 붙인다 → 알림 A3 와 MetalLB 대시보드가 쓴다).
 - 103-cnpg + 303-postgres — Service 이름 `data-layer-postgres-{metrics,rw,external}`(postgres · postgres-svc 수집 잡의 정규식 → 알림 P1~P6 와 PostgreSQL 대시보드가 쓴다).
   없어도 Prometheus·Grafana 는 뜨지만 대상이 0 이라 P1(primary 없음)·P6(엔드포인트 없음)·P4(오퍼레이터 없음)가 울린다.
+- 301-kafka — 브로커 파드 라벨 `app=kafka` + 포트 이름 `metrics`(kafka-jmx 수집 잡) · Service `kafka-exporter` 의 `metrics` 포트(kafka-exporter 수집 잡) → 알림 K1~K6 · L1~L3 와 Kafka 대시보드가 쓴다.
+  없어도 Prometheus·Grafana 는 뜨지만 대상이 0 이라 K1(브로커 3대 빠짐)·K2(Active 컨트롤러 없음)·K6(Schema Registry 없음)이 울린다.
 - 104-argocd + `argocd/monitoring.yaml` 등록.
 
 ## 설계
@@ -69,6 +71,7 @@ Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이�
 |---|---|
 | `metallb.yaml` | 101-metallb 규칙 6개(폴더 `MetalLB`, 1분 평가) — 식(A)은 값만 내고 threshold(C)가 판정한다 |
 | `postgres.yaml` | 103-cnpg + 303-postgres 규칙 6개(폴더 `PostgreSQL`, 1분 평가) — 제목 앞 `P1`~`P6` 는 설명끼리 서로 가리키는 번호 |
+| `kafka.yaml` | 301-kafka 규칙 9개(폴더 `Kafka`, 1분 평가) — K1~K6 클러스터 상태 / L1~L3 데이터 흐름(305~308 배포 전엔 값이 없어 조용하다) |
 | `contactpoints.yaml` | 연락처 `discord` = **webhook + `payload.template`**(Discord JSON 을 직접 만든다), 해제 알림도 보낸다 |
 | `policies.yaml` | 모든 알림 → `discord`. 30초 모아 보내고, 묶음에 새 알림이 더해지면 5분 간격, 계속 울리면 6시간마다 다시 |
 
@@ -86,6 +89,15 @@ Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이�
 | P4 오퍼레이터 없음 | CNPG 오퍼레이터 up 0 → failover·복구가 멈추고 웹훅(failurePolicy=Fail) 때문에 Cluster 변경이 거부된다 | 5m | warning |
 | P5 접속 수 80% 넘음 | 인스턴스별 접속 수 / `max_connections`(200) | 5m | warning |
 | P6 rw Service 가 primary 를 안 가리킴 | `-rw` 의 Ready 엔드포인트가 primary 1개가 아님(엔드포인트 없음 / replica) — `postgres-svc` 잡이 멈춰도 울린다 | 5m | critical |
+| K1 브로커 빠짐 | JMX 가 응답하는 브로커가 3대보다 적음(파드가 SD 에서 사라져도 센다) — 노드 고정이라 다른 노드로 옮겨 가지 않는다 | 2m | warning |
+| K2 Active 컨트롤러가 1개가 아님 | `activecontrollercount` 합 ≠ 1 → 쿼럼을 잃으면(3대 중 2대 이상 빠짐) 리더 선출·토픽 생성·브로커 등록이 멈춘다 | 2m | critical |
+| K3 리더 없는 파티션 | `offlinepartitionscount` > 0 → 그 파티션 읽기·쓰기 실패 | 2m | critical |
+| K4 복제 부족 파티션 | 브로커 3대가 다 응답하는데 URP > 0 — `min.insync.replicas=1` 이라 Kafka 가 쓰기를 막지 않는다(브로커가 빠져 생긴 URP 는 K1 몫) | 10m | warning |
+| K5 노드 디스크 85% 넘음 | Kafka 브로커가 있는 노드의 루트 디스크(`/`) — local PV 는 10Gi 를 지키지 않는다(s1·s2 는 P3 와 같이 울린다) | 10m | warning |
+| K6 Schema Registry 없음 | Kafka 그룹 `schema-registry` 의 멤버 0 — kafka-exporter 가 죽어도 울린다 | 5m | warning |
+| L1 컨슈머가 30분 안에 못 따라잡음 | lag ÷ 최근 5분 처리 속도 > 1800초(커밋이 멈추면 `+Inf`) — 커밋한 그룹 전부, `dlq-replay-*` 만 제외 | 10m | warning |
+| L2 처리 실패 DLQ 유입 | `dlq*`(dlq.raw 제외)에 최근 1시간 메시지 > 0 — 1시간 창이라 마지막 메시지 1시간 뒤 해제 | 0s | warning |
+| L3 입력 불량 비율 5% 넘음 | 최근 1시간 `dlq.raw` ÷ `raw.*` > 5%(불량 10건 미만이면 계산 안 함) | 0s | warning |
 
 웹훅 URL 이 들어오는 길:
 
@@ -111,6 +123,15 @@ CI/CD 알림과 같은 Discord 채널 → 웹훅 이름 "Grafana 짱짱이"가 �
   (라벨 변경은 무시, resync 꺼짐) switchover 뒤 `role` 이 늦게 바뀐다. P3 의 `mountpoint="/"` 는 local-path 경로가 노드 루트 디스크라서다.
 - **규칙 uid 는 파일끼리도 겹치면 안 된다** — 같은 uid 면 Grafana 12.0.2 가 에러 없이 앞 규칙을 폴더·그룹까지 덮어쓴다(파일 이름 순으로 읽는다).
   새 파일을 metallb.yaml 복사로 시작했다면 uid 6개를 꼭 바꾼다.
+- **Kafka 규칙의 `3` 은 브로커 수**(values.common.yaml `global.kafka.brokers` 개수) → 브로커를 늘리면 K1·K4 도 같이 바꾼다.
+  컨트롤러 메트릭은 `activecontrollercount` 만 Active 1대가 1 을 내고, `offline`·`fenced`·`activebroker` 수는 3대가 같은 값을 각자 낸다 → max 로 본다(kafka-green.sh 는 합하지만 0 과 비교해 무관).
+- **L 규칙은 이름 규칙에 기댄다** — 컨슈머 그룹 전부(커밋하고 끝나는 dlq_replay 의 `dlq-replay-*` 만 제외) / DLQ = `dlq` 로 시작 / 원천 = `raw.` 로 시작
+  → 305~308 이 올라와 그룹·토픽이 생기면 규칙을 고치지 않아도 감시가 시작된다. `dlq.raw` 는 원천 품질 위반이라 건수가 아니라 비율(L3)로 본다.
+  kafka-exporter v1.7.0 은 커밋이 없는 파티션의 lag 을 -1 로 내서(kafka_exporter.go 634~636) 합은 `lag_sum`(−1 제외)으로 본다.
+  L1 은 커밋이 멈추면 `+Inf` 다 — Grafana 12.0.2 는 이 값으로도 판정·전송한다(`__values__` 주석만 빠진다, compat.go 41~46).
+  트랜잭션 프로듀서가 없어(idempotence 만) 따라잡으면 lag 이 정확히 0 이다 → 트랜잭션을 켜면 커밋 마커 때문에 lag 1 이 남아 L1 이 계속 울리니 최소 건수를 둔다.
+  `--group` 을 주고 디버깅한 그룹은 오프셋 보존(기본 7일) 동안 lag 이 쌓여 L1 이 울린다 → 다 쓰면 `kafka-consumer-groups.sh --delete --group <이름>`
+  (`--group` 없는 기본 console-consumer 는 auto commit 을 끄고 시작해 lag 이 생기지 않는다).
 
 ```bash
 # 프로비저닝 확인 → starting … → finished … (Failed 가 없어야 한다)
@@ -169,6 +190,40 @@ P2 replica 가 붙어 있지 않음 (replica -1 펜싱 — primary 를 펜싱하
 
 P1·P3·P5·P6 은 dev 에서 일으키면 쓰기가 멈추거나 디스크를 채워야 해서 식 값만 확인했다
 (P6 는 엔드포인트 없음 / replica 를 가리킴 / 둘 다를 기존 시계열로 흉내 내 1 / 1 / 2).
+
+시험 기록(2026-11-11, **KST**) — 데이터를 망가뜨리지 않고 일으킬 수 있는 L2·K6·L1·K1. 상태는 Grafana rules API(`/api/prometheus/grafana/api/v1/rules`, 익명으로 읽힌다)와
+`/metrics` 의 `grafana_alerting_notifications_total{integration="webhook"}`(전송 수)로 봤다. Discord 전송 8번, 실패 0.
+`grafana_alerting_alerts_received_total` 은 울리고 있는 알림을 1분마다 다시 넘겨 계속 늘어나므로 전송 수로 쓰면 안 된다:
+
+```text
+L2 처리 실패 DLQ 유입 (시험 토픽 dlq-alert-test2 — 진짜 DLQ 는 dlq_replay 대상이라 쓰지 않는다)
+  00:31:58  1건 (exporter 가 이 토픽을 0 으로 2번 수집한 뒤 → 첫 수집부터 1 이면 증가가 안 보인다)
+  00:33:43  Firing (for 0s) → 00:34:13 Discord FIRING
+  00:42:17  토픽 삭제 (해제는 1시간 창이 지나야 한다)
+  01:32:46  Normal → 01:34:16 Discord RESOLVED
+K6 Schema Registry 없음
+  00:30:27  kubectl -n data-layer scale deploy schema-registry --replicas=0
+  00:31:42  Pending → 00:36:43 Firing (for 5m)
+  00:37:13  Discord FIRING → replicas 1                              ← 줄이고 6분 46초 뒤
+  00:38:46  Normal → 00:42:16 Discord RESOLVED (묶음 간격 5분 눈금)
+L1 컨슈머가 30분 안에 못 따라잡음 (시험 토픽 test.alert-lag2 + 그룹 alert-test2)
+  00:30:26  kafka-console-consumer.sh --group alert-test2 --max-messages 1 → 닫을 때 커밋
+  00:42:18  1건 더 넣고 방치 → 00:43:03 식 = +Inf (커밋이 멈춤)
+  00:53:34  Firing (for 10m) → 00:54:04 Discord FIRING
+  00:54:05  kafka-consumer-groups.sh --delete --group alert-test2 → 00:55:35 Normal
+  00:59:05  Discord RESOLVED
+K1 브로커 빠짐
+  00:59:06  kubectl -n data-layer scale sts kafka --replicas=2 → 00:59:09 kafka-2 정상 종료
+  01:01:39  Pending (사라진 수집 대상의 시계열이 약 2주기 남는다) → 01:03:40 Firing (for 2m)
+  01:04:10  Discord FIRING → replicas 3 → 01:04:30 kafka-2 Ready · Normal
+  01:09:00  Discord RESOLVED
+그동안 K2·K3 은 그대로(Active 컨트롤러 kafka-0). K4 는 00:59:39 · 01:04:45 에 1분씩 Pending → for 10m 이 막았다
+(빠질 때는 사라진 kafka-2 의 up 이 1주기 남고, 돌아올 때는 따라잡는 중 URP 39 가 한 번 찍힌다).
+끝 상태 = 브로커 3/3 · URP 0 · Fenced 0 · 리더 32/33/34 · Schema Registry 1/1 · 시험 토픽·그룹 없음 · Argo kafka Synced
+```
+
+K2·K3·K4·K5 는 dev 에서 일으키면 쿼럼을 잃거나 디스크를 채워야 해서 식 값만 확인했다.
+L3 는 진짜 `dlq.raw` 에 넣으면 dlq_replay 대상이 되므로 가짜 값으로만 확인했다(불량 12 / 입력 100 → 0.12, 불량 5 → 계산 안 함, 입력 0 → +Inf).
 
 ## 배포 = MR → merge → CD
 
@@ -262,6 +317,7 @@ ap 의 Alloy 만 `inotify_init: too many open files` 로 CrashLoopBackOff 였다
   postgres-svc 잡은 `role: endpointslice` 로 303 의 `-rw`·`-external` Service 의 Ready 엔드포인트만 골라 그 파드의 9187 을 긁고 샘플은 전부 버린다
   → `up{service, pod}` 만 남아 'Service 가 지금 이 파드로 보낸다' 가 된다(알림 P6 · 대시보드 'Service → 파드'). EndpointSlice 는 Service 쪽에서 갱신돼 파드 라벨 지연이 없다.
   kafka-jmx 잡은 파드 라벨 `app=kafka` + 포트 이름 `metrics` 로 301-kafka 브로커 파드(:9404)를 발견한다 — static 타깃도, 복사본 값도 없다(instance = 파드 이름 kafka-N).
+  JMX 규칙(301 `files/jmx-exporter.yaml`)은 `type=…,name=*` 만 잡아 BrokerTopicMetrics 에 topic 라벨이 없다 → 토픽별 값(유입·DLQ·lag)은 kafka-exporter 로 본다.
   metallb 잡은 `metallb-system` 의 포트 이름 `metricshttps`(9120)를 HTTPS + SA 토큰으로 긁는다(controller 1 + 노드마다 speaker). `attach_metadata.node` 로
   102 의 LAN 노드 라벨(`data-layer.io/lan`)을 `lan` 라벨로 붙인다 → VIP 를 받을 수 있는 노드의 speaker 만 `lan="true"`.
 - `values.schema.json` 이 필수 키·형식(호스트명 밑줄 금지, 태그 12자리 해시 등)을 렌더 시점에 강제한다.
@@ -287,7 +343,7 @@ done
 
 2026-10-27 기준 수집 대상은 alloy-node 3 · alloy-cadvisor 3 · kafka-jmx 3 · kafka-exporter 1 · cnpg-operator 1 = 11개 모두 up 이다
 (postgres 잡은 303 이 아직 설치되지 않아 대상이 0개). 2026-10-28 303 설치 뒤로는 postgres 2개(primary·replica)가 더해져 13개다. 2026-11-07 metallb 잡(controller 1 + speaker 3)이 더해져 17개다.
-2026-11-10 postgres-svc 잡(`-rw` 1 + `-external` 1 — 둘 다 primary)이 더해져 19개다.
+2026-11-10 postgres-svc 잡(`-rw` 1 + `-external` 1 — 둘 다 primary)이 더해져 19개다. 2026-11-11 Kafka 대시보드·알림은 기존 kafka-jmx · kafka-exporter 잡을 그대로 써서 19개 그대로다.
 
 ## 주의
 

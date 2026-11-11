@@ -129,6 +129,11 @@ hostNetwork 브로커에 Service 를 붙여도 **아무도 그 주소를 쓰지 
   이름 `metrics` 로 긁는다.
 - `imageTags` 키 · Harbor 이미지 이름 · `data_pipeline/data_layer_kafka*` 디렉토리 → `.gitlab/ci/kafka.yml` 의 이미지 표
   `.kafka:images` 와 `.gitlab/rules.yml` 의 `changes-kafka`.
+- 브로커 수(`global.kafka.brokers` 개수 3) → Grafana 알림 `kafka.yaml` K1(`3 - count(up)`) · K4(`count(up) == 3`) 의 `3`. 브로커를 늘리면 같이 바꾼다.
+- `files/jmx-exporter.yaml` 의 MBean·메트릭 이름 → 알림 K1~K4 · 대시보드 `kafka.json` · CD 의 `kafka-green.sh` 가 그 이름을 쓴다.
+  `type=…,name=*` 만 잡아 BrokerTopicMetrics 에 topic 라벨이 없다 → 토픽별 값은 kafka-exporter 로 본다(규칙을 바꾸면 브로커 3대가 롤링된다).
+- 토픽 이름 규칙(원천 `raw.*` / DLQ `dlq*` — `topics` 와 values.common 의 `*_DLQ_TOPIC`)과 일회성 그룹 `dlq-replay-*`(dlq_replay) → 알림 L1~L3 가
+  이름으로 고른다. 규칙을 지키면 새 토픽·그룹은 알림을 고치지 않아도 감시되고, 어기면 조용히 빠진다.
 
 ### 규칙 예외 (문서화된 의도)
 
@@ -209,6 +214,9 @@ kubectl -n data-layer rollout status deploy/schema-registry deploy/kafka-ui depl
 CI_PROJECT_DIR=$PWD KAFKA_GREEN_RETRIES=1 sh .gitlab/scripts/kafka-green.sh                                                         # CD 와 같은 green
 ss -lnt | grep -E ':(909[2-4]|9404)$'                      # 노드에서 — 브로커가 점유 중
 ```
+
+떠 있는 동안의 감시는 302 가 한다 — 대시보드 `Kafka · KRaft 모니터링`(uid `data-layer-kafka`) + 알림 K1~K6 · L1~L3(폴더 `Kafka` → Discord).
+무엇을 왜 보는지와 알림 시험 기록은 `docs/monitoring/kafka.md`(저장소 루트), 규칙 표는 302 README '알림'.
 
 ## 외부 접속
 

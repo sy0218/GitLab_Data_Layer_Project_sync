@@ -1397,7 +1397,7 @@ kubectl -n data-layer get pod -l app=neo4j -o wide -w
 - `Prometheus/Grafana` 는 `values.yaml` 의 `nodeNames(nodeAffinity)`로 배치 노드를 고정 (`Alloy` 는 `DaemonSet` 이라 대상이 아님)
 - **설정 `ConfigMap` 3종(`alloy-config`/`prometheus-config`/`grafana-datasource`)을 이 차트가 소유 → 파드의 `checksum` 어노테이션이 해시를 들고 있어 merge 후 Argo sync 만으로 롤아웃**
 - **대시보드 JSON · 알림 설정(규칙 / 연락처 / 정책)은 Grafana 이미지에 굽는다** → 알림은 Discord(웹훅 URL = 300 공유 Secret `DISCORD_WEBHOOK_URL`, 연락처는 webhook + Discord JSON 페이로드) (→ `302-monitoring/README.md` '알림')
-  - 컴포넌트별 대시보드 + 알림 규칙: MetalLB(A1~A6) · PostgreSQL / CNPG(P1~P6) → 정리 문서 `docs/monitoring/<컴포넌트>.md`(저장소 루트)
+  - 컴포넌트별 대시보드 + 알림 규칙: MetalLB(A1~A6) · PostgreSQL / CNPG(P1~P6) · Kafka(K1~K6 · L1~L3) → 정리 문서 `docs/monitoring/<컴포넌트>.md`(저장소 루트)
 
 ```bash
 # =====================================================
@@ -1493,7 +1493,7 @@ kubectl -n data-layer get cm grafana-datasource \
 
 → http://prometheus.data-layer.svc.cluster.local:9090
 
-# 대시보드 2종(MetalLB · PostgreSQL) + 알림 규칙 12개(MetalLB 6 · PostgreSQL 6)는 이미지에 구워져 자동 프로비저닝
+# 대시보드 3종(MetalLB · PostgreSQL · Kafka) + 알림 규칙 21개(MetalLB 6 · PostgreSQL 6 · Kafka 9)는 이미지에 구워져 자동 프로비저닝
 # http://data-layer-grafana  (화면에서 고친 대시보드는 그 JSON 파일이 바뀌는 배포 때 파일 내용으로 덮인다 → 남길 변경은 export 해 파일로)
 
 # [주의] Argo 앱을 지워도 PVC 는 남는다(Delete=false) → kubectl delete pvc 는 대시보드·메트릭 삭제
