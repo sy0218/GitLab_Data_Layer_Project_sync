@@ -1,0 +1,82 @@
+# ==============================================
+# [StatsD Exporter]
+#   - StatsD Exporter: Airflow 메트릭 수신 및 Prometheus 노출
+#   - Airflow → UDP 전송 / Prometheus → HTTP 스크랩
+#   → 단일 Replica로 메트릭 수집 상태를 중앙 관리
+# ===============================================
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: statsd-exporter
+  namespace: {{ .Values.global.namespace }}
+  annotations:
+    # 모니터링 구성 마지막 단계
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    app: statsd-exporter
+    app.kubernetes.io/name: statsd-exporter
+    app.kubernetes.io/part-of: data-layer
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: statsd-exporter
+
+  template:
+    metadata:
+      labels:
+        app: statsd-exporter
+        app.kubernetes.io/name: statsd-exporter
+        app.kubernetes.io/part-of: data-layer
+
+    spec:
+      # Service 환경변수 자동 주입 비활성화
+      enableServiceLinks: false
+
+      containers:
+        - name: statsd-exporter
+          image: {{ .Values.global.harborRegistry }}/data-layer/statsd-exporter:{{ .Values.imageTags.statsdExporter }}
+          imagePullPolicy: IfNotPresent
+
+          # 기본 ENTRYPOINT를 사용하고 실행 인자만 전달
+          args:
+            # Airflow StatsD 메트릭 수신 (UDP)
+            - --statsd.listen-udp=:{{ .Values.global.statsd.port }}
+            # StatsD TCP 수신 비활성화
+            - --statsd.listen-tcp=
+            # Prometheus 메트릭 노출 (HTTP)
+            - --web.listen-address=:{{ .Values.statsdExporter.port }}
+
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.statsdExporter.port }}
+              protocol: TCP
+
+            - name: statsd
+              containerPort: {{ .Values.global.statsd.port }}
+              protocol: UDP
+
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "32Mi"
+
+          # 준비 상태 확인
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: metrics
+            periodSeconds: 10
+            failureThreshold: 3
+
+          # 프로세스 정상 동작 확인
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: metrics
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            failureThreshold: 3

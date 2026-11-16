@@ -145,6 +145,12 @@ global:
     # Prometheus 공통 스크랩 주기
     scrapeInterval: "60s"
 
+  # StatsD Exporter: Airflow 메트릭 전송 대상
+  # Service 변경 시 Airflow도 재시작 필요 (시작 시 주소 확인)
+  statsd:
+    host: "statsd-exporter.data-layer.svc.cluster.local"
+    port: 9125
+
 
   # ---------------------------------------------------
   # PostgreSQL

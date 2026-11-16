@@ -14,14 +14,16 @@
 # → 설정 변경 시 이미지 재빌드 없이 merge 후 Argo sync 로 반영(checksum/config 로 자동 재시작)
 #
 # Scrape 대상:
-# - alloy-node     : 서버 리소스
-# - alloy-cadvisor : 컨테이너 리소스
-# - kafka-exporter : Kafka 토픽 / Offset / Consumer Lag
-# - kafka-jmx      : Kafka Broker JVM / JMX
-# - postgres       : PostgreSQL 인스턴스 메트릭
-# - cnpg-operator  : PostgreSQL 클러스터 생성 및 상태 관리 → cnpg-system 네임스페이스 확인
-# - metallb        : 외부 IP 할당 및 VIP 광고 → metallb-system 네임스페이스 확인
-# - postgres-svc : 애플리케이션이 사용하는 PostgreSQL Service(-rw / -external)에 연결된 Pod
+# - alloy-node      : 서버 리소스
+# - alloy-cadvisor  : 컨테이너 리소스
+# - kafka-exporter  : Kafka 토픽 / Offset / Consumer Lag
+# - kafka-jmx       : Kafka Broker JVM / JMX
+# - postgres        : PostgreSQL 인스턴스 메트릭
+# - cnpg-operator   : PostgreSQL 클러스터 생성 및 상태 관리 → cnpg-system 네임스페이스 확인
+# - metallb         : 외부 IP 할당 및 VIP 광고 → metallb-system 네임스페이스 확인
+# - postgres-svc    : 애플리케이션이 사용하는 PostgreSQL Service(-rw / -external)에 연결된 Pod
+# - statsd-exporter : Airflow 메트릭 (Airflow 가 StatsD 로 보낸 것을 Prometheus 형식으로)
+# - argocd          : Argo CD 앱 상태(argocd_app_info) → airflow-rsync 동기화 확인 → argocd 네임스페이스 확인
 # =====================================================
 apiVersion: v1
 kind: ConfigMap
@@ -309,3 +311,56 @@ data:
           - source_labels: [__name__]
             regex: .+
             action: drop
+
+
+      # -------------------------------------------------
+      # StatsD Exporter
+      # -------------------------------------------------
+      # Airflow 가 UDP 로 보낸 StatsD 를 Prometheus 형식으로 바꿔 둔 것을 수집한다.
+      # → 메트릭 이름은 airflow_* (Airflow 의 statsd_prefix)
+      - job_name: statsd-exporter
+
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces:
+              names: [{{ .Values.global.namespace }}]
+
+        relabel_configs:
+          # statsd-exporter Service의 metrics 포트만 대상으로 선택한다. (UDP statsd 포트는 제외)
+          - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            regex: statsd-exporter;metrics
+            action: keep
+
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+
+
+      # -------------------------------------------------
+      # Argo CD 앱 상태
+      # -------------------------------------------------
+      # 앱마다 Healthy / Progressing / Degraded 를 argocd_app_info 로 낸다.
+      # → airflow-rsync 는 readiness = 전 노드 동기화 성공 → 동기화가 실패하면 Progressing 이 된다.
+      - job_name: argocd
+
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [argocd]
+
+        relabel_configs:
+          # application-controller 의 metrics 포트(8082)만 선택 → metrics Service 가 없어 파드를 바로 긁는다
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+            regex: argocd-application-controller;metrics
+            action: keep
+
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+
+        metric_relabel_configs:
+          # 앱 상태 하나만 남긴다 (컨트롤러가 내는 나머지 약 700줄은 버린다)
+          - source_labels: [__name__]
+            regex: argocd_app_info
+            action: keep

@@ -66,11 +66,13 @@ data:
       enabled_metrics = ["cpu", "memory", "diskIO", "network"]
 
       // Kubernetes에서 컨테이너를 구분하기 위해 필요한
-      // Pod 이름 / Namespace / Container 이름만 사용한다.
+      // Pod 이름 / Namespace / Container 이름 + Airflow 워커의 dag_id / task_id 만 사용한다.
       store_container_labels       = false
       allowlisted_container_labels = [
         "io.kubernetes.pod.name",
         "io.kubernetes.pod.namespace",
         "io.kubernetes.container.name",
+        "dag_id",
+        "task_id",
       ]
     }

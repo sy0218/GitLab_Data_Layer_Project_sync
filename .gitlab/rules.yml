@@ -53,11 +53,12 @@
     - data_pipeline/data_layer_neo4j/**/*
     - Infrastructure-as-Code-Terraform.kubernetes/301-neo4j/**/*
 
-  # 모니터링 관련 소스 (이미지 3종 + 차트)
+  # 모니터링 관련 소스 (이미지 4종 + 차트)
   monitoring: &changes-monitoring
     - data_pipeline/data_layer_alloy/**/*
     - data_pipeline/data_layer_prometheus/**/*
     - data_pipeline/data_layer_grafana/**/*
+    - data_pipeline/data_layer_statsd_exporter/**/*
     - Infrastructure-as-Code-Terraform.kubernetes/302-monitoring/**/*
 
   # PostgreSQL 관련 소스 (CNPG operand 이미지 + 차트)
