@@ -2,9 +2,9 @@
 # [monitoring]
 #   - Monitoring (Alloy / Prometheus / Grafana)
 #   - CI 항목
-#     → Dockerfile 정적 검사 (이미지 3종)
+#     → Dockerfile 정적 검사 (이미지 4종)
 #     → 차트 정적 검사 (helm lint + template)
-#     → 이미지 빌드 (디렉토리 해시 태그로 Harbor push, 이미지 3종)
+#     → 이미지 빌드 (디렉토리 해시 태그로 Harbor push, 이미지 4종)
 #
 # - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
 # - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
@@ -21,6 +21,7 @@
       imageTags.alloy:alloy:${CI_PROJECT_DIR}/data_pipeline/data_layer_alloy
       imageTags.prometheus:prometheus:${CI_PROJECT_DIR}/data_pipeline/data_layer_prometheus
       imageTags.grafana:grafana:${CI_PROJECT_DIR}/data_pipeline/data_layer_grafana
+      imageTags.statsdExporter:statsd-exporter:${CI_PROJECT_DIR}/data_pipeline/data_layer_statsd_exporter
 
 # ----------------------------------------------------------------
 # 1. GitLab CI 에 필요한 이미지 준비
@@ -35,7 +36,7 @@ Monitoring:setup-cicd-image:
     SETUP_IMAGE_NAME: "gitlab_cicd"
 
 # ----------------------------------------------------------------
-# 2. 정적 검사 = 도커 파일 문법 / 베스트 프랙티스 (이미지 3종)
+# 2. 정적 검사 = 도커 파일 문법 / 베스트 프랙티스 (이미지 4종)
 #   → Dockerfile 정적 검사는 에러 허용 X
 # ----------------------------------------------------------------
 Monitoring:Hadolint:
@@ -48,7 +49,7 @@ Monitoring:Hadolint:
 
 # ----------------------------------------------------------------
 # 3. 정적 검사 = helm 차트 문법 / values.schema.json 렌더
-#   → 이미지 3종 해시를 imageTags.* 로 넣어 렌더 (스키마가 필수로 막는다)
+#   → 이미지 4종 해시를 imageTags.* 로 넣어 렌더 (스키마가 필수로 막는다)
 # ----------------------------------------------------------------
 Monitoring:helm-lint:
   stage: lint
@@ -63,7 +64,7 @@ Monitoring:helm-lint:
     - helm template monitoring ./302-monitoring -f values.common.yaml ${SETS} > /dev/null
 
 # ----------------------------------------------------------------
-# 4. 이미지 빌드 = 이미지 3종을 각 디렉토리 해시 태그로 Harbor push
+# 4. 이미지 빌드 = 이미지 4종을 각 디렉토리 해시 태그로 Harbor push
 #   → 같은 태그가 Harbor 에 있으면 생략 (태그 불변) → 바뀐 이미지만 빌드된다
 #   → merge 후 CD 가 같은 해시로 ArgoCD 에 배포한다
 # ----------------------------------------------------------------
