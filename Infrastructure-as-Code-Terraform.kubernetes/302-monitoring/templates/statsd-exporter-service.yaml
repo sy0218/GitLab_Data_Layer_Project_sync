@@ -1,0 +1,49 @@
+# ===============================================
+# [StatsD Exporter → Service]
+#   - Airflow 가 이 Service 로 StatsD 를 보낸다 (UDP) → global.statsd.host / port
+#   - Prometheus 는 같은 Service 의 metrics 포트로 수집한다 (kafka-exporter 와 같은 방식)
+#     → 외부 공개가 필요 없으므로 "ClusterIP" 사용
+#
+# Airflow    ──UDP──▶ statsd  ─┐
+#                              ├─▶ StatsD Exporter Pod
+# Prometheus ──TCP──▶ metrics ─┘
+# ===============================================
+
+{{- /* host 와 이 Service 주소가 어긋나면 Airflow 가 엉뚱한 곳으로 보낸다 → 렌더 시점에 잡는다 */}}
+{{- $want := printf "statsd-exporter.%s.svc.cluster.local" .Values.global.namespace }}
+{{- if ne .Values.global.statsd.host $want }}
+{{- fail (printf "global.statsd.host(%s)가 302 statsd-exporter Service 주소(%s)와 다르다" .Values.global.statsd.host $want) }}
+{{- end }}
+
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: statsd-exporter
+  namespace: {{ .Values.global.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    app: statsd-exporter
+    app.kubernetes.io/name: statsd-exporter
+    app.kubernetes.io/part-of: data-layer
+
+spec:
+  type: ClusterIP
+
+  selector:
+    # app=statsd-exporter Pod로 트래픽 전달
+    app: statsd-exporter
+
+  ports:
+    # Airflow → StatsD 수신 → protocol 을 빼면 TCP 가 되어 패킷이 조용히 버려진다
+    - name: statsd
+      port: {{ .Values.global.statsd.port }}
+      targetPort: statsd
+      protocol: UDP
+
+    # Prometheus → /metrics 수집
+    - name: metrics
+      port: {{ .Values.statsdExporter.port }}
+      targetPort: metrics
+

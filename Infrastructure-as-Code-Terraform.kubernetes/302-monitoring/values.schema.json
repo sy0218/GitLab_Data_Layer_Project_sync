@@ -9,6 +9,7 @@
     "alloy",
     "prometheus",
     "grafana",
+    "statsdExporter",
     "imageTags"
   ],
   "properties": {
@@ -21,7 +22,8 @@
         "ingressClassName",
         "hosts",
         "alloy",
-        "prometheus"
+        "prometheus",
+        "statsd"
       ],
       "properties": {
         "namespace": {
@@ -91,6 +93,26 @@
               "type": "string",
               "description": "Prometheus duration 형식 (예: 30s, 1m)",
               "pattern": "^[0-9]+(ms|s|m|h|d|w|y)$"
+            }
+          }
+        },
+        "statsd": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "StatsD 수신 주소 → host 는 302 Service statsd-exporter 의 FQDN(statsd-exporter-service.yaml 이 렌더 때 확인), port 는 UDP 수신 포트",
+          "required": [
+            "host",
+            "port"
+          ],
+          "properties": {
+            "host": {
+              "type": "string",
+              "minLength": 1
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
             }
           }
         }
@@ -186,6 +208,21 @@
         }
       }
     },
+    "statsdExporter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "port"
+      ],
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "/metrics 포트 (Prometheus 수집) — StatsD 수신 포트는 global.statsd.port",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
     "imageTags": {
       "type": "object",
       "description": "이미지별 태그 — values.yaml 에 두지 않는다. CD 가 ArgoCD 파라미터(--helm-set-string imageTags.<키>=<해시>)로 각 소스 디렉토리 해시 12자리(.gitlab/scripts/dir-hash.sh)를 넣는다. --set 이 아니라 --set-string 이어야 한다(숫자뿐인 해시가 int 가 되면 string 위반)",
@@ -193,7 +230,8 @@
       "required": [
         "alloy",
         "prometheus",
-        "grafana"
+        "grafana",
+        "statsdExporter"
       ],
       "properties": {
         "alloy": {
@@ -209,6 +247,11 @@
         "grafana": {
           "type": "string",
           "description": "Deployment grafana — data_pipeline/data_layer_grafana 디렉토리 해시(대시보드 JSON 포함)",
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "statsdExporter": {
+          "type": "string",
+          "description": "Deployment statsd-exporter — data_pipeline/data_layer_statsd_exporter 디렉토리 해시",
           "pattern": "^[0-9a-f]{12}$"
         }
       }

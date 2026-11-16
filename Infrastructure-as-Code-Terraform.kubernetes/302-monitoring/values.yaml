@@ -59,6 +59,14 @@ grafana:
   nodeNames: ["s2"]
 
 # ===============================================
+# [StatsD Exporter]
+#   - StatsD 메트릭을 수신하여 Prometheus 형식으로 노출
+# ===============================================
+statsdExporter:
+  # Prometheus 스크랩 포트
+  port: 9102
+
+# ===============================================
 # [이미지 태그]
 # - imageTags는 values에 정의하지 않고 ArgoCD 파라미터로 주입
 #   → imageTags.alloy / imageTags.prometheus / imageTags.grafana (스키마 required)
