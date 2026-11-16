@@ -37,7 +37,8 @@
         "hosts",
         "postgres",
         "secrets",
-        "kafka"
+        "kafka",
+        "statsd"
       ],
       "properties": {
         "namespace": {
@@ -208,6 +209,26 @@
                   "maximum": 65535
                 }
               }
+            }
+          }
+        },
+        "statsd": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "StatsD 메트릭을 보낼 주소 → 302 Service statsd-exporter 의 FQDN / UDP 포트(302 가 렌더 때 Service 주소와 같은지 확인)",
+          "required": [
+            "host",
+            "port"
+          ],
+          "properties": {
+            "host": {
+              "type": "string",
+              "minLength": 1
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
             }
           }
         }
