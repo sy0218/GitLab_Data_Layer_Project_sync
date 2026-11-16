@@ -1,0 +1,203 @@
+# ===============================================
+# [Airflow 알림 규칙 → Grafana 파일 프로비저닝]
+#   - 모든 식은 "값"을 내고, 판정은 아래 threshold(C) 가 한다.
+#   - AF = Airflow 자체(스케줄러 / DAG 파일 / DAG 실행 / 파드) / R = 304-airflow-rsync 코드 동기화
+#   - AF1~AF3 = Airflow → StatsD → 302 statsd-exporter 메트릭 / AF4 와 R1 = Argo CD 의 argocd_app_info(앱 Healthy)
+#   - subsystem 라벨 → 나중에 컴포넌트별로 알림 받을 곳을 나눌 때 쓴다(component 는 쓰지 않는다)
+#   - uid 는 metallb.yaml / postgres.yaml / kafka.yaml 과 겹치면 안 된다 → 같은 uid 면 Grafana 가 에러 없이 앞 규칙을 덮어쓴다
+#   - 제목의 AF1~AF4 / R1 → 대시보드 airflow.json 의 칸 설명과 같은 번호
+# ===============================================
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: airflow
+    folder: Airflow
+    # 수집이 60초라 평가도 1분마다(더 자주 봐도 새 값이 없다)
+    interval: 1m
+    rules:
+
+      # -------------------------------------------
+      # AF1. 스케줄러 멈춤 (critical)
+      #   1 − (heartbeat 가 3분 안에 늘어난 스케줄러 수) → 1 = 멈춤
+      #   → statsd-exporter 가 죽어도 heartbeat 가 안 들어와 1 이 된다(대시보드 '수집' 칸으로 구분)
+      #   → for 2m: liveness 재시작(약 2분)은 넘긴다
+      # -------------------------------------------
+      - uid: airflow-scheduler-stopped
+        title: "[Airflow] AF1 스케줄러 멈춤"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 1 - (count(rate(airflow_scheduler_heartbeat[3m]) > 0) or vector(0))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 식이 항상 값을 내도록 만들었으니, 값이 없으면 식이 깨진 것
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+          subsystem: airflow
+        annotations:
+          summary: "Airflow 스케줄러 heartbeat 가 3분 넘게 멈춤"
+          description: "스케줄러가 멈추면 어떤 DAG 도 새로 돌지 않는다. 대시보드 '수집 (statsd-exporter)' 이 없음이면 수집이 끊긴 것이라 스케줄러는 멀쩡할 수 있다. 수집이 UP 이면 kubectl -n data-layer get pods -l app=airflow-scheduler 와 그 로그를 본다(메타DB 접속 실패가 흔한 원인 → PostgreSQL 알림 P1 / P6 도 확인)."
+
+      # -------------------------------------------
+      # AF2. DAG 파일 import 에러 (warning)
+      #   dag-processor 가 읽지 못한 DAG 파일 수
+      #   → 체크아웃 저장 = 바로 배포라서 문법 오류가 그대로 들어온다
+      #   → for 2m: 저장하는 순간의 반쯤 쓴 파일 / 바로 고친 경우는 넘긴다
+      # -------------------------------------------
+      - uid: airflow-dag-import-errors
+        title: "[Airflow] AF2 DAG 파일 import 에러"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: max(airflow_dag_processing_import_errors)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # statsd-exporter 가 막 다시 떴을 때(dag-processor 가 아직 한 바퀴 안 돎)는 값이 없다 → 조용히
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+          subsystem: airflow
+        annotations:
+          summary: "읽지 못한 DAG 파일이 있음 (import 에러)"
+          description: "에러가 난 파일은 그 DAG 의 변경이 반영되지 않는다(Airflow UI 상단에도 표시). kubectl -n data-layer exec deploy/airflow-scheduler -- airflow dags list-import-errors 로 파일과 에러를 보고 고친다. 저장 = 배포라 고쳐서 저장하면 30초 안에 다시 읽힌다. 대시보드 📄 'import 에러 / DAG 개수' 참고."
+
+      # -------------------------------------------
+      # AF3. DAG 실행 실패 (warning, DAG 마다)
+      #   최근 1시간 안에 실패로 끝난 실행이 있는 DAG
+      #   → 태스크 실패 수(ti_failures)가 아니라 DAG 실행 결과로 본다
+      #     (Airflow 3.1.5 의 ti_failures 는 워커 파드가 죽는 등 비정상 종료만 센다 → 평범한 태스크 예외를 놓친다)
+      #   → unless offset 1h: 재시작 뒤 첫 실패는 시계열이 1 로 새로 생겨 increase 가 0 으로 보므로 따로 센다
+      #   → 1시간 창이라 한 번 울리고 1시간 뒤 해제된다(Kafka L2 와 같은 방식)
+      # -------------------------------------------
+      - uid: airflow-dagrun-failed
+        title: "[Airflow] AF3 DAG 실행 실패"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: (sum by (dag_id) (increase(airflow_dagrun_duration_failed_count[1h])) > 0) or sum by (dag_id) (airflow_dagrun_duration_failed_count unless airflow_dagrun_duration_failed_count offset 1h)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # 실패가 없으면 값이 없다 → 조용히
+        noDataState: OK
+        execErrState: Error
+        # 1번이어도 바로 알린다(창이 1시간이라 이미 충분히 묶인다)
+        for: 0s
+        labels:
+          severity: warning
+          subsystem: airflow
+        annotations:
+          summary: "{{ $labels.dag_id }} DAG 실행이 실패함 (최근 1시간)"
+          description: "재시도까지 실패해 DAG 실행이 failed 로 끝났다. Airflow UI 에서 그 DAG 의 실패한 실행 → 빨간 태스크의 로그를 본다(로그는 RustFS airflow-logs). 실패한 워커 파드는 지우지 않으므로 kubectl -n data-layer get pods -l dag_id=<DAG> 로도 본다. 대시보드 ▶️ 'DAG 실패 (5분)' 참고."
+
+      # -------------------------------------------
+      # AF4. Airflow 파드 비정상 (warning)
+      #   Argo CD 가 보는 airflow 앱 상태가 Healthy 가 아님
+      #   → apiserver / scheduler / dag-processor 중 NotReady(CrashLoop 포함)면 Progressing / Degraded
+      #   → API 서버가 죽으면 Airflow 3 워커는 태스크를 시작하지 못한다(StatsD 로는 안 보이는 부분)
+      #   → for 10m: 배포 / 재시작 중의 잠깐 Progressing 은 넘긴다
+      # -------------------------------------------
+      - uid: airflow-app-unhealthy
+        title: "[Airflow] AF4 Airflow 파드 비정상"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: count(argocd_app_info{name="airflow", health_status!="Healthy"}) or vector(0)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # Argo CD 수집이 끊긴 경우는 이 규칙이 볼 일이 아니다 → 조용히
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          subsystem: airflow
+        annotations:
+          summary: "Airflow 앱이 10분 넘게 Healthy 가 아님"
+          description: "kubectl -n data-layer get pods -l app.kubernetes.io/name=airflow 로 NotReady 파드를 찾고, argocd app get airflow 로 어떤 리소스가 Healthy 가 아닌지 본다. Airflow 3 은 워커가 API 서버(Execution API)로 태스크를 시작하므로 apiserver 가 죽으면 태스크가 queued 에서 멈춘다. 대시보드 🔁 '앱 상태 (Argo CD)' 참고."
+
+      # -------------------------------------------
+      # R1. 코드 동기화 실패 (warning)
+      #   Argo CD 가 보는 airflow-rsync 앱 상태가 Healthy 가 아님
+      #   → rsync 파드 readiness = 마지막 동기화에서 모든 노드 성공 → 실패하면 NotReady → Progressing
+      #   → 스크립트를 고치지 않고 감시한다(실패한 노드는 rsync 로그의 FAIL 줄)
+      #   → for 10m: 실패하면 30초마다 다시 시도한다 → 잠깐 끊긴 노드는 넘긴다
+      # -------------------------------------------
+      - uid: airflow-rsync-out-of-sync
+        title: "[Airflow] R1 코드 동기화 실패"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: count(argocd_app_info{name="airflow-rsync", health_status!="Healthy"}) or vector(0)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        # Argo CD 수집이 끊긴 경우는 이 규칙이 볼 일이 아니다 → 조용히
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          subsystem: airflow
+        annotations:
+          summary: "DAG 코드가 10분 넘게 일부 노드에 동기화되지 않음"
+          description: "동기화에 실패한 노드에 뜬 워커 파드는 옛 코드로 돈다(조용히). kubectl -n data-layer logs deploy/airflow-rsync | grep FAIL 로 노드를 찾고 그 노드의 SSH / 디스크 / 경로(/data_layer_project/data_pipeline/data_layer_airflow)를 본다. 고치면 30초 안에 다시 동기화돼 Ready 로 돌아온다. 대시보드 🔁 '앱 상태 (Argo CD)' 참고."
