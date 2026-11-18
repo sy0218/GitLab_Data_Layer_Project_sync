@@ -110,7 +110,7 @@ spec:
               port: http
             periodSeconds: 60
             failureThreshold: 6
-          
+
           # 종료 전 10초 대기 → Service 엔드포인트에서 제외될 시간 확보
           #   → 기존 요청의 502 및 연결 끊김 방지
           #   → 대기 후 SIGTERM 전달, Uvicorn 정상 종료
