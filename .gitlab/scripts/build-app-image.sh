@@ -2,6 +2,7 @@
 # ================================================================
 # [애플리케이션 이미지 빌드]
 #   - 태그 = APP_IMAGE_DIR 디렉토리 해시 (dir-hash.sh → APP_IMAGE_TAG_SCRIPT 로 바꿀 수 있다)
+#   - 빌드 컨텍스트 = APP_IMAGE_DIR (기본값, APP_BUILD_CONTEXT로 변경 가능)
 #   - Harbor(data-layer)에 같은 태그가 있으면 빌드 생략 → 태그 불변
 #   - 없으면 BuildKit 으로 빌드 후 Push (레이어 캐시 = Harbor)
 # ================================================================
@@ -33,10 +34,12 @@ cat > "${BUILDKITD_CONFIG}" <<EOF
   insecure = true
 EOF
 
+# 빌드 컨텍스트 → 기본값은 APP_IMAGE_DIR
+#   → 상위 경로의 소스까지 필요한 이미지만 별도 지정 (API → data_pipeline)
 BUILDKITD_FLAGS="--config=${BUILDKITD_CONFIG}" \
 buildctl-daemonless.sh build \
   --frontend dockerfile.v0 \
-  --local context="${APP_IMAGE_DIR}" \
+  --local context="${APP_BUILD_CONTEXT:-${APP_IMAGE_DIR}}" \
   --local dockerfile="${APP_IMAGE_DIR}" \
   --output type=image,name="${IMAGE}",push=true,registry.insecure=true \
   --import-cache type=registry,ref="${CACHE}" \

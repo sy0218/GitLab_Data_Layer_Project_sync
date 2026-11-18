@@ -1,0 +1,31 @@
+# ===============================================
+# [ArgoCD Application → 305-api]
+#   - 자동 sync 없음 → GitLab CD 가 sync 를 트리거한다
+#   - 차트 안 순서 없음 → Service / Deployment / Ingress 는 Argo 기본 순서(kind)로 충분 (먼저 끝나야 할 설정 / PVC / Job 이 없다)
+#   - 롤링: RollingUpdate → 새 파드 Ready 뒤 옛 파드 종료 (UI 무중단, replicas 1 이라 겹침은 몇 초)
+#   - Healthy = startupProbe(첫 Ready 전 DB SELECT 1) + readiness(/health)
+# ===============================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: api
+  namespace: argocd
+  annotations:
+    # 앱 단위 순서 (나중 app-of-apps 용) → 쓰는 스토어(1 = 303 postgres / 301 rustfs / 301 kafka) 다음 / 차트 안의 순서와는 별개
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://gitlab.com/sw444149/data_layer_project.git
+    targetRevision: develop
+    path: Infrastructure-as-Code-Terraform.kubernetes/305-api
+    # imageTag(빌드 입력 해시 = api-tag.sh)는 여기 없다 → CD 가 argocd app set 으로 파라미터를 넣는다
+    # → kubectl apply 로 다시 적용해도 파라미터는 남는다 (파일에 없는 필드는 안 건드림)
+    #   앱을 지웠다 다시 만들거나 replace 하면 사라져 렌더 실패 → 최근 deploy 잡 Retry 로 복구
+    helm:
+      releaseName: api                    # 앱 이름과 같게 (helm 릴리스는 없다 — 처음부터 Argo 로 설치)
+      valueFiles:
+        - ../values.common.yaml           # 같은 repo 안 상대경로
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: data-layer

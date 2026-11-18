@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Layer</title>
+<link rel="stylesheet" href="styles.css">
+<!-- 탭 아이콘과 사이드바 로고(.logo-mark)는 같은 파일을 쓴다 — logo.svg 하나만 고치면 둘 다 바뀐다 -->
+<link rel="icon" type="image/svg+xml" href="logo.svg?v=2">
+</head>
+<body>
+
+<!-- ============ API 키 게이트 ============ -->
+<div id="gate" class="gate">
+  <div class="gate-card">
+    <div class="logo-mark logo-lg"></div>
+    <h1 class="gate-title">Data Layer</h1>
+    <p class="gate-sub">수집 배치와 데이터 저장소를 관리합니다.<br>시작하려면 API 키를 입력해주세요.</p>
+    <form id="gate-form" autocomplete="off">
+      <input id="gate-key" class="input input-lg" type="password" placeholder="API 키" spellcheck="false" required>
+      <p id="gate-error" class="gate-error" hidden></p>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">연결하기</button>
+    </form>
+    <p class="gate-hint">키는 <code>data_pipeline/.env</code> 의 <code>DATA_LAYER_API_KEY</code> 값입니다.</p>
+  </div>
+</div>
+
+<!-- ============ 본 화면 ============ -->
+<div id="app" class="layout" hidden>
+
+  <!--
+    사이드바 — 메뉴 추가 지점.
+    새 화면 = page_<이름>.js 파일 하나 + 아래 <a data-nav="<이름>"> 한 줄 + <section data-page="<이름>"> 한 덩어리.
+    (예정: 데이터 저장소 › Iceberg 테이블)
+  -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo-mark"></div>
+      <span class="brand-name">Data Layer</span>
+    </div>
+    <nav>
+      <p class="nav-label">데이터 수집</p>
+      <a class="nav-item" href="#/jobs" data-nav="jobs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+        배치 등록 <span class="nav-tag">Airflow</span>
+      </a>
+      <a class="nav-item" href="#/realtime" data-nav="realtime">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg>
+        실시간 등록 <span class="nav-tag">TCP</span>
+      </a>
+      <a class="nav-item" href="#/cdc" data-nav="cdc">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+        CDC 등록 <span class="nav-tag">Debezium</span>
+      </a>
+
+      <p class="nav-label">데이터 저장소</p>
+      <a class="nav-item" href="#/kafka" data-nav="kafka">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+        토픽 조회 <span class="nav-tag">Kafka</span>
+      </a>
+      <a class="nav-item" href="#/objects" data-nav="objects">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></svg>
+        데이터레이어 객체 조회 <span class="nav-tag">S3</span>
+      </a>
+      <a class="nav-item" href="#/schema" data-nav="schema">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.4-3 8-7 9-4-1-7-4.6-7-9V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+        raw 스키마 <span class="nav-tag">DQ</span>
+      </a>
+
+      <p class="nav-label">데이터 모니터링</p>
+      <a class="nav-item" href="#/monitoring" data-nav="monitoring">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 15l3-4 3 3 4-6"/></svg>
+        대시보드 <span class="nav-tag">Grafana</span>
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      <button id="btn-disconnect" class="btn btn-ghost btn-sm btn-block">연결 해제</button>
+    </div>
+  </aside>
+
+  <main class="main">
+
+    <!-- ======================================================== -->
+    <!-- 수집 › 배치 등록                                          -->
+    <!-- ======================================================== -->
+    <section class="page" data-page="jobs" hidden>
+      <header class="page-head">
+        <div>
+          <h1 class="page-title">배치 등록</h1>
+          <p class="page-sub">Airflow <code>Batch_Data_Collector</code> DAG 이 매시 정각에 이 목록을 읽어 실행합니다.</p>
+        </div>
+        <div class="page-actions">
+          <button id="btn-refresh" class="btn btn-ghost" title="새로고침">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+          </button>
+          <a id="btn-airflow" class="btn btn-ghost" href="#" target="_blank" rel="noopener" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6M10 14 21 3"/></svg>
+            Airflow UI 열기
+          </a>
+          <button id="btn-new" class="btn btn-primary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            배치 등록
+          </button>
+        </div>
+      </header>
+
+      <!-- 통계 -->
+      <section class="stats">
+        <div class="stat-card stat-hero">
+          <p class="stat-label">전체 배치</p>
+          <p class="stat-value" id="stat-total">–</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-label">실행 중</p>
+          <p class="stat-value" id="stat-enabled">–</p>
+          <p class="stat-foot" id="stat-enabled-foot">&nbsp;</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-label">중지됨</p>
+          <p class="stat-value" id="stat-disabled">–</p>
+          <p class="stat-foot">스케줄에서 제외</p>
+        </div>
+        <div class="stat-card" id="sec-card">
+          <p class="stat-label">패스워드 보안</p>
+          <p class="stat-value" id="stat-security">–</p>
+          <p class="stat-foot" id="stat-security-foot">확인 중…</p>
+        </div>
+      </section>
+
+      <!-- 평문 경고 배너 -->
+      <section id="alert-plain" class="alert" hidden>
+        <div class="alert-icon">!</div>
+        <div class="alert-body">
+          <p class="alert-title"><span id="alert-count">0</span>건의 패스워드가 평문으로 저장되어 있습니다</p>
+          <p class="alert-desc">지금 암호화하면 DB 에는 암호문만 남고, 수집 작업은 그대로 동작합니다.</p>
+        </div>
+        <button id="btn-migrate" class="btn btn-primary btn-sm">암호화하기</button>
+      </section>
+
+      <!-- 목록 -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">등록된 배치</h2>
+          <div class="seg" id="filter">
+            <button class="seg-btn is-active" data-filter="all">전체</button>
+            <button class="seg-btn" data-filter="on">실행 중</button>
+            <button class="seg-btn" data-filter="off">중지</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>배치명</th>
+                <th>수집 방식</th>
+                <th>프로세서</th>
+                <th>발행 토픽</th>
+                <th>실행 시각</th>
+                <th class="ta-c">상태</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- ======================================================== -->
+    <!-- 수집 › 실시간 등록                                        -->
+    <!-- ======================================================== -->
+    <section class="page" data-page="realtime" hidden>
+      <header class="page-head">
+        <div>
+          <h1 class="page-title">실시간 등록</h1>
+          <p class="page-sub">장비가 밀어 넣는 스트림을 상시 수신합니다. 배치와 달리 스케줄이 없고, <b>저장이 곧 반영</b>입니다 — 수집기가 등록 상태를 주기적으로 다시 읽어 리스너를 열고 닫습니다(삭제·수신 OFF 하면 접속 중인 장비도 끊습니다). <span id="rt-collector" class="page-meta"></span></p>
+        </div>
+        <div class="page-actions">
+          <button id="rt-refresh" class="btn btn-ghost" title="새로고침">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+          </button>
+          <button id="rt-new" class="btn btn-primary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            소스 등록
+          </button>
+        </div>
+      </header>
+
+      <!-- 통계 -->
+      <section class="stats">
+        <div class="stat-card stat-hero">
+          <p class="stat-label">전체 소스</p>
+          <p class="stat-value" id="rt-stat-total">–</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-label">수신 중</p>
+          <p class="stat-value" id="rt-stat-enabled">–</p>
+          <p class="stat-foot" id="rt-stat-enabled-foot">&nbsp;</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-label">중지됨</p>
+          <p class="stat-value" id="rt-stat-disabled">–</p>
+          <p class="stat-foot">리스너를 열지 않음</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-label">TCP 포트</p>
+          <p class="stat-value" id="rt-stat-ports">–</p>
+          <p class="stat-foot" id="rt-stat-ports-foot">&nbsp;</p>
+        </div>
+      </section>
+
+      <!-- 수집기 중지 경고 — 아래 토글은 '등록 상태'라서 컨테이너가 내려가도 켜진 채로 보인다 -->
+      <section id="rt-alert" class="alert" hidden>
+        <div class="alert-icon">!</div>
+        <div class="alert-body">
+          <p class="alert-title" id="rt-alert-title">수집기가 실행 중이 아닙니다</p>
+          <p class="alert-desc" id="rt-alert-desc">아래 목록의 ‘수신 중’ 은 등록 상태입니다 — 컨테이너가 떠 있지 않으면 실제로는 아무것도 수신하지 않습니다.</p>
+        </div>
+      </section>
+
+      <!-- 목록 -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">등록된 소스</h2>
+          <div class="seg" id="rt-filter">
+            <button class="seg-btn is-active" data-filter="all">전체</button>
+            <button class="seg-btn" data-filter="on">수신 중</button>
+            <button class="seg-btn" data-filter="off">중지</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>소스명</th>
+                <th>유형</th>
+                <th>수신 정보</th>
+                <th>발행 토픽</th>
+                <th class="ta-c">상태</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="rt-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- ======================================================== -->
+    <!-- 수집 › CDC 등록                                           -->
+    <!-- ======================================================== -->
+    <section class="page" data-page="cdc" hidden>
+      <header class="page-head">
+        <div>
+          <h1 class="page-title">CDC 등록</h1>
+          <p class="page-sub">소스 DB 의 <b>변경 로그</b>를 실시간으로 따라와 raw 토픽에 넣습니다. 배치·TCP 와 달리 <b>저장이 곧 반영</b>입니다 — 등록하면 즉시 커넥터가 뜨고, 상태를 끄거나 삭제하면 커넥터도 함께 내려갑니다.</p>
+        </div>
+        <div class="page-actions">
+          <button id="cdc-refresh" class="btn btn-ghost" title="새로고침">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+          </button>
+          <button id="cdc-new" class="btn btn-primary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            CDC 등록
+          </button>
+        </div>
+      </header>
+
+      <!-- 통계 -->
+      <section class="stats">
+        <div class="stat-card stat-hero">
+          <p class="stat-label">전체 커넥터</p>
+          <p class="stat-value" id="cdc-stat-total">–</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-label">수집 중</p>
+          <p class="stat-value" id="cdc-stat-enabled">–</p>
+          <p class="stat-foot">Kafka Connect 에 등록됨</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-label">중지됨</p>
+          <p class="stat-value" id="cdc-stat-disabled">–</p>
+          <p class="stat-foot">목록에만 남아 있음</p>
+        </div>
+        <div class="stat-card" id="cdc-sec-card">
+          <p class="stat-label">패스워드 보안</p>
+          <p class="stat-value" id="cdc-stat-security">–</p>
+          <p class="stat-foot" id="cdc-stat-security-foot">확인 중…</p>
+        </div>
+      </section>
+
+      <!-- Connect 도달 실패 경고 — 아래 '수집 중'은 Connect 를 읽어 판정하므로 -->
+      <section id="cdc-alert" class="alert" hidden>
+        <div class="alert-icon">!</div>
+        <div class="alert-body">
+          <p class="alert-title">Kafka Connect 에 연결할 수 없습니다</p>
+          <p class="alert-desc" id="cdc-alert-desc">아래 상태는 마지막으로 저장된 값입니다 — 실제로 커넥터가 떠 있는지는 확인하지 못했습니다.</p>
+        </div>
+      </section>
+
+      <!-- 평문 경고 배너 — 화면을 안 거치고 DB 에 직접 넣은 커넥터가 여기 걸린다 -->
+      <section id="cdc-alert-plain" class="alert" hidden>
+        <div class="alert-icon">!</div>
+        <div class="alert-body">
+          <p class="alert-title"><span id="cdc-alert-count">0</span>건의 패스워드가 평문으로 저장되어 있습니다</p>
+          <p class="alert-desc">지금 암호화하면 DB 에는 암호문만 남고, 떠 있는 커넥터는 그대로 돕니다.</p>
+        </div>
+        <button id="cdc-btn-migrate" class="btn btn-primary btn-sm">암호화하기</button>
+      </section>
+
+      <!-- 목록 -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">등록된 커넥터</h2>
+          <span class="page-meta" id="cdc-connect-meta"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>커넥터명</th>
+                <th>감시 테이블</th>
+                <th>발행 토픽</th>
+                <th class="ta-c">상태</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="cdc-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- ======================================================== -->
+    <!-- 데이터 저장소 › Kafka 토픽 조회                            -->
+    <!-- ======================================================== -->
+    <section class="page" data-page="kafka" hidden>
+      <header class="page-head">
+        <div>
+          <h1 class="page-title">Kafka 토픽</h1>
+          <p class="page-sub">브로커에 등록된 토픽의 파티션·복제·적재량을 조회합니다. <span id="k-cluster" class="page-meta"></span></p>
+        </div>
+        <div class="page-actions">
+          <button id="k-refresh" class="btn btn-ghost" title="새로고침">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+          </button>
+          <a id="k-ui-link" class="btn btn-primary" href="#" target="_blank" rel="noopener" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6M10 14 21 3"/></svg>
+            Kafka UI 열기
+          </a>
+        </div>
+      </header>
+
+      <!-- 통계 -->
+      <section class="stats">
+        <div class="stat-card stat-hero">
+          <p class="stat-label">전체 토픽</p>
+          <p class="stat-value" id="k-stat-topics">–</p>
+          <p class="stat-foot" id="k-stat-topics-foot">&nbsp;</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-label">보관 중인 메시지</p>
+          <p class="stat-value" id="k-stat-messages">–</p>
+          <p class="stat-foot" id="k-stat-messages-foot">&nbsp;</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-label">브로커</p>
+          <p class="stat-value" id="k-stat-brokers">–</p>
+          <p class="stat-foot" id="k-stat-brokers-foot">&nbsp;</p>
+        </div>
+        <div class="stat-card" id="k-dlq-card">
+          <p class="stat-label">DLQ 적재</p>
+          <p class="stat-value" id="k-stat-dlq">–</p>
+          <p class="stat-foot" id="k-stat-dlq-foot">&nbsp;</p>
+        </div>
+      </section>
+
+      <!-- DLQ 경고 배너 -->
+      <section id="k-alert" class="alert" hidden>
+        <div class="alert-icon">!</div>
+        <div class="alert-body">
+          <p class="alert-title">DLQ 토픽에 <span id="k-alert-count">0</span>건이 격리되어 있습니다</p>
+          <p class="alert-desc">매퍼·커널이 처리하지 못한 메시지입니다. 원인을 확인한 뒤 재처리하세요.</p>
+        </div>
+        <button id="k-alert-btn" class="btn btn-primary btn-sm">DLQ 토픽 보기</button>
+      </section>
+
+      <!-- 목록 -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">토픽 목록</h2>
+          <div class="head-tools">
+            <div class="seg" id="k-filter">
+              <button class="seg-btn is-active" data-filter="all">전체</button>
+              <button class="seg-btn" data-filter="raw">수집</button>
+              <button class="seg-btn" data-filter="cdm">CDM</button>
+              <button class="seg-btn" data-filter="lineage">계보</button>
+              <button class="seg-btn" data-filter="dlq">DLQ</button>
+              <button class="seg-btn" data-filter="internal">내부</button>
+            </div>
+            <input id="k-search" class="input input-search" type="search" placeholder="토픽 검색" spellcheck="false">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="table is-clickable">
+            <thead>
+              <tr>
+                <th>토픽명</th>
+                <th>분류</th>
+                <th class="ta-r">파티션</th>
+                <th class="ta-r">복제</th>
+                <th class="ta-r">메시지</th>
+                <th>상태</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="k-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- ======================================================== -->
+    <!-- 데이터 저장소 › 데이터레이어 객체 조회                     -->
+    <!-- ======================================================== -->
+    <section class="page" data-page="objects" hidden>
+      <header class="page-head">
+        <div>
+          <h1 class="page-title">데이터레이어 객체</h1>
+          <p class="page-sub">파이프라인이 읽는 설정·스키마의 단일 원본입니다 (MinIO 버킷 <code id="o-bucket">–</code>). 컨테이너에 파일 마운트가 없어, 여기 있는 내용이 곧 동작 규칙입니다. <b>도메인 설정(YAML)만 편집</b>할 수 있습니다.</p>
+        </div>
+        <div class="page-actions">
+          <!-- 종류 탭 — 버튼은 page_objects.js 의 GROUPS 에서 만든다(비어 있는 종류는 숨김) -->
+          <div class="seg" id="o-tabs"></div>
+          <button id="o-refresh" class="btn btn-ghost" title="새로고침">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="split">
+        <!-- 좌: 오브젝트 목록 (kind 별 그룹) -->
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">
+              <span id="o-kind">객체</span>
+              <span id="o-count" class="count-badge">0</span>
+              <span id="o-kind-tag" class="nav-tag" hidden></span>
+            </h2>
+            <button id="o-new" class="btn btn-ghost btn-sm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              도메인 추가
+            </button>
+          </div>
+          <ul class="topic-list" id="o-list"></ul>
+        </section>
+
+        <!-- 우: 뷰어 / 편집기 (도메인 설정만 입력 가능) -->
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title card-title-file">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/></svg>
+              <span id="o-file">객체를 선택하세요</span>
+            </h2>
+            <span id="o-readonly" class="ver ver-muted" hidden>읽기 전용</span>
+            <span id="o-dirty" class="chip-warn" hidden>저장 안 됨</span>
+          </div>
+          <div class="editor">
+            <button id="o-save" class="btn btn-ghost btn-block" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+              저장
+            </button>
+            <p id="o-meta" class="page-sub"></p>
+            <textarea id="o-editor" class="input textarea editor-area" spellcheck="false" disabled></textarea>
+            <p id="o-error" class="form-error" hidden></p>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section class="page" data-page="schema" hidden>
+      <header class="page-head">
+        <div>
+          <h1 class="page-title">raw 토픽 스키마</h1>
+          <p class="page-sub">토픽당 JSON Schema 1장 (<code>required</code> = 키 존재 검증, <code>properties</code> = 필드 타입/패턴/형식). 위반 행은 매퍼 DQ 게이트에서 <code>dlq.raw</code> 로 격리됩니다.</p>
+        </div>
+        <div class="page-actions">
+          <button id="s-help" class="btn btn-ghost">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2Z"/><path d="M8 7h7M8 11h7"/></svg>
+            작성 규칙
+          </button>
+          <button id="s-refresh" class="btn btn-ghost" title="새로고침">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+          </button>
+          <!-- 변경분이 2개 이상일 때만 노출 (최초 일괄 등록용) -->
+          <button id="s-apply-all" class="btn btn-ghost" hidden>
+            <span id="s-apply-all-label">변경분 전체 적용</span>
+          </button>
+          <button id="s-apply" class="btn btn-primary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>
+            <span id="s-apply-label">선택 토픽 적용</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="split">
+        <!-- 좌: 토픽 목록 -->
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">raw 토픽 <span id="s-count" class="count-badge">0</span></h2>
+          </div>
+          <ul class="topic-list" id="s-list"></ul>
+        </section>
+
+        <!-- 우: 규칙 편집기 -->
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title card-title-file">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/></svg>
+              <span id="s-file">토픽을 선택하세요</span>
+            </h2>
+            <span id="s-dirty" class="chip-warn" hidden>저장 안 됨</span>
+          </div>
+          <div class="editor">
+            <button id="s-save" class="btn btn-ghost btn-block" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+              저장
+            </button>
+            <textarea id="s-editor" class="input textarea editor-area" spellcheck="false" disabled></textarea>
+            <p id="s-error" class="form-error" hidden></p>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ======================================================== -->
+    <!-- 데이터 모니터링 › Grafana 대시보드                          -->
+    <!-- ======================================================== -->
+    <section class="page" data-page="monitoring" hidden>
+      <header class="page-head">
+        <div>
+          <h1 class="page-title">데이터 모니터링</h1>
+          <p class="page-sub">Grafana 대시보드를 그대로 띄웁니다. <b>편집</b>으로 바꾸면 Grafana 편집 화면이 그대로 열려 패널을 고치고 저장할 수 있습니다.</p>
+        </div>
+        <div class="page-actions">
+          <div class="seg">
+            <button class="seg-btn is-active" id="m-view" data-mode="view">보기</button>
+            <button class="seg-btn" id="m-edit" data-mode="edit">편집</button>
+          </div>
+          <a id="m-open" class="btn btn-ghost" target="_blank" rel="noopener" hidden>새 탭에서 열기</a>
+          <button id="m-refresh" class="btn btn-ghost" title="새로고침">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- 대시보드 탭 — 버튼은 page_monitoring.js 가 Grafana 목록에서 만든다 -->
+      <div class="seg" id="m-tabs"></div>
+
+      <!-- Grafana iframe (전체 폭) -->
+      <section class="card">
+        <p id="m-error" class="form-error" hidden></p>
+        <iframe id="m-frame" class="grafana-frame" title="Grafana" hidden></iframe>
+      </section>
+    </section>
+
+  </main>
+</div>
+
+<!-- ============ 데이터레이어 객체 › 도메인 추가 모달 ============ -->
+<div id="o-modal" class="modal" hidden>
+  <div class="modal-dim" data-o-close></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="o-modal-title">
+    <header class="modal-head">
+      <h2 class="modal-title" id="o-modal-title">도메인 추가</h2>
+      <button class="icon-btn" data-o-close aria-label="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+
+    <form id="o-form" class="modal-body" autocomplete="off">
+      <div class="field">
+        <label class="label" for="o-f-domain">도메인명</label>
+        <input id="o-f-domain" class="input" placeholder="qm_chemical" spellcheck="false" required>
+        <p class="hint">소문자로 시작하고 소문자·숫자·밑줄만. <code>config/&lt;도메인명&gt;.yaml</code> 로 만들어집니다.</p>
+      </div>
+      <p class="hint">
+        엔티티 1개짜리 뼈대가 생성됩니다. <b><code>targets</code> 는 비어 있습니다</b> —
+        목적지를 적기 전에 해당 컨슈머의 전처리 칸(<code>cdm_consumer_*/preprocess</code>)을 먼저 만드세요.
+        칸 없이 <code>targets</code> 만 채우면 그 컨슈머가 기동 검증에서 실패합니다.
+      </p>
+      <p id="o-f-error" class="form-error" hidden></p>
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-o-close>취소</button>
+        <button type="submit" class="btn btn-primary">만들기</button>
+      </footer>
+    </form>
+  </div>
+</div>
+
+<!-- ============ 작성 규칙 안내 모달 ============ -->
+<div id="s-modal" class="modal" hidden>
+  <div class="modal-dim" data-s-close></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="s-modal-title">
+    <header class="modal-head">
+      <h2 class="modal-title" id="s-modal-title">규칙 작성 방법</h2>
+      <button class="icon-btn" data-s-close aria-label="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    <div class="modal-body">
+      <h3 class="section-title" style="margin-top:8px">저장이 거부되는 조건</h3>
+      <ul class="rule-list">
+        <li>JSON Schema 문법(Draft 2020-12)이 올바르지 않을 때</li>
+        <li>도메인 설정(<code>config/*.yaml</code>)에 없는 토픽일 때</li>
+        <li><code>required</code> 가 그 토픽의 <code>id_columns</code> 를 모두 담지 않을 때 — id 빠진 행이 게이트를 통과해 커널에서 깨지는 걸 막습니다</li>
+      </ul>
+      <h3 class="section-title">동작</h3>
+      <ul class="rule-list">
+        <li><b>저장</b>은 규칙만 바꿉니다. 수집/적재 동작은 그대로입니다.</li>
+        <li><b>적용</b>은 전수 검증 → 변경된 규칙만 Schema Registry 에 새 버전으로 등록 → <b>그 토픽의 매퍼만</b> 재기동합니다.</li>
+        <li>매퍼는 기동할 때 규칙을 1회 읽습니다. 그래서 재기동이 곧 반영입니다.</li>
+        <li>바뀐 게 없으면 등록도 재기동도 하지 않습니다. 몇 번 눌러도 안전합니다.</li>
+      </ul>
+      <h3 class="section-title">예시</h3>
+      <pre class="code-block">{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["batch_id"],
+  "properties": {
+    "batch_id":  { "type": "string", "minLength": 1 },
+    "lot_no":    { "type": "string", "pattern": "^[A-Z0-9-]+$" },
+    "started_at":{ "type": "string", "format": "date-time" }
+  }
+}</pre>
+    </div>
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-primary" data-s-close>닫기</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ 배치 등록/수정 모달 ============ -->
+<div id="modal" class="modal" hidden>
+  <div class="modal-dim" data-close></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <header class="modal-head">
+      <h2 class="modal-title" id="modal-title">배치 등록</h2>
+      <button class="icon-btn" data-close aria-label="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+
+    <form id="job-form" class="modal-body" autocomplete="off">
+      <div class="field">
+        <label class="label" for="f-name">배치명</label>
+        <input id="f-name" class="input" placeholder="qm_batches" required>
+      </div>
+
+      <div class="field">
+        <label class="label" for="f-type">수집 방식</label>
+        <select id="f-type" class="input select" required></select>
+        <p class="hint" id="f-type-hint">&nbsp;</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label class="label" for="f-processor">프로세서</label>
+          <select id="f-processor" class="input select" required></select>
+          <p class="hint" id="f-processor-hint">수집 결과를 가공하는 모듈</p>
+        </div>
+        <div class="field">
+          <label class="label" for="f-topic">발행 토픽</label>
+          <select id="f-topic" class="input select" required></select>
+          <p class="hint" id="f-topic-hint">가공 결과를 보낼 Kafka 토픽</p>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label class="label">접속 정보</label>
+          <button type="button" id="btn-json" class="link-btn">JSON 으로 편집</button>
+        </div>
+        <div id="f-config" class="config-box"></div>
+        <div id="f-json-box" class="config-box" hidden>
+          <textarea id="f-json" class="input textarea" spellcheck="false" rows="10"></textarea>
+          <p class="hint">아래 폼에 없는 항목이 필요할 때 직접 편집하세요. 저장 시 <code>password</code> 는 서버가 암호화합니다.</p>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label class="label">실행 시각 <span id="hours-count" class="count-badge">0</span></label>
+          <div class="quick">
+            <button type="button" class="link-btn" data-hours="all">전체</button>
+            <button type="button" class="link-btn" data-hours="work">업무시간</button>
+            <button type="button" class="link-btn" data-hours="none">해제</button>
+          </div>
+        </div>
+        <div class="hours" id="f-hours"></div>
+        <p class="hint">선택한 시각(KST)의 정각마다 실행됩니다.</p>
+      </div>
+
+      <div class="field switch-row">
+        <div>
+          <p class="label mb0">즉시 활성화</p>
+          <p class="hint mt0">끄면 목록에만 남고 스케줄에서 제외됩니다.</p>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="f-enabled" checked>
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
+      </div>
+
+      <p id="form-error" class="form-error" hidden></p>
+    </form>
+
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-ghost" data-close>취소</button>
+      <button type="submit" form="job-form" id="btn-save" class="btn btn-primary">저장</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ 실시간 소스 등록/수정 모달 ============ -->
+<div id="rt-modal" class="modal" hidden>
+  <div class="modal-dim" data-rt-close></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="rt-modal-title">
+    <header class="modal-head">
+      <h2 class="modal-title" id="rt-modal-title">소스 등록</h2>
+      <button class="icon-btn" data-rt-close aria-label="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+
+    <form id="rt-form" class="modal-body" autocomplete="off">
+      <div class="field">
+        <label class="label" for="rt-f-name">소스명</label>
+        <input id="rt-f-name" class="input" placeholder="qm_sensor_stream" required>
+        <p class="hint">수집기 로그에 이 이름으로 찍힙니다.</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label class="label" for="rt-f-type">소스 유형</label>
+          <select id="rt-f-type" class="input select" required></select>
+          <p class="hint" id="rt-f-type-hint">&nbsp;</p>
+        </div>
+        <div class="field">
+          <label class="label" for="rt-f-topic">발행 토픽</label>
+          <select id="rt-f-topic" class="input select" required></select>
+          <p class="hint" id="rt-f-topic-hint">수신한 줄을 보낼 Kafka 토픽</p>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="label">수신 설정</label>
+        <div id="rt-f-config" class="config-box"></div>
+      </div>
+
+      <div class="field switch-row">
+        <div>
+          <p class="label mb0">즉시 수신</p>
+          <p class="hint mt0">끄면 목록에만 남고 리스너를 열지 않습니다.</p>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="rt-f-enabled" checked>
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
+      </div>
+
+      <p id="rt-form-error" class="form-error" hidden></p>
+    </form>
+
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-ghost" data-rt-close>취소</button>
+      <button type="submit" form="rt-form" id="rt-save" class="btn btn-primary">저장</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ CDC 커넥터 등록/수정 모달 ============ -->
+<div id="cdc-modal" class="modal" hidden>
+  <div class="modal-dim" data-cdc-close></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="cdc-modal-title">
+    <header class="modal-head">
+      <h2 class="modal-title" id="cdc-modal-title">CDC 등록</h2>
+      <button class="icon-btn" data-cdc-close aria-label="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+
+    <form id="cdc-form" class="modal-body" autocomplete="off">
+      <div class="field">
+        <label class="label" for="cdc-f-name">커넥터명</label>
+        <input id="cdc-f-name" class="input" placeholder="cdc-postgres-qm-event" required>
+        <p class="hint">Kafka Connect 에 이 이름으로 등록됩니다. JSON 안의 <code>name</code> 은 무시하고 이 값을 씁니다.</p>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label class="label" for="cdc-f-json">커넥터 JSON</label>
+          <button type="button" id="cdc-example" class="link-btn">예시 보기</button>
+        </div>
+        <textarea id="cdc-f-json" class="input textarea" spellcheck="false" rows="16"
+                  placeholder='{ "connector.class": "io.debezium.connector.postgresql.PostgresConnector", ... }' required></textarea>
+        <p class="hint">Debezium 커넥터 설정을 그대로 붙여넣으세요. <code>{"name":…,"config":{…}}</code> 형태도 됩니다. <code>database.password</code> 는 저장 시 암호화되고 다시 열면 <code>***</code> 로 보입니다.</p>
+      </div>
+
+      <div class="field switch-row">
+        <div>
+          <p class="label mb0">즉시 수집</p>
+          <p class="hint mt0">끄면 목록에만 남고 커넥터는 등록하지 않습니다.</p>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="cdc-f-enabled" checked>
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
+      </div>
+
+      <p id="cdc-form-error" class="form-error" hidden></p>
+    </form>
+
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-ghost" data-cdc-close>취소</button>
+      <button type="submit" form="cdc-form" id="cdc-save" class="btn btn-primary">저장</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ CDC JSON 예시 모달 (등록 모달 위에 뜬다 → DOM 순서상 뒤에 둘 것) ============ -->
+<div id="cdc-ex-modal" class="modal" hidden>
+  <div class="modal-dim" data-cdc-ex-close></div>
+  <div class="modal-panel modal-lg" role="dialog" aria-modal="true" aria-labelledby="cdc-ex-title">
+    <header class="modal-head">
+      <h2 class="modal-title" id="cdc-ex-title">커넥터 JSON 예시</h2>
+      <button class="icon-btn" data-cdc-ex-close aria-label="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    <div class="modal-body">
+      <h3 class="section-title" style="margin-top:8px">네 가지만 정하면 됩니다</h3>
+      <ul class="rule-list">
+        <li><b>어디서</b> — <code>database.*</code> : 변경을 읽어올 소스 DB 접속 정보</li>
+        <li><b>무엇을</b> — <code>table.include.list</code> : 감시할 테이블 (<code>스키마.테이블</code>)</li>
+        <li><b>어디로</b> — <code>transforms.route.replacement</code> : 도착할 raw 토픽</li>
+        <li><b>어떻게</b> — <code>transforms</code> : DB 변경 기록을 배치 수집과 같은 모양으로 맞추는 변환</li>
+      </ul>
+
+      <h3 class="section-title">예시 — Postgres 테이블 하나를 raw 토픽으로</h3>
+      <pre class="code-block" id="cdc-ex-json">{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "plugin.name": "pgoutput",
+
+  "database.hostname": "192.168.56.201",
+  "database.port": "15432",
+  "database.dbname": "cdc",
+  "database.user": "cdc",
+  "database.password": "비밀번호",
+
+  "table.include.list": "public.cdc_test_qm_event",
+  "topic.prefix": "cdc.postgres",
+  "slot.name": "dbz_qm_event",
+  "publication.name": "cdc_test_pub",
+  "publication.autocreate.mode": "disabled",
+  "snapshot.mode": "no_data",
+
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+
+  "transforms": "unwrap,key,origin,route",
+  "transforms.unwrap.type": "io.debezium.transforms.ExtractNewRecordState",
+  "transforms.key.type": "org.apache.kafka.connect.transforms.ExtractField$Key",
+  "transforms.key.field": "event_id",
+  "transforms.origin.type": "org.apache.kafka.connect.transforms.InsertHeader",
+  "transforms.origin.header": "origin",
+  "transforms.origin.value.literal": "cdc.postgres_cdc",
+  "transforms.route.type": "org.apache.kafka.connect.transforms.RegexRouter",
+  "transforms.route.regex": ".*",
+  "transforms.route.replacement": "raw.qm.qm-chemical.event-logs"
+}</pre>
+
+      <h3 class="section-title">변환 4단계가 하는 일</h3>
+      <ul class="rule-list">
+        <li><code>unwrap</code> — DB 가 주는 <code>{변경 전, 변경 후, 메타}</code> 봉투를 벗겨 <b>변경 후 행만</b> 남깁니다.</li>
+        <li><code>key</code> — 메시지 키를 정합니다. <b>그 토픽의 id 컬럼과 같아야</b> 배치로 들어온 같은 데이터와 어긋나지 않습니다.</li>
+        <li><code>origin</code> — 출처 헤더를 답니다. 계보(lineage)에서 배치 수집과 구분되는 근거입니다.</li>
+        <li><code>route</code> — 도착 토픽을 지정합니다. 없으면 <code>topic.prefix.스키마.테이블</code> 이라는 엉뚱한 토픽이 생깁니다.</li>
+      </ul>
+
+      <h3 class="section-title">알아두면 좋은 것</h3>
+      <ul class="rule-list">
+        <li><code>snapshot.mode: no_data</code> 는 <b>지금부터의 변경만</b> 받습니다. <code>initial</code> 로 두면 등록하는 순간 기존 데이터 전체가 한 번 흐릅니다.</li>
+        <li>소스 DB 에 <b>복제 슬롯</b>(<code>slot.name</code>)과 <b>publication</b> 이 미리 있어야 합니다. 커넥터를 지워도 슬롯은 DB 에 남으니 정리는 따로 해주세요.</li>
+        <li><code>heartbeat.interval.ms</code> 를 켜면 하트비트 레코드에도 위 변환이 걸려 태스크가 죽습니다 — 그때는 <code>predicates</code> 로 데이터 토픽만 걸러야 합니다 (레포의 <code>data_layer_debezium/connect_json/</code> 참고).</li>
+        <li>저장할 때 Kafka Connect 가 설정을 검증합니다. 오류가 있으면 <b>등록되지 않고</b> 그 이유가 그대로 표시됩니다.</li>
+      </ul>
+    </div>
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-ghost" data-cdc-ex-close>닫기</button>
+      <button type="button" id="cdc-ex-fill" class="btn btn-primary">예시 채우기</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ 확인 모달 ============ -->
+<div id="confirm" class="modal" hidden>
+  <div class="modal-dim" data-confirm-close></div>
+  <div class="modal-panel modal-sm" role="alertdialog" aria-modal="true">
+    <div class="confirm-body">
+      <h2 class="confirm-title" id="confirm-title">삭제할까요?</h2>
+      <p class="confirm-desc" id="confirm-desc"></p>
+    </div>
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-ghost" data-confirm-close>취소</button>
+      <button type="button" id="confirm-ok" class="btn btn-danger">삭제</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ============ 토픽 상세 모달 ============ -->
+<div id="k-modal" class="modal" hidden>
+  <div class="modal-dim" data-k-close></div>
+  <div class="modal-panel modal-lg" role="dialog" aria-modal="true" aria-labelledby="k-modal-title">
+    <header class="modal-head">
+      <div class="modal-head-text">
+        <h2 class="modal-title" id="k-modal-title">토픽</h2>
+        <p class="modal-sub" id="k-modal-sub"></p>
+      </div>
+      <button class="icon-btn" data-k-close aria-label="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    <div class="modal-body" id="k-modal-body"></div>
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-primary" data-k-close>닫기</button>
+    </footer>
+  </div>
+</div>
+
+<div id="toasts" class="toasts"></div>
+
+<!-- core → 페이지들 → boot 순서. 페이지 스크립트는 로드 시 DL.registerPage 로 자신을 등록한다 -->
+<script src="core.js"></script>
+<script src="page_jobs.js"></script>
+<script src="page_realtime.js"></script>
+<script src="page_cdc.js"></script>
+<script src="page_kafka.js"></script>
+<script src="page_objects.js"></script>
+<script src="page_schema.js"></script>
+<script src="page_monitoring.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

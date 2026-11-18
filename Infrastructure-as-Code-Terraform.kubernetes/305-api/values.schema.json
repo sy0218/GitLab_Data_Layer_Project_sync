@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "api values",
+  "description": "이 차트가 실제로 참조하는 키만 required 로 선언한다(values.common.yaml 을 -f 로 주지 않으면 렌더 전에 실패).",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["global", "replicas", "port", "ingress", "imageTag"],
+  "properties": {
+    "global": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["namespace", "harborRegistry", "ingressClassName", "ingressVip", "hosts", "postgres"],
+      "properties": {
+        "namespace": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 },
+        "harborRegistry": { "type": "string", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?(:[0-9]+)?$" },
+        "ingressClassName": { "type": "string", "minLength": 1 },
+        "ingressVip": { "type": "string", "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}$" },
+        "hosts": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["api", "grafana"],
+          "properties": {
+            "api": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" },
+            "grafana": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }
+          }
+        },
+        "postgres": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["clusterName"],
+          "properties": {
+            "clusterName": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "DB 계정 Secret <clusterName>-app-user(300 소유) 의 이름이 여기서 파생된다" }
+          }
+        }
+      }
+    },
+    "replicas": { "type": "integer", "const": 1, "description": "/quality/apply 충돌 때문에 1 고정" },
+    "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "imageTag": { "type": "string", "pattern": "^[0-9a-f]{12}$", "description": "values.yaml 에 두지 않는다 → CD 가 ArgoCD 파라미터(--helm-set-string)로 빌드 입력 해시 12자리(.gitlab/scripts/api-tag.sh)를 넣는다" },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proxyBodySize", "proxyReadTimeout"],
+      "properties": {
+        "proxyBodySize": { "type": "string", "pattern": "^[0-9]+[kmg]?$" },
+        "proxyReadTimeout": { "type": "string", "pattern": "^[0-9]+$" }
+      }
+    }
+  }
+}

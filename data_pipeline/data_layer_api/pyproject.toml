@@ -1,0 +1,31 @@
+[project]
+name = "dsai-data-layer-api"
+version = "0.1.0"
+description = "Data Layer API — collect_job 관리 + config.password Fernet 암호화 저장"
+requires-python = ">=3.11"
+
+# Dockerfile 이 tomllib 로 이 목록을 그대로 읽어 pip install 한다 (consumer 와 동일 방식).
+# → 의존성 단일 출처. 버전은 backend/pyproject.toml(FastAPI 스택) / consumer(psycopg) 핀과 일치.
+dependencies = [
+    "fastapi==0.136.3",
+    "uvicorn==0.49.0",
+    "pydantic==2.13.4",
+    "pydantic-settings==2.14.1",
+    "sqlalchemy==2.0.50",
+    "psycopg[binary]==3.3.4",
+    "cryptography==45.0.7",
+    # Kafka 토픽 조회(AdminClient) — mapper/consumer 와 동일 핀.
+    # 메타데이터/오프셋만 읽으므로 [avro] extra(스키마 레지스트리)는 불필요.
+    "confluent-kafka==2.14.2",
+    # raw DQ 규칙 검증 (cdm.quality_admin 재사용) — mapper/consumer 와 동일 핀
+    "pyyaml==6.0.3",
+    "jsonschema==4.26.0",
+    # 설정·스키마 오브젝트 저장소(cdm.objstore) — 규칙 rw + 교차검증 기준 도메인 설정
+    "minio==7.2.20",
+    # ⚠ kubernetes 클라이언트는 일부러 넣지 않는다 — 매퍼 재기동/수집기 상태에 쓰는 건
+    #   pods list/delete 두 호출뿐이고 인증도 인클러스터 토큰+CA 파일이 전부라,
+    #   cdm.quality_admin 이 표준 라이브러리(urllib+ssl)로 직접 호출한다.
+]
+
+[tool.uv]
+package = false

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Data Layer">
+  <!--
+    Data Layer 심볼 — 스퀘어클 타일 위에 겹쳐 쌓인 3개의 레이어(적재된 데이터).
+    favicon(index.html <link rel="icon">)과 로고(.logo-mark)가 이 파일 하나를 공유한다.
+  -->
+  <defs>
+    <linearGradient id="dl-tile" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8CCBFF"/>
+      <stop offset=".52" stop-color="#3182F6"/>
+      <stop offset="1" stop-color="#1B54C8"/>
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="14.5" fill="url(#dl-tile)"/>
+  <g fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12.6 29.9 24 35.6 35.4 29.9" opacity=".45"/>
+    <path d="M12.6 23.6 24 29.3 35.4 23.6" opacity=".72"/>
+  </g>
+  <path d="M24 12 35.7 17.5 24 23 12.3 17.5Z" fill="#fff" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/>
+</svg>

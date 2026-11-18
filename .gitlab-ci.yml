@@ -158,8 +158,9 @@ include:
   - local: '.gitlab/ci/airflow-rsync.yml' # Airflow rsync CI
 
   # ------------------------------------
-  # [Data Orchestration Code]
+  # [Data Layer API]
   # ------------------------------------
+  - local: '.gitlab/ci/api.yml'           # Data Layer API CI
 
   # ------------------------------------
   # [Data Pipeline]
@@ -189,8 +190,9 @@ include:
   - local: '.gitlab/cd/airflow-rsync.yml' # Airflow rsync deploy
 
   # ------------------------------------
-  # [Data Orchestration Code]
+  # [Data Layer API]
   # ------------------------------------
+  - local: '.gitlab/cd/api.yml'           # Data Layer API deploy
 
   # ------------------------------------
   # [공통]
