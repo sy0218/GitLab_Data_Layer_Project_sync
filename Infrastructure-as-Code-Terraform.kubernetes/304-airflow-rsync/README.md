@@ -149,8 +149,8 @@ argocd app sync airflow-rsync
 - **values·스크립트 변경 = MR → merge → CD** — `checksum/script` 가 바뀌면 Sync Pod 가 Recreate 된다. ConfigMap 템플릿은 **주석만 고쳐도** 해시가 바뀐다.
 - **READY 0/1**(Argo 는 Progressing) = 마지막 동기화가 한 노드 이상에서 실패 — 로그의 `FAIL <ip>` 를 본다(노드 다운·SSH 키·`authorized_keys`·대상 경로).
   `retrySeconds`(30)마다 다시 시도하므로 복구되면 30초 안에 Ready 로 돌아온다. 그동안은 파서와 워커가 다른 코드를 볼 수 있다(304 README '전 노드에 마쳐야 끝난 것이다').
-- **감시 = 302 의 Argo 앱 상태 수집** — 이 파드는 메트릭을 내지 않는다. readiness 가 '전 노드 동기화 성공' 이라 실패하면 Argo 앱 `airflow-rsync` 가 Progressing 이 되고,
-  302 argocd 잡의 `argocd_app_info{name="airflow-rsync"}` 가 Healthy 아님 10분 → 알림 **R1 코드 동기화 실패**(Discord) · Airflow 대시보드 '앱 상태 (Argo CD)'.
+- **감시 = 302 의 Argo 앱 상태 수집** — 이 파드는 메트릭도 Argo 호출도 없이 결과를 Ready 로만 남긴다(전 노드 성공 = Ready). NotReady 가 되면 이 Deployment 를 지켜보는 Argo 컨트롤러가 앱 `airflow-rsync` 를 Progressing 으로 계산하고,
+  302 argocd 잡이 그 결과(`argocd_app_info{name="airflow-rsync"}`)를 긁어 Healthy 아님 10분 → 알림 **R1 코드 동기화 실패**(Discord) · Airflow 대시보드 '앱 상태 (Argo CD)'.
   Argo 앱 이름을 바꾸면 R1 이 조용히 빠진다(302 README '알림').
 - 루프가 멈추면 heartbeat 가 오래돼 livenessProbe 가 재시작한다(임계 = `2 × intervalSeconds + 300` 초).
 - 로그 `inotifywait 종료 → Pod 재시작` + RESTARTS 증가 = 감시가 죽었다(위 '감시 루프'). 반복되면 ap 의 inotify 한도부터 본다
