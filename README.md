@@ -159,5 +159,6 @@ Kubernetes Secret
 | 🌐 **베어메탈 로드밸런서 구성 및 VIP 광고 모니터링 (`MetalLB`)** | [📘 정리 문서](./docs/monitoring/metallb.md) | [📊 Grafana 대시보드](http://data-layer-grafana/d/data-layer-metallb) |
 | 🐘 **PostgreSQL 고가용성(HA) 클러스터 및 앱 접속 경로 모니터링 (`CNPG`)** | [📘 정리 문서](./docs/monitoring/postgres.md) | [📊 Grafana 대시보드](http://data-layer-grafana/d/data-layer-postgres) |
 | 📨 **Kafka 브로커 / 컨트롤러 쿼럼 및 데이터 흐름(lag / DLQ) 모니터링 (`KRaft`)** | [📘 정리 문서](./docs/monitoring/kafka.md) | [📊 Grafana 대시보드](http://data-layer-grafana/d/data-layer-kafka) |
+| 🌀 **Airflow 스케줄러 / DAG 실행 / 태스크 리소스 및 코드 동기화(rsync) 모니터링 (`StatsD`)** | [📘 정리 문서](./docs/monitoring/airflow.md) | [📊 Grafana 대시보드](http://data-layer-grafana/d/data-layer-airflow) |
 
 ---
