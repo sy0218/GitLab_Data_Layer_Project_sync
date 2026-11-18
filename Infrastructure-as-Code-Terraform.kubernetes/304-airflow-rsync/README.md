@@ -91,7 +91,9 @@ argocd app set airflow-rsync --revision develop --validate=false      # develop 
 ```
 
 - 파드마다 시작 직후 `Readiness probe failed` 이벤트가 1건씩 있다 — 첫 검사가 첫 동기화(약 1초)보다 먼저 돌아서다. 10초 뒤 검사에서 Ready.
-- 재시도(`retrySeconds`)는 클러스터에서 리허설하지 않았다 — busybox 시험(아래 '감시 루프')으로 확인했고, 클러스터에서 볼 때는 아래 '일상 운영' 의 리허설 명령.
+- 재시도(`retrySeconds`)는 2026-11-17 알림 R1 시험으로 클러스터에서 리허설했다(KST — s2 의 `<repoPath>/dags` 를 잠금, 명령은 아래 '일상 운영'):
+  00:11:36 `chattr +i` + 프로브 파일 → 00:11:51 NotReady(로그 `OK .39` / `FAIL .40`) → 00:12:21 Argo Progressing(Degraded 아님) → 00:22:57 R1 Firing →
+  00:23:28 `chattr -i` → **00:23:43 Ready(15초 — retrySeconds 30 안에)** · s2 에 프로브 반영 → 재시작 0.
 
 ## 확인
 
@@ -147,6 +149,9 @@ argocd app sync airflow-rsync
 - **values·스크립트 변경 = MR → merge → CD** — `checksum/script` 가 바뀌면 Sync Pod 가 Recreate 된다. ConfigMap 템플릿은 **주석만 고쳐도** 해시가 바뀐다.
 - **READY 0/1**(Argo 는 Progressing) = 마지막 동기화가 한 노드 이상에서 실패 — 로그의 `FAIL <ip>` 를 본다(노드 다운·SSH 키·`authorized_keys`·대상 경로).
   `retrySeconds`(30)마다 다시 시도하므로 복구되면 30초 안에 Ready 로 돌아온다. 그동안은 파서와 워커가 다른 코드를 볼 수 있다(304 README '전 노드에 마쳐야 끝난 것이다').
+- **감시 = 302 의 Argo 앱 상태 수집** — 이 파드는 메트릭을 내지 않는다. readiness 가 '전 노드 동기화 성공' 이라 실패하면 Argo 앱 `airflow-rsync` 가 Progressing 이 되고,
+  302 argocd 잡의 `argocd_app_info{name="airflow-rsync"}` 가 Healthy 아님 10분 → 알림 **R1 코드 동기화 실패**(Discord) · Airflow 대시보드 '앱 상태 (Argo CD)'.
+  Argo 앱 이름을 바꾸면 R1 이 조용히 빠진다(302 README '알림').
 - 루프가 멈추면 heartbeat 가 오래돼 livenessProbe 가 재시작한다(임계 = `2 × intervalSeconds + 300` 초).
 - 로그 `inotifywait 종료 → Pod 재시작` + RESTARTS 증가 = 감시가 죽었다(위 '감시 루프'). 반복되면 ap 의 inotify 한도부터 본다
   (root 인스턴스 512 — Ansible `user_open_files`, 302 README '첫 설치'. 2026-11-01 ap 사용량 136).

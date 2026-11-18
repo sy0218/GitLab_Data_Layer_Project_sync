@@ -1,6 +1,6 @@
 # 302-monitoring
 
-모니터링 3종 — 수집(Alloy) → 저장·질의(Prometheus) → 화면(Grafana).
+모니터링 3종 — 수집(Alloy) → 저장·질의(Prometheus) → 화면(Grafana). 여기에 Airflow 가 보내는 StatsD 를 받는 statsd-exporter 하나.
 **Argo CD 앱 `monitoring`** — develop merge 후 GitLab CD 가 배포한다(`helm install/upgrade` 를 쓰지 않는다). 처음부터 Argo 로 설치해(2026-10-27) helm 릴리스 기록이 없다.
 
 | 구성 | 오브젝트 (sync-wave) | 역할 |
@@ -8,6 +8,7 @@
 | Alloy | DaemonSet `alloy` (2) | 노드마다 1개(hostNetwork :12345, privileged), 서버(node)·컨테이너(cadvisor) 메트릭 노출. 설정 `alloy-config` |
 | Prometheus | PVC `prometheus-data` (0) · Deployment `prometheus` + Service + Ingress (1) | 스크랩·저장·질의. `nodeNames` s1, UI `http://data-layer-prometheus`(무인증). 설정 `prometheus-config` |
 | Grafana | PVC `grafana-data` (0) · Deployment `grafana` + Service + Ingress (2) | 대시보드 + 알림(→ Discord, 아래 '알림'). `nodeNames` s2, `http://data-layer-grafana`. 데이터소스 `grafana-datasource` |
+| statsd-exporter | Deployment `statsd-exporter` + Service (2) | Airflow 가 UDP 로 보내는 StatsD 를 받아 Prometheus 형식으로 노출(:9102). 받는 주소 = `global.statsd`(UDP 9125). 공식 `prom/statsd-exporter` 미러, 설정은 실행 인자뿐 |
 
 선행
 - 300-data-layer-base — 네임스페이스, Grafana 계정(공용 Secret `GF_SECURITY_ADMIN_*`)·Discord 웹훅(공용 Secret `DISCORD_WEBHOOK_URL` — 비면 Grafana 가 기동하지 못한다, 아래 '알림')·`GRAFANA_URL`(공용 ConfigMap), Prometheus `kubernetes_sd` 가 쓰는 권한(ClusterRoleBinding).
@@ -21,7 +22,9 @@
   없어도 Prometheus·Grafana 는 뜨지만 대상이 0 이라 P1(primary 없음)·P6(엔드포인트 없음)·P4(오퍼레이터 없음)가 울린다.
 - 301-kafka — 브로커 파드 라벨 `app=kafka` + 포트 이름 `metrics`(kafka-jmx 수집 잡) · Service `kafka-exporter` 의 `metrics` 포트(kafka-exporter 수집 잡) → 알림 K1~K6 · L1~L3 와 Kafka 대시보드가 쓴다.
   없어도 Prometheus·Grafana 는 뜨지만 대상이 0 이라 K1(브로커 3대 빠짐)·K2(Active 컨트롤러 없음)·K6(Schema Registry 없음)이 울린다.
-- 104-argocd + `argocd/monitoring.yaml` 등록.
+- 304-airflow — Secret `airflow-env` 의 `AIRFLOW__METRICS__STATSD_*`(보내는 쪽, 주소 = `global.statsd`) → 알림 AF1~AF3 와 Airflow 대시보드가 쓴다.
+  **이 차트(statsd-exporter Service)가 먼저 떠 있어야 한다** — Airflow 는 시작할 때 한 번만 주소를 찾고, 못 찾으면 재시작할 때까지 메트릭을 조용히 끈다(아래 '알림').
+- 104-argocd + `argocd/monitoring.yaml` 등록. Argo CD 컨트롤러의 `metrics` 포트(8082, NetworkPolicy 가 모든 네임스페이스에 열어 둔다)를 argocd 수집 잡이 긁는다 → 알림 AF4·R1.
 
 ## 설계
 
@@ -43,7 +46,10 @@
 
   Alloy 는 Service 가 없어 readiness 가 트래픽이 아니라 **DaemonSet 롤링(노드 하나씩)과 Argo Healthy** 에만 쓰인다. 초기 로드가 실패하면 Alloy 는 종료한다
   → Ready 가 안 되고 롤링은 첫 노드에서 멈춘다(나머지 노드는 옛 버전 그대로).
-- **이미지 태그는 3개(`imageTags.alloy/prometheus/grafana`)** — 각 소스 디렉토리 해시라 대시보드만 바뀌면 Grafana 만 재기동된다(`global.imageTag` 를 쓰지 않는다).
+- **이미지 태그는 4개(`imageTags.alloy/prometheus/grafana/statsdExporter`)** — 각 소스 디렉토리 해시라 대시보드만 바뀌면 Grafana 만 재기동된다(`global.imageTag` 를 쓰지 않는다).
+- **statsd-exporter 는 노드마다가 아니라 1개** — Airflow 파드는 노드 고정이 없어, 노드마다 받으면 파드가 옮겨 갈 때 옛 노드에 마지막 게이지 값(예: import 에러 1)이 남는다.
+  Service 하나에 포트 둘(Airflow → `statsd` UDP 9125 / Prometheus → `metrics` TCP 9102, kafka-exporter 와 같은 endpoints 수집). 이미지 ENTRYPOINT 에 `args` 만 넘긴다(TCP 수신은 빈 값으로 끔).
+  `global.statsd.host` 가 이 Service 의 FQDN 과 다르면 렌더가 fail 한다(301-rustfs 와 같은 검사) — Airflow 가 엉뚱한 곳으로 보내는 것을 렌더 때 막는다.
 
 **수집/스크랩 설정의 소유자는 이미지가 아니라 이 차트의 ConfigMap 이다.**
 alloy·prometheus 이미지는 `FROM` 한 줄(Harbor 경유 목적)이라 설정 변경에 재빌드·새 태그가 필요 없다.
@@ -72,6 +78,7 @@ Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이�
 | `metallb.yaml` | 101-metallb 규칙 6개(폴더 `MetalLB`, 1분 평가) — 식(A)은 값만 내고 threshold(C)가 판정한다 |
 | `postgres.yaml` | 103-cnpg + 303-postgres 규칙 6개(폴더 `PostgreSQL`, 1분 평가) — 제목 앞 `P1`~`P6` 는 설명끼리 서로 가리키는 번호 |
 | `kafka.yaml` | 301-kafka 규칙 9개(폴더 `Kafka`, 1분 평가) — K1~K6 클러스터 상태 / L1~L3 데이터 흐름(305~308 배포 전엔 값이 없어 조용하다) |
+| `airflow.yaml` | 304-airflow · 304-airflow-rsync 규칙 5개(폴더 `Airflow`, 1분 평가) — AF1~AF4 Airflow(StatsD · Argo 앱 상태) / R1 코드 동기화 |
 | `contactpoints.yaml` | 연락처 `discord` = **webhook + `payload.template`**(Discord JSON 을 직접 만든다), 해제 알림도 보낸다 |
 | `policies.yaml` | 모든 알림 → `discord`. 30초 모아 보내고, 묶음에 새 알림이 더해지면 5분 간격, 계속 울리면 6시간마다 다시 |
 
@@ -98,6 +105,11 @@ Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이�
 | L1 컨슈머가 30분 안에 못 따라잡음 | lag ÷ 최근 5분 처리 속도 > 1800초(커밋이 멈추면 `+Inf`) — 커밋한 그룹 전부, `dlq-replay-*` 만 제외 | 10m | warning |
 | L2 처리 실패 DLQ 유입 | `dlq*`(dlq.raw 제외)에 최근 1시간 메시지 > 0 — 1시간 창이라 마지막 메시지 1시간 뒤 해제 | 0s | warning |
 | L3 입력 불량 비율 5% 넘음 | 최근 1시간 `dlq.raw` ÷ `raw.*` > 5%(불량 10건 미만이면 계산 안 함) | 0s | warning |
+| AF1 스케줄러 멈춤 | 스케줄러 heartbeat 가 3분 동안 안 늘어남 → 어떤 DAG 도 새로 돌지 않는다(statsd-exporter 가 죽어도 울린다) | 2m | critical |
+| AF2 DAG 파일 import 에러 | dag-processor 가 읽지 못한 DAG 파일 > 0 — 체크아웃 저장 = 바로 배포라 깨진 파일이 그대로 들어온다 | 2m | warning |
+| AF3 DAG 실행 실패 | 최근 1시간 안에 실패로 끝난 DAG 실행(DAG 마다 따로) — 1시간 창이라 1시간 뒤 해제 | 0s | warning |
+| AF4 Airflow 파드 비정상 | Argo 앱 `airflow` 가 Healthy 아님 → api-server·scheduler·dag-processor 중 NotReady(API 서버가 죽으면 워커가 태스크를 못 시작한다) | 10m | warning |
+| R1 코드 동기화 실패 | Argo 앱 `airflow-rsync` 가 Healthy 아님 → readiness(전 노드 동기화 성공)가 깨짐 = 실패한 노드의 워커가 옛 코드로 돈다 | 10m | warning |
 
 웹훅 URL 이 들어오는 길:
 
@@ -132,6 +144,17 @@ CI/CD 알림과 같은 Discord 채널 → 웹훅 이름 "Grafana 짱짱이"가 �
   트랜잭션 프로듀서가 없어(idempotence 만) 따라잡으면 lag 이 정확히 0 이다 → 트랜잭션을 켜면 커밋 마커 때문에 lag 1 이 남아 L1 이 계속 울리니 최소 건수를 둔다.
   `--group` 을 주고 디버깅한 그룹은 오프셋 보존(기본 7일) 동안 lag 이 쌓여 L1 이 울린다 → 다 쓰면 `kafka-consumer-groups.sh --delete --group <이름>`
   (`--group` 없는 기본 console-consumer 는 auto commit 을 끄고 시작해 lag 이 생기지 않는다).
+- **Airflow 메트릭은 수집 순서에 기댄다** — statsd-exporter Service 가 먼저 있어야 한다. Airflow 3.1.5 는 첫 메트릭 때 주소를 한 번만 찾고(`airflow/stats.py` 38~45 —
+  `socket.gaierror` 면 `NoStatsLogger`), statsd 클라이언트는 그때 정한 IP 로만 보낸다 → Service 를 지웠다 다시 만들면(ClusterIP 가 바뀜) Airflow 코어를 재시작해야 다시 들어온다(그동안 AF1).
+- **AF3 는 `ti_failures` 가 아니라 DAG 실행 결과(`dagrun.duration.failed`, 스케줄러가 냄)로 본다** — 3.1.5 의 `ti_failures` 는 `handle_failure`(taskinstance.py 1524) ←
+  scheduler_job_runner.py 1012(실행기가 알린 비정상 종료 — 워커 파드가 죽는 경우 등)에서만 올라가고, 태스크가 예외로 끝나는 흔한 실패는 워커 → API 서버 경로라 메트릭이 없다.
+  DAG 실행 메트릭의 라벨은 `dag_id` + `run_type` 이라 식은 `sum by (dag_id)` 다.
+- **새 시계열의 첫 이벤트는 `increase()` 가 0 으로 본다** — statsd-exporter 가 다시 뜨면(전체 재부팅이 잦다) 시계열이 비었다가 첫 실패 때 1 로 새로 생긴다.
+  AF3 와 대시보드 'DAG 성공 / 실패' 는 `(increase(x[창]) > 0) or (x unless x offset 창)` 으로 새 시계열도 센다(`> 0` 이 없으면 `or` 가 0 을 남겨 뒤쪽이 버려진다).
+  실행 시간 패널은 요약값 `quantile="0.5"` 를 `>= 0` 으로 거른다 — 요약값은 마지막 관측 약 10분 뒤 `NaN` 이 된다(2026-11-18 패널 수정).
+- **AF2 는 Airflow 가 DAG 파일로 인정한 파일만 본다** — `dag_discovery_safe_mode`(기본 True)라 `airflow` 와 `dag` 글자가 둘 다 없는 파일은 읽지도 않아 import 에러도 없다(시험 첫 시도에서 확인). 실제 DAG 파일엔 항상 있다.
+- **AF4·R1 은 Argo 앱 이름(`airflow` / `airflow-rsync`)을 식에 박아 둔다** — Argo 앱 이름을 바꾸면 조용히 0 이 된다. kube-state-metrics 가 없어 파드 Ready 는 Argo 의 `argocd_app_info` 로 본다
+  (롤아웃이 끝난 뒤의 NotReady 는 Degraded 가 아니라 Progressing → `health_status!="Healthy"`).
 
 ```bash
 # 프로비저닝 확인 → starting … → finished … (Failed 가 없어야 한다)
@@ -225,16 +248,49 @@ K1 브로커 빠짐
 K2·K3·K4·K5 는 dev 에서 일으키면 쿼럼을 잃거나 디스크를 채워야 해서 식 값만 확인했다.
 L3 는 진짜 `dlq.raw` 에 넣으면 dlq_replay 대상이 되므로 가짜 값으로만 확인했다(불량 12 / 입력 100 → 0.12, 불량 5 → 계산 안 함, 입력 0 → +Inf).
 
+시험 기록(2026-11-16~17, **KST**) — AF3·AF2·R1·AF1. 상태·전송 수는 Kafka 때와 같은 방법(rules API + `/metrics` 의
+`grafana_alerting_notification_latency_seconds_count`)으로 봤다. Discord 전송 8번, 실패 0. 시험 DAG·파일은 체크아웃(= 운영 원본)에 잠깐 두고 지웠다:
+
+```text
+AF3 DAG 실행 실패 (시험 DAG zz_alert_test_fail — @once, 300MB 를 잡고 180초 뒤 raise)
+  23:51:53  DAG 파일 저장 → 23:52:54 DAG 4개 → unpause → 23:53:11 워커 파드 Running(ap)
+  23:53:51  대시보드 '태스크 메모리' = 475MiB (300MB + 태스크 실행기) · CPU 패널도 값 있음 → pause 라벨 조인 확인
+  23:56:53  dagrun.duration.failed 메트릭 → 23:57:09 Firing (첫 실패 = 새 시계열을 unless offset 이 잡음)
+  23:57:39  Discord FIRING · 'DAG 실패 (5분)' 패널 1 → DAG pause · 파일 삭제
+  00:57:02  Normal (1시간 창) → 00:57:32 Discord RESOLVED
+AF2 DAG 파일 import 에러
+  23:57:41  airflow / dag 글자가 없는 깨진 파일 → 5분 동안 import 에러 0 (safe mode 가 아예 안 읽음)
+  00:03:04  `from airflow.sdk import dag` + 없는 모듈로 바꿈 → 00:04:01 Pending → 00:06:02 Firing (for 2m)
+  00:06:32  Discord FIRING → 파일 삭제 → 00:06:47 에러 0 → 00:07:03 Normal
+  00:11:35  Discord RESOLVED (묶음 간격 5분 눈금)
+R1 코드 동기화 실패 (304-airflow-rsync README '일상 운영' 의 재시도 리허설과 같은 방법)
+  00:11:36  ssh s2 chattr +i <repoPath>/dags + ap 에 프로브 파일
+  00:11:51  rsync 파드 NotReady (로그 OK .39 / FAIL .40) → 00:12:21 Argo Progressing → 00:13:07 Pending
+  00:22:57  Firing (for 10m) → 00:23:27 Discord FIRING
+  00:23:28  chattr -i → 00:23:43 Ready (retrySeconds 30 안에) · s2 에 프로브 반영 → 00:24:59 Normal
+  00:28:31  Discord RESOLVED
+AF1 스케줄러 멈춤
+  00:28:31  kubectl -n data-layer scale deploy airflow-scheduler --replicas=0 (Argo 는 잠깐 OutOfSync)
+  00:31:02  Pending (heartbeat 3분 창이 빈 뒤) → 00:33:03 Firing (for 2m)
+  00:33:34  Discord FIRING → replicas 1 → 00:34:20 Ready → 00:35:05 Normal
+  00:38:37  Discord RESOLVED
+끝 상태 = 규칙 normal 39 · ap/s1/s2 dags 원래 3파일 · s2 lsattr 에 i 없음 · 시험 DAG 기록 삭제 · 워커 파드 0 · Argo airflow / airflow-rsync / monitoring Synced
+```
+
+AF4 는 R1 과 같은 식(`argocd_app_info`)이라 R1 시험으로 경로를 확인했다(코어 파드를 일부러 10분 넘게 NotReady 로 만들지 않았다).
+시험 중 대시보드 '평균 실행 시간 (6시간)' 패널이 첫 실행을 못 보는 것을 찾아(옛 식 range 결과가 전부 NaN) '실행 시간 (실행마다)' 로 고쳤다(2026-11-18).
+
 ## 배포 = MR → merge → CD
 
 ```text
-MR    : Monitoring:Hadolint · helm-lint · build   (이미지 3종 — 같은 해시 태그가 Harbor 에 있으면 빌드 생략)
-merge : Monitoring:deploy = Harbor 태그 3개 확인 → argocd app set imageTags.* → sync (wave 0 → 1 → 2) → wait --health
+MR    : Monitoring:Hadolint · helm-lint · build   (이미지 4종 — 같은 해시 태그가 Harbor 에 있으면 빌드 생략)
+merge : Monitoring:deploy = Harbor 태그 4개 확인 → argocd app set imageTags.* → sync (wave 0 → 1 → 2) → wait --health
 ```
 
 ```bash
-# 차트 검증 (IaC 디렉토리 기준) — imageTags 3개는 스키마 required
+# 차트 검증 (IaC 디렉토리 기준) — imageTags 4개는 스키마 required
 SETS=$(for d in alloy prometheus grafana; do echo "--set-string imageTags.$d=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_$d)"; done)
+SETS="$SETS --set-string imageTags.statsdExporter=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_statsd_exporter)"
 helm lint 302-monitoring -f values.common.yaml $SETS
 helm template monitoring 302-monitoring -f values.common.yaml $SETS | kubectl diff -f -   # 라이브와 대조
 ```
@@ -244,7 +300,7 @@ helm template monitoring 302-monitoring -f values.common.yaml $SETS | kubectl di
   readiness 가 실제 동작을 보므로 `app wait --health` 가 곧 확인이다(`/targets` 가 비는 경우만 예외 — '확인').
 - 대기 예산: Deployment 는 600초 안에 Ready 가 안 되면 Degraded(`progressDeadlineSeconds` 기본값) → wait 즉시 실패.
   DaemonSet(Alloy)은 Degraded 가 없어 `ARGOCD_WAIT_TIMEOUT` 900(sync·wait 각각 → 잡 40m)까지 기다린 뒤 실패한다.
-- CD 는 이 차트 경로나 이미지 디렉토리(`data_pipeline/data_layer_{alloy,prometheus,grafana}`)가 바뀐 merge 에만 돈다.
+- CD 는 이 차트 경로나 이미지 디렉토리(`data_pipeline/data_layer_{alloy,prometheus,grafana,statsd_exporter}`)가 바뀐 merge 에만 돈다.
   `values.common.yaml` 만 바뀐 경우(호스트명·스크랩 주기·메트릭 경로)는 CD 가 돌지 않으니 `argocd app sync monitoring` 으로 반영한다.
 
 ### 첫 설치 (2026-10-27)
@@ -272,6 +328,8 @@ argocd app set monitoring --revision develop --validate=false
 # 5) MR merge → CD 가 같은 매니페스트를 sync 해 파드 재시작 없이 이어받는다
 ```
 
+(2026-11-16 statsd-exporter 가 더해져 이미지는 4종이다 — 다시 설치한다면 1)·3) 에 `statsd-exporter` / `imageTags.statsdExporter`(`data_layer_statsd_exporter`)도 넣는다.)
+
 이 절차로 설치한 기록:
 
 ```text
@@ -298,6 +356,7 @@ ap 의 Alloy 만 `inotify_init: too many open files` 로 CrashLoopBackOff 였다
 |---|---|---|
 | 내부 질의 | `http://prometheus.data-layer.svc.cluster.local:9090` | Grafana 데이터소스 |
 | 내부 Grafana | `http://grafana.data-layer.svc.cluster.local:3000` | 305-api 서버사이드 대시보드 조회 |
+| StatsD 수신 | `statsd-exporter.data-layer.svc.cluster.local:9125`(UDP) = `global.statsd` | 304-airflow 코어 · 워커 파드 |
 | 외부 Prometheus | `http://data-layer-prometheus` | 브라우저 (디버깅 UI, 무인증) |
 | 외부 Grafana | `http://data-layer-grafana` | 브라우저 / iframe |
 
@@ -306,14 +365,19 @@ ap 의 Alloy 만 `inotify_init: too many open files` 로 CrashLoopBackOff 였다
 ## values 계약
 
 - `global.*` 은 **이 차트에 없다** — 저장소 루트 `values.common.yaml` 이 유일한 정의처다(`-f values.common.yaml`).
-  여기서 쓰는 것은 `namespace`(300 소유) · `harborRegistry` · `ingressClassName` · `hosts.grafana`/`hosts.prometheus` · `alloy.*MetricsPath` · `prometheus.scrapeInterval` 이다.
+  여기서 쓰는 것은 `namespace`(300 소유) · `harborRegistry` · `ingressClassName` · `hosts.grafana`/`hosts.prometheus` · `alloy.*MetricsPath` · `prometheus.scrapeInterval` · `statsd.host`/`statsd.port` 이다.
+  `statsd.*` 는 304-airflow 도 같은 값을 읽는다(보내는 주소) — 바꾸면 302 Service 와 Airflow env 가 같이 바뀌고, Airflow 코어가 재시작돼야 새 주소를 쓴다.
 - `imageTags.*` 는 차트 로컬 값이고 values.yaml 에 없다 — CD 가 Argo 파라미터로 넣는다. 직접 helm 을 쓸 때도 `--set-string`
   (숫자뿐인 해시를 `--set` 으로 넣으면 int 가 되어 스키마 위반).
 - `hosts.grafana` 는 300 의 `GRAFANA_URL` 과 같은 값에서 온다. Grafana 자신의 `GF_SERVER_ROOT_URL` 은 이 차트가
   그 키를 `configMapKeyRef` 로 번역해 넣는다(300 에 사본 키 없음) — Ingress 주소와 Grafana 가 믿는 자기 주소가 어긋날 수 없다.
 - `alloy.*MetricsPath` — config.alloy 컴포넌트 이름과 결합된 경로. Prometheus 스크랩 경로와 Alloy 프로브(startup = cadvisor, readiness = node)가
   같은 값을 본다 → 컴포넌트 이름만 바꾸고 경로를 안 바꾸면 Alloy 가 Ready 가 안 돼 롤링이 첫 노드에서 멈춘다.
-- 스크랩 잡 8개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator · metallb · postgres-svc) 전부 kubernetes_sd 다.
+- 스크랩 잡 10개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator · metallb · postgres-svc · statsd-exporter · argocd) 전부 kubernetes_sd 다.
+  statsd-exporter 잡은 kafka-exporter 와 같은 모양(`role: endpoints`, Service `statsd-exporter` 의 `metrics` 포트만 — 같은 Service 의 UDP `statsd` 포트는 제외).
+  argocd 잡은 `argocd` 네임스페이스의 application-controller 파드 `metrics` 포트(8082 — metrics Service 가 없다)를 긁고 `metric_relabel` 로 `argocd_app_info` 하나만 남긴다(나머지 약 700줄은 버림).
+  Alloy cAdvisor 는 `allowlisted_container_labels` 에 `dag_id`·`task_id` 를 더했다 — KubernetesExecutor 워커 파드 라벨인데 containerd 가 파드 라벨을 pause 컨테이너에만 실어서,
+  태스크 컨테이너(`base`)의 값은 대시보드에서 파드 이름(`container_label_io_kubernetes_pod_name`)으로 이어 붙인다(시계열 수는 안 늘어난다 — 이미 있는 pause 시계열에 라벨만).
   postgres-svc 잡은 `role: endpointslice` 로 303 의 `-rw`·`-external` Service 의 Ready 엔드포인트만 골라 그 파드의 9187 을 긁고 샘플은 전부 버린다
   → `up{service, pod}` 만 남아 'Service 가 지금 이 파드로 보낸다' 가 된다(알림 P6 · 대시보드 'Service → 파드'). EndpointSlice 는 Service 쪽에서 갱신돼 파드 라벨 지연이 없다.
   kafka-jmx 잡은 파드 라벨 `app=kafka` + 포트 이름 `metrics` 로 301-kafka 브로커 파드(:9404)를 발견한다 — static 타깃도, 복사본 값도 없다(instance = 파드 이름 kafka-N).
@@ -326,8 +390,8 @@ ap 의 Alloy 만 `inotify_init: too many open files` 로 CrashLoopBackOff 였다
 ## 확인
 
 ```bash
-argocd app get monitoring --show-params                       # Synced / Healthy + 태그 3개
-kubectl -n data-layer get pod -l 'app in (alloy,prometheus,grafana)' -o wide   # alloy 는 노드마다 1개
+argocd app get monitoring --show-params                       # Synced / Healthy + 태그 4개
+kubectl -n data-layer get pod -l 'app in (alloy,prometheus,grafana,statsd-exporter)' -o wide   # alloy 는 노드마다 1개
 
 # 수집 대상 — 잡별 up 수 (첫 수집은 scrapeInterval 60초 뒤)
 curl -s http://data-layer-prometheus/api/v1/targets | python3 -c "
@@ -344,6 +408,12 @@ done
 2026-10-27 기준 수집 대상은 alloy-node 3 · alloy-cadvisor 3 · kafka-jmx 3 · kafka-exporter 1 · cnpg-operator 1 = 11개 모두 up 이다
 (postgres 잡은 303 이 아직 설치되지 않아 대상이 0개). 2026-10-28 303 설치 뒤로는 postgres 2개(primary·replica)가 더해져 13개다. 2026-11-07 metallb 잡(controller 1 + speaker 3)이 더해져 17개다.
 2026-11-10 postgres-svc 잡(`-rw` 1 + `-external` 1 — 둘 다 primary)이 더해져 19개다. 2026-11-11 Kafka 대시보드·알림은 기존 kafka-jmx · kafka-exporter 잡을 그대로 써서 19개 그대로다.
+2026-11-16 statsd-exporter 1 + argocd 1 이 더해져 21개다. Airflow 메트릭(`airflow_*`)은 304 가 보내기 시작한 뒤부터 들어온다 — 수집 통로만 따로 볼 때는 UDP 한 줄을 보내 본다:
+
+```bash
+kubectl -n data-layer exec deploy/airflow-scheduler -- python -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"statsd_smoke_test,dag_id=smoke:1|c", ("statsd-exporter.data-layer.svc.cluster.local", 9125))'
+kubectl -n data-layer exec deploy/statsd-exporter -- wget -qO- localhost:9102/metrics | grep smoke   # statsd_smoke_test{dag_id="smoke"} 1 (exporter 재시작 전까지 남는다, 무해)
+```
 
 ## 주의
 
@@ -353,3 +423,6 @@ done
 - 노드를 새로 만들거나 늘리면 Ansible `user_open_files` 를 먼저 돌린다 — 없으면 컨테이너가 많은 노드에서 Alloy 만 CrashLoop 한다.
 - 알림 파일(`provisioning/alerting/`)이 깨지면 Grafana 가 기동하지 못한다 → 되돌리기는 `argocd app set monitoring --helm-set-string imageTags.grafana=<이전 태그>` + `argocd app sync monitoring`, 그다음 MR revert.
 - Alloy DaemonSet 에 `maxSurge` 를 켜지 않는다 — hostNetwork 라 새 파드와 옛 파드가 같은 노드 포트 12345 를 두고 부딪친다(기본 maxUnavailable 1 이 옛 파드를 먼저 내린다).
+- `configmap-alloy.yaml` 의 목록은 닫는 `]` 가 다음 줄이면 마지막 항목에도 쉼표가 필요하다 — 빠지면 Alloy 가 설정을 못 읽어 롤링이 첫 노드에서 멈추는데,
+  CI helm-lint 는 ConfigMap 안의 문자열이라 통과시킨다 → 커밋 전에 `kubectl -n data-layer exec -i ds/alloy -- /bin/alloy validate /dev/stdin < <렌더한 config.alloy>`(prometheus.yml 은 promtool 로).
+- statsd-exporter 는 값을 메모리에만 든다 — 재시작하면 카운터가 처음부터다(Prometheus 가 reset 으로 처리). Service 를 지웠다 다시 만들면 Airflow 코어도 재시작한다(위 '알림').

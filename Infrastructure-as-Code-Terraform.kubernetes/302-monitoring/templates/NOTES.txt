@@ -1,7 +1,7 @@
 [모니터링 스택 배포 완료]
 Release: {{ .Release.Name }}
 Chart  : {{ .Chart.Name }}-{{ .Chart.Version }} (배포 = Argo CD 앱 monitoring)
-Image  : alloy:{{ .Values.imageTags.alloy }} / prometheus:{{ .Values.imageTags.prometheus }} / grafana:{{ .Values.imageTags.grafana }}
+Image  : alloy:{{ .Values.imageTags.alloy }} / prometheus:{{ .Values.imageTags.prometheus }} / grafana:{{ .Values.imageTags.grafana }} / statsd-exporter:{{ .Values.imageTags.statsdExporter }}
          (각 data_layer_<이름> 디렉토리 해시 — MR CI 가 빌드, CD 가 Argo 파라미터로 넣는다)
 
 
@@ -20,6 +20,10 @@ Image  : alloy:{{ .Values.imageTags.alloy }} / prometheus:{{ .Values.imageTags.p
    - Deployment → Prometheus 메트릭 시각화
    - 접속: http://{{ .Values.global.hosts.grafana }}
 
+4. statsd-exporter
+   - Deployment 1개 → Airflow 가 UDP 로 보내는 StatsD 를 받아 Prometheus 형식으로 노출
+   - 받는 주소: {{ .Values.global.statsd.host }}:{{ .Values.global.statsd.port }} (UDP) → Airflow 보다 먼저 떠 있어야 한다
+
 
 [전체 흐름]
 Node / Container
@@ -28,7 +32,7 @@ Node / Container
       ↓
   Prometheus
       ↑
-PostgreSQL / Kafka
+PostgreSQL / Kafka / statsd-exporter (← Airflow StatsD)
       ↓
    Grafana
       ↓
@@ -82,7 +86,7 @@ prometheus.nodeNames: {{ .Values.prometheus.nodeNames | toJson }}  /  grafana.no
 
 [확인]
 argocd app get monitoring --show-params
-kubectl -n {{ .Values.global.namespace }} get ds/alloy deploy/prometheus deploy/grafana
+kubectl -n {{ .Values.global.namespace }} get ds/alloy deploy/prometheus deploy/grafana deploy/statsd-exporter
 kubectl -n {{ .Values.global.namespace }} get cm alloy-config prometheus-config grafana-datasource
 → Prometheus /targets에서 모든 Target이 UP인지 확인
 

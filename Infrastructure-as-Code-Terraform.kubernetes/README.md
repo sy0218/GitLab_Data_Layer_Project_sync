@@ -341,7 +341,7 @@ merge → develop
 | `kafka` | `301-kafka` | `data_pipeline/data_layer_kafka{,_schema_registry,_ui,_exporter}` (4종 — 표는 `.gitlab/ci/kafka.yml` 의 `.kafka:images`) | `.gitlab/cd/kafka.yml` |
 | `rustfs` | `301-rustfs` | `data_pipeline/data_layer_rustfs` (RustFS 1.0.3 + `mc`) | `.gitlab/cd/rustfs.yml` |
 | `neo4j` | `301-neo4j` | `data_pipeline/data_layer_neo4j` (`neo4j:5.26.30-community` FROM 한 줄) | `.gitlab/cd/neo4j.yml` |
-| `monitoring` | `302-monitoring` | `data_pipeline/data_layer_{alloy,prometheus,grafana}` (3종 — 표는 `.gitlab/ci/monitoring.yml` 의 `.monitoring:images`) | `.gitlab/cd/monitoring.yml` |
+| `monitoring` | `302-monitoring` | `data_pipeline/data_layer_{alloy,prometheus,grafana,statsd_exporter}` (4종 — 표는 `.gitlab/ci/monitoring.yml` 의 `.monitoring:images`) | `.gitlab/cd/monitoring.yml` |
 | `postgres` | `303-postgres` | `data_pipeline/data_layer_postgres` (태그 = `<PG 버전>-<해시>` — `.gitlab/scripts/postgres-tag.sh`, 이미지 정보는 `.gitlab/ci/postgres.yml` 의 `.postgres:image`) | `.gitlab/cd/postgres.yml` |
 | `airflow` | `304-airflow` | `data_pipeline/data_layer_airflow` 의 빌드 입력 3파일(태그 = `Dockerfile`·`Dockerfile.dockerignore`·`requirements.txt` 해시 — `.gitlab/scripts/airflow-tag.sh`, 이미지 정보는 `.gitlab/ci/airflow.yml` 의 `.airflow:image`) | `.gitlab/cd/airflow.yml` |
 | `airflow-rsync` | `304-airflow-rsync` | `data_pipeline/data_layer_rsync` (`alpine:3.24.1` + rsync·openssh-client·inotify-tools — Harbor 이름은 `rsync`, 앱 이름과 다르다) | `.gitlab/cd/airflow-rsync.yml` |
@@ -1392,12 +1392,13 @@ kubectl -n data-layer get pod -l app=neo4j -o wide -w
   - 수집 → `Alloy` (데몬셋, hostNetwork `:12345`)
   - 메트릭 시계열 저장 → `Prometheus` (디플로이먼트)
   - 시각화 → `Grafana` (디플로이먼트)
+  - Airflow 가 보내는 `StatsD` 수신 → `statsd-exporter` (디플로이먼트 1개, 2026-11-16)
 - **ArgoCD 관리 → develop merge 후 GitLab CD 가 배포 (`helm install/upgrade` 를 쓰지 않는다)**
 - **sync-wave: ConfigMap·PVC(0) → Prometheus(1) → Grafana·Alloy(2)** → DaemonSet 은 Argo 에서 Degraded 가 없어 마지막 (→ `302-monitoring/README.md` '설계')
 - `Prometheus/Grafana` 는 `values.yaml` 의 `nodeNames(nodeAffinity)`로 배치 노드를 고정 (`Alloy` 는 `DaemonSet` 이라 대상이 아님)
 - **설정 `ConfigMap` 3종(`alloy-config`/`prometheus-config`/`grafana-datasource`)을 이 차트가 소유 → 파드의 `checksum` 어노테이션이 해시를 들고 있어 merge 후 Argo sync 만으로 롤아웃**
 - **대시보드 JSON · 알림 설정(규칙 / 연락처 / 정책)은 Grafana 이미지에 굽는다** → 알림은 Discord(웹훅 URL = 300 공유 Secret `DISCORD_WEBHOOK_URL`, 연락처는 webhook + Discord JSON 페이로드) (→ `302-monitoring/README.md` '알림')
-  - 컴포넌트별 대시보드 + 알림 규칙: MetalLB(A1~A6) · PostgreSQL / CNPG(P1~P6) · Kafka(K1~K6 · L1~L3) → 정리 문서 `docs/monitoring/<컴포넌트>.md`(저장소 루트)
+  - 컴포넌트별 대시보드 + 알림 규칙: MetalLB(A1~A6) · PostgreSQL / CNPG(P1~P6) · Kafka(K1~K6 · L1~L3) · Airflow(AF1~AF4 · R1) → 정리 문서 `docs/monitoring/<컴포넌트>.md`(저장소 루트)
 
 ```bash
 # =====================================================
@@ -1412,8 +1413,8 @@ kubectl -n data-layer get pod -l app=neo4j -o wide -w
 # → 노드 포트 12345 가 비어 있어야 한다 (ss -lnt)
 
 # 3. Harbor 이미지 준비
-# → MR CI 가 data_layer_{alloy,prometheus,grafana} 디렉토리 해시(12자리)를 태그로 빌드/Push
-# → global.imageTag 를 쓰지 않는다 (imageTags.* 3개는 ArgoCD 앱 파라미터)
+# → MR CI 가 data_layer_{alloy,prometheus,grafana,statsd_exporter} 디렉토리 해시(12자리)를 태그로 빌드/Push
+# → global.imageTag 를 쓰지 않는다 (imageTags.* 4개는 ArgoCD 앱 파라미터)
 
 # 4. 300-data-layer-base 선행 배포
 # → Grafana 계정(GF_SECURITY_ADMIN_*) · GRAFANA_URL · Prometheus SD 권한(ClusterRoleBinding)
@@ -1427,8 +1428,9 @@ kubectl -n data-layer get pod -l app=neo4j -o wide -w
 # 1. 배포 (ArgoCD — 104-argocd 'CD 흐름')
 # =====================================================
 
-# imageTags 3개는 schema 필수라 직접 넣는다
+# imageTags 4개는 schema 필수라 직접 넣는다
 SETS=$(for d in alloy prometheus grafana; do echo "--set-string imageTags.$d=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_$d)"; done)
+SETS="$SETS --set-string imageTags.statsdExporter=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_statsd_exporter)"
 helm lint 302-monitoring -f values.common.yaml $SETS
 
 # 렌더링 확인
@@ -1452,15 +1454,15 @@ argocd app wait monitoring --health
 # ArgoCD 는 helm template 으로 렌더해 적용한다 → helm ls 에 monitoring 릴리스는 없다
 argocd app get monitoring --show-params
 
-→ Sync Status = Synced / Health Status = Healthy / imageTags.* = 배포한 해시 3개
+→ Sync Status = Synced / Health Status = Healthy / imageTags.* = 배포한 해시 4개
 
 
 # =====================================================
 # 3. 워크로드 / PVC 확인
 # =====================================================
 
-# Alloy 는 모든 Node 에 1개 / Prometheus(s1)·Grafana(s2) 는 지정 Node 에 1개
-kubectl -n data-layer get pod -o wide -l 'app in (alloy,prometheus,grafana)'
+# Alloy 는 모든 Node 에 1개 / Prometheus(s1)·Grafana(s2) 는 지정 Node 에 1개 / statsd-exporter 는 아무 Node 에 1개
+kubectl -n data-layer get pod -o wide -l 'app in (alloy,prometheus,grafana,statsd-exporter)'
 
 # Prometheus·Grafana PVC 가 Longhorn 에 바인딩됐는지 (Argo 앱을 지워도 남는다 — Delete=false)
 kubectl -n data-layer get pvc prometheus-data grafana-data
@@ -1479,6 +1481,7 @@ for (job, h), n in sorted(c.items()): print(f'{job:16} {h:7} {n}')"
 → 2026-10-27: alloy-node 3 · alloy-cadvisor 3 · kafka-jmx 3 · kafka-exporter 1 · cnpg-operator 1 = 11개 up
   (postgres 잡은 303 이 없으면 대상 0 / 전부 비어 있으면 300 의 RBAC 확인)
 → 2026-11-10: 위 11개 + postgres 2 · metallb 4 · postgres-svc 2 = 19개 up
+→ 2026-11-16: 위 19개 + statsd-exporter 1 · argocd 1 = 21개 up (airflow_* 메트릭은 304 가 StatsD 로 보내야 생긴다)
 
 
 # =====================================================
@@ -1493,7 +1496,7 @@ kubectl -n data-layer get cm grafana-datasource \
 
 → http://prometheus.data-layer.svc.cluster.local:9090
 
-# 대시보드 3종(MetalLB · PostgreSQL · Kafka) + 알림 규칙 21개(MetalLB 6 · PostgreSQL 6 · Kafka 9)는 이미지에 구워져 자동 프로비저닝
+# 대시보드 4종(MetalLB · PostgreSQL · Kafka · Airflow) + 알림 규칙 26개(MetalLB 6 · PostgreSQL 6 · Kafka 9 · Airflow 5)는 이미지에 구워져 자동 프로비저닝
 # http://data-layer-grafana  (화면에서 고친 대시보드는 그 JSON 파일이 바뀌는 배포 때 파일 내용으로 덮인다 → 남길 변경은 export 해 파일로)
 
 # [주의] Argo 앱을 지워도 PVC 는 남는다(Delete=false) → kubectl delete pvc 는 대시보드·메트릭 삭제
@@ -1636,6 +1639,7 @@ kubectl -n data-layer get cluster data-layer-postgres -w
 - **DAG/코드:** 각 노드 `hostPath` `/data_layer_project/data_pipeline/data_layer_airflow` (이미지에 없다 → 반영은 rsync, 배포가 아니다)
   - `ap`: 원본 (모노레포 체크아웃 — 저장 = 3노드 반영)
   - `s1`/`s2`: `304-airflow-rsync` 가 맞추는 사본
+- **감시:** Secret 의 `AIRFLOW__METRICS__STATSD_*`(주소 `global.statsd`) → `302` statsd-exporter → 대시보드 `data-layer-airflow` + 알림 AF1~AF4 (→ `docs/monitoring/airflow.md` — `302` 가 먼저 떠 있어야 한다)
 
 ```bash
 # =====================================================
@@ -1823,6 +1827,7 @@ kubectl -n data-layer delete pod \
 - **원본** = `ap` 의 모노레포 체크아웃 `/data_layer_project/data_pipeline/data_layer_airflow` → `inotify` 로 감시, 저장 5초 뒤 `rsync over SSH` 로 `s1/s2` 에 전파
   - 변경이 없어도 `intervalSeconds(1800s)` 마다 전체 동기화, 실패하면 `retrySeconds(30s)` 뒤 재시도
   - `READY 1/1` = 전 노드 동기화 성공 = Argo `Healthy`
+- **감시:** 메트릭 없이 `302` argocd 잡의 `argocd_app_info{name="airflow-rsync"}` → Healthy 아님 10분이면 알림 R1 (재시도 리허설 2026-11-17 — 해제 15초 만에 Ready)
 
 ```bash
 # =====================================================

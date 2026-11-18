@@ -1,6 +1,6 @@
 # ================================================================
 # [monitoring]
-#   - Monitoring (Alloy / Prometheus / Grafana)
+#   - Monitoring (Alloy / Prometheus / Grafana / StatsD Exporter)
 #   - CI 항목
 #     → Dockerfile 정적 검사 (이미지 4종)
 #     → 차트 정적 검사 (helm lint + template)
