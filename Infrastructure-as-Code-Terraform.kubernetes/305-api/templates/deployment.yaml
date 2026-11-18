@@ -77,20 +77,37 @@ spec:
                   name: {{ .Values.global.postgres.clusterName }}-app-user
                   key: password
 
-          # /health 는 무인증 경로 (그 외 /api/* 는 X-API-Key)
+          # DB 연결 확인 (최초 기동 시 1회)
+          #   → /health 는 DB 연결을 확인하지 않으므로 별도 검증
+          #   → DB 연결 실패 시 Ready 진입 차단 → 잘못된 설정으로 배포되는 것 방지
+          #   → 이후 재검증하지 않아 DB 일시 장애에도 Ready 상태 유지
+          #   → 최대 5분 대기 (10초 × 30회) → 초과 시 컨테이너 재시작
+          startupProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "from sqlalchemy import create_engine, text; from data_layer_api.settings import settings; create_engine(settings.db_url, connect_args={'connect_timeout': 5}).connect().execute(text('SELECT 1'))"
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 30
+
+          # 애플리케이션 준비 상태 확인
+          #   → /health 는 무인증 경로, DB 연결 상태는 확인하지 않음
+          #   → startupProbe 통과 후 실행되므로 initialDelaySeconds 불필요
           readinessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 10
             periodSeconds: 10
             failureThreshold: 3
 
+          # 애플리케이션 프로세스 정상 동작 여부 확인
+          #   → 응답 실패 6회 누적 시 컨테이너 재시작
           livenessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 30
             periodSeconds: 60
             failureThreshold: 6
 
