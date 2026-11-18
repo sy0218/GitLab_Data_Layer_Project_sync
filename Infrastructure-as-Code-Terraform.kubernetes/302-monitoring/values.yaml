@@ -69,7 +69,7 @@ statsdExporter:
 # ===============================================
 # [이미지 태그]
 # - imageTags는 values에 정의하지 않고 ArgoCD 파라미터로 주입
-#   → imageTags.alloy / imageTags.prometheus / imageTags.grafana (스키마 required)
+#   → imageTags.alloy / imageTags.prometheus / imageTags.grafana / imageTags.statsdExporter (스키마 required)
 # - 이미지별 소스 디렉토리 해시(12자리)를 태그로 사용
 #   → 직접 helm 을 쓸 때도 --set-string imageTags.alloy=$(sh .gitlab/scripts/dir-hash.sh data_pipeline/data_layer_alloy) …
 # - 이미지별 태그를 분리해 변경된 컴포넌트만 재배포
