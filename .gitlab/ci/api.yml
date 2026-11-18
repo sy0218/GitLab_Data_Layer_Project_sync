@@ -1,0 +1,77 @@
+# ================================================================
+# [api]
+#   - Data API (관리 화면 + REST → 공용 모듈 / 화면 / 프로세서까지 COPY 하는 이미지)
+#   - CI 항목
+#     → Dockerfile 정적 검사
+#     → 차트 정적 검사 (helm lint + template)
+#     → 이미지 빌드 (빌드 입력 해시 태그로 Harbor push)
+# 
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 0. 이미지 = 소스 디렉토리 / Harbor 이름 / 태그 계산 스크립트 / 빌드 컨텍스트
+#   → lint / build / deploy(cd/api.yml) 가 같은 값을 본다
+#   → 태그 = Dockerfile 이 COPY 하는 입력 + .dockerignore 해시 → api-tag.sh (목록 = rules.yml changes-api)
+#   → 빌드 컨텍스트 = data_pipeline (Dockerfile 이 상위 폴더 파일까지 COPY) → build-app-image.sh 의 APP_BUILD_CONTEXT
+# ----------------------------------------------------------------
+.api:image:
+  variables:
+    APP_IMAGE_DIR: "${CI_PROJECT_DIR}/data_pipeline/data_layer_api"
+    APP_IMAGE_NAME: "api"
+    APP_IMAGE_TAG_SCRIPT: "api-tag.sh"
+    APP_BUILD_CONTEXT: "${CI_PROJECT_DIR}/data_pipeline"
+
+# ----------------------------------------------------------------
+# 1. GitLab CI 에 필요한 이미지 준비
+# → 정적 검사 / 단위 테스트 / 통합테스트 / end_to_end 이미지 준비
+# ----------------------------------------------------------------
+Api:setup-cicd-image:
+  stage: setup
+  extends: [.setup-image, .rules:api:develop:mr]
+  needs: [mr:basic:buildkit_checking] # BuildKit 이미지 확인 후 실행
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. 정적 검사 = 도커 파일 문법 / 베스트 프랙티스
+#   → Dockerfile 정적 검사는 에러 허용 X
+# ----------------------------------------------------------------
+Api:Hadolint:
+  stage: lint
+  extends: [.lint, .api:image, .rules:api:develop:mr]
+  needs: [Api:setup-cicd-image]
+  image: ${gitlab_cicd}   # Api:setup-cicd-image 의 SETUP_IMAGE_NAME
+  script:
+    - hadolint "${APP_IMAGE_DIR}/Dockerfile"
+
+# ----------------------------------------------------------------
+# 3. 정적 검사 = helm 차트 문법 / values.schema.json 렌더
+#   → 태그를 CD 와 같은 스크립트로 만들어 넣는다 → 스키마(해시 12자리)가 형식을 막는다
+#   → 쿠버네티스 필드 검증 (서버 dry-run → 어노테이션 따옴표 / 프로브 들여쓰기 등)은 클러스터 접속이 필요해 여기선 못 한다 → Argo sync 때 걸린다
+# ----------------------------------------------------------------
+Api:helm-lint:
+  stage: lint
+  extends: [.lint, .api:image, .rules:api:develop:mr]
+  needs: [Api:setup-cicd-image]
+  image: ${gitlab_cicd}
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/api-tag.sh
+    - TAG=$(sh "${GITLAB_SCRIPTS_DIR}/${APP_IMAGE_TAG_SCRIPT}" "${APP_IMAGE_DIR}")
+    - cd "${CI_PROJECT_DIR}/Infrastructure-as-Code-Terraform.kubernetes"
+    - helm lint 305-api -f values.common.yaml --set-string imageTag="${TAG}"
+    - helm template api ./305-api -f values.common.yaml --set-string imageTag="${TAG}" > /dev/null
+
+# ----------------------------------------------------------------
+# 4. 이미지 빌드 = 빌드 입력 해시 태그로 Harbor push
+#   → 같은 태그가 Harbor 에 있으면 생략 (태그 불변)
+#   → merge 후 CD 가 같은 태그로 ArgoCD 에 배포한다
+# ----------------------------------------------------------------
+Api:build:
+  stage: build
+  extends: [.buildkit, .api:image, .rules:api:develop:mr]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/api-tag.sh "${GITLAB_SCRIPTS_DIR}"/build-app-image.sh
+    - sh "${GITLAB_SCRIPTS_DIR}/build-app-image.sh"
