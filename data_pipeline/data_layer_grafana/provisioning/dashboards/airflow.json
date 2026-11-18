@@ -1419,8 +1419,8 @@
     {
       "id": 24,
       "type": "timeseries",
-      "title": "DAG 평균 실행 시간 (6시간)",
-      "description": "최근 6시간 동안 성공한 실행의 평균 시간(초, DAG 별). 평소보다 길어지면 원천 / 대상 시스템이 느려진 것.",
+      "title": "DAG 실행 시간 (실행마다)",
+      "description": "성공한 실행마다 걸린 시간(초, DAG 별). 실행이 끝나고 약 10분 동안 그 값이 찍히고 다음 실행까지 계단선으로 이어진다 → 계단이 올라가면 그 실행이 오래 걸린 것. 요약값은 10분이 지나면 NaN 이라 >= 0 으로 거른다(increase 평균은 첫 실행을 못 본다).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1435,6 +1435,7 @@
         "defaults": {
           "custom": {
             "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
             "lineWidth": 1,
             "fillOpacity": 10,
             "showPoints": "never",
@@ -1470,7 +1471,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (dag_id) (increase(airflow_dagrun_duration_success_sum[6h])) / sum by (dag_id) (increase(airflow_dagrun_duration_success_count[6h]))",
+          "expr": "max by (dag_id) (airflow_dagrun_duration_success{quantile=\"0.5\"} >= 0)",
           "refId": "A",
           "legendFormat": "{{dag_id}}",
           "range": true,
@@ -1618,8 +1619,8 @@
     {
       "id": 28,
       "type": "timeseries",
-      "title": "태스크 평균 실행 시간 (6시간)",
-      "description": "최근 6시간 동안 끝난 태스크의 평균 시간(초, DAG / 태스크 별). 워커가 StatsD 로 보낸 값이라 짧은 태스크도 보인다.",
+      "title": "태스크 실행 시간 (실행마다)",
+      "description": "태스크가 끝날 때마다 걸린 시간(초, DAG / 태스크 별, 성공 / 실패 모두). 워커가 StatsD 로 보낸 값이라 짧은 태스크도 보인다. 실행 뒤 약 10분 동안 찍히고 다음 실행까지 계단선으로 이어진다.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1634,6 +1635,7 @@
         "defaults": {
           "custom": {
             "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
             "lineWidth": 1,
             "fillOpacity": 10,
             "showPoints": "never",
@@ -1669,7 +1671,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (dag_id, task_id) (increase(airflow_task_duration_sum[6h])) / sum by (dag_id, task_id) (increase(airflow_task_duration_count[6h]))",
+          "expr": "max by (dag_id, task_id) (airflow_task_duration{quantile=\"0.5\"} >= 0)",
           "refId": "A",
           "legendFormat": "{{dag_id}} / {{task_id}}",
           "range": true,
