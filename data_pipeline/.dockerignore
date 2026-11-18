@@ -1,6 +1,6 @@
 # Docker Build Context에서 제외할 파일/디렉터리
 
-# 런타임 설정은 MinIO 설정 버킷에서 관리
+# 런타임 설정 / 스키마는 RustFS config 버킷에서 관리
 # → 이미지에 포함하면 변경 후에도 기존 설정이 남을 수 있음
 config/
 schemas/

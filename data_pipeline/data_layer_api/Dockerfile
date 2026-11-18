@@ -5,6 +5,9 @@
 # 빌드 컨텍스트: data_pipeline
 # cdm 패키지의 DQ/도메인 설정 로직을 재사용하여 중복 구현을 방지한다.
 # 실행: python -m data_layer_api.main
+# 태그 = 아래 COPY 입력 + data_pipeline/.dockerignore 의 해시 (.gitlab/scripts/api-tag.sh)
+#   → COPY 대상을 바꾸면 api-tag.sh / .gitlab/rules.yml(changes-api) 목록도 같이 바꾼다
+#     (어긋나면 태그가 바뀌어도 빌드·배포가 안 돌거나 그 반대)
 # =============================================================================
 FROM python:3.12.16-slim-trixie
 
