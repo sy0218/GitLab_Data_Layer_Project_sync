@@ -110,6 +110,14 @@ spec:
               port: http
             periodSeconds: 60
             failureThreshold: 6
+          
+          # 종료 전 10초 대기 → Service 엔드포인트에서 제외될 시간 확보
+          #   → 기존 요청의 502 및 연결 끊김 방지
+          #   → 대기 후 SIGTERM 전달, Uvicorn 정상 종료
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
 
           # requests 는 당분간 주석 처리 — 노드 여유가 없다 (304-airflow 와 같은 임시 조치)
           # 대가: BestEffort QoS → 메모리 압박 시 먼저 evict. 여유가 생기면 주석을 푼다.
