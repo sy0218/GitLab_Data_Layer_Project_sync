@@ -41,7 +41,7 @@ spec:
       # serviceAccountName 없음 → default SA (매퍼 재기동 권한은 300 의 ClusterRoleBinding)
       containers:
         - name: api
-          image: {{ .Values.global.harborRegistry }}/data-layer/api:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/api:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           ports:
