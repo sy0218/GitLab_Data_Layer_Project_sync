@@ -12,7 +12,7 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
   (300 · 301-elasticsearch/hadoop/kafka/rustfs/neo4j · 302 · 303 · 304-airflow · 304-airflow-rsync · 305 · 306 · 307 · 308-spark · 400).
 - **배포 경로는 둘** — 기본은 사람이 `helm install/upgrade`. `argocd/<앱>.yaml` 에 Application 이 있는 차트(**현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres · 304-airflow · 304-airflow-rsync**)만 Argo CD 가 배포하고, sync 는 develop merge 후 GitLab CD 잡이 건다(아래 'Argo CD').
 - 이 디렉토리는 GitLab 모노레포 `gitlab.com/sw444149/data_layer_project`(기본 브랜치 `develop`)의 하위 디렉토리다. CI/CD 정의는 저장소 루트 `.gitlab-ci.yml` · `.gitlab/`(`ci/` · `cd/` · `scripts/` · `rules.yml`).
-- 이미지(`build_and_push.sh` 의 27종 — 단 Argo 앱 이미지 — elasticsearch·hadoop·kafka 4종(kafka·schema-registry·kafka-ui·kafka-exporter)·rustfs·neo4j·monitoring 4종(alloy·prometheus·grafana·statsd-exporter)·postgres·airflow·rsync — 은 MR CI 가 디렉토리 해시 태그로 따로 빌드, postgres 만 `<PG 버전>-<해시>`, airflow 는 빌드 입력 3파일만의 해시)와 값 원천 문서(`.env` · `data_layer_airflow/airflow.env`)는 `/project/data_pipeline` 소유. 매니페스트·env 조립은 이 저장소 몫.
+- 이미지(`build_and_push.sh` 의 27종 — 단 Argo 앱 이미지 — elasticsearch·hadoop·kafka 4종(kafka·schema-registry·kafka-ui·kafka-exporter)·rustfs·neo4j·monitoring 4종(alloy·prometheus·grafana·statsd-exporter)·postgres·airflow·rsync — 은 MR CI 가 디렉토리 해시 태그로 따로 빌드, postgres 만 `<PG 버전>-<해시>`, airflow 는 빌드 입력 3파일만의 해시)와 값 원천 문서(`.env` · `data_layer_airflow/airflow.env`)는 같은 모노레포의 `data_pipeline/`(서버 체크아웃 `/data_layer_project/data_pipeline`) 소유. 매니페스트·env 조립은 이 저장소 몫.
   노드 선행작업(디렉토리·hosts·containerd 레지스트리 신뢰·Longhorn OS 준비·inotify 한도)은 같은 모노레포의 `Infrastructure-as-Code-Ansible/`(`/data_layer_project/Infrastructure-as-Code-Ansible` — 2026-10-27 이관, 옛 `/project/...`·GitHub 는 보관용) 담당.
 - **공통값의 단일 출처는 루트 `values.common.yaml` 의 `global.*`** — `namespace` `harborRegistry`(`data-layer-harbor:80`) `imageTag`(`v0.1.0`) `ingressClassName` `nodes` `kafka` `hadoop` `alloy` `prometheus` `statsd`
   `postgres` `objstore` `neo4jBoltUri` `hosts` `ingressVip` `env` `secrets`. 차트 values.yaml 에는 `global` 이 없고 **모든 helm 명령에 `-f values.common.yaml`** 을 붙인다
@@ -219,8 +219,8 @@ argocd app get airflow --show-params
 curl -s http://data-layer-airflow/api/v2/monitor/health                     # metadatabase · scheduler · dag_processor = healthy (CD 는 앞뒤 확인 없음)
 
 # 이미지 빌드/push (200-harbor apply 뒤, 300번대 설치 전 — Terraform/Helm 밖 수동 단계)
-/project/data_pipeline/scripts/build_and_push.sh <TAG>              # 27종 전부 → data-layer-harbor:80/data-layer/<name>:<TAG>
-/project/data_pipeline/scripts/build_and_push.sh <TAG> <이름>...    # 선별 (Argo 앱 이미지 — 303 postgres · 304 airflow · rsync 포함 — 는 MR CI 가 해시 태그로 빌드한다)
+/data_layer_project/data_pipeline/scripts/build_and_push.sh <TAG>   # 27종 전부 → data-layer-harbor:80/data-layer/<name>:<TAG>
+/data_layer_project/data_pipeline/scripts/build_and_push.sh <TAG> <이름>...   # 선별 (Argo 앱 이미지 — 303 postgres · 304 airflow · rsync 포함 — 는 MR CI 가 해시 태그로 빌드한다)
 sh /data_layer_project/data_pipeline/scripts/harbor_backup.sh backup | list | restore   # Harbor 이미지 ↔ RustFS harbor-backup (ap 에서, restore 는 HARBOR_PASSWORD)
 
 # 노드 선행작업 (../Infrastructure-as-Code-Ansible/bin/ — 2인자: <Ansible 절대경로 = /data_layer_project/Infrastructure-as-Code-Ansible> <all|태그>)

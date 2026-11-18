@@ -141,7 +141,7 @@ Infrastructure-as-Code-Terraform.kubernetes/
 > **`200-harbor` apply 직후, 워크로드 스택(`301~307`, `400`) 배포 전에 한 번 실행합니다.**
 ```bash
 docker login data-layer-harbor:80           # 사전: /etc/docker/daemon.json 의 insecure-registries ["data-layer-harbor:80"] (docker 경로 — buildctl 경로는 Ansible buildkitd 롤이 인증 파일을 만든다)
-/project/data_pipeline/scripts/build_and_push.sh v0.1.0
+/data_layer_project/data_pipeline/scripts/build_and_push.sh v0.1.0
 ```
 - 모든 워크로드는 `data-layer-harbor:80/data-layer/<name>:<tag>` 를 pull 한다
 - 여기서 쓴 태그를 `values.common.yaml` 의 `global.imageTag` 에 **그대로** 넣는다
@@ -177,7 +177,7 @@ helm template <릴리스> <차트 디렉토리> | kubectl diff -f -   # 배포 �
 
 ```bash
 # 테라폼/Helm 프로젝트 디렉토리 이동
-cd /project/Infrastructure-as-Code-Terraform.kubernetes
+cd /data_layer_project/Infrastructure-as-Code-Terraform.kubernetes
 ```
 
 ---
@@ -448,7 +448,7 @@ HARBOR_PASSWORD=<harbor_admin_password> sh data_pipeline/scripts/harbor_backup.s
 
 ```bash
 # 테라폼/Helm 프로젝트 디렉토리 이동
-cd /project/Infrastructure-as-Code-Terraform.kubernetes
+cd /data_layer_project/Infrastructure-as-Code-Terraform.kubernetes
 ```
 
 ---
@@ -2118,7 +2118,7 @@ kubectl -n data-layer get pod \
 # 1. 이미지 빌드
 # =====================================================
 
-/project/data_pipeline/scripts/build_and_push.sh v0.1.0 spark
+/data_layer_project/data_pipeline/scripts/build_and_push.sh v0.1.0 spark
 
 # → Workbench / Executor가 동일 이미지 사용
 
