@@ -9,9 +9,15 @@
 #   - Docker socket 대신 Kubernetes API로 리소스 제어
 #   - Grafana 서버사이드 조회를 위해 VIP를 hostAliases에 등록
 #
+# 배포
+# - Argo CD 앱 api (develop merge → GitLab CD), helm install/upgrade 를 쓰지 않는다
+# - 이미지 태그 = Dockerfile 이 COPY 하는 입력 + data_pipeline/.dockerignore 해시(api-tag.sh) → Argo 파라미터 imageTag
+# - 빌드 컨텍스트 = data_pipeline 전체 (공용 모듈 / 관리 화면 / processor 를 COPY)
+#
 # 의존성
 # - 300-data-layer-base: 공통 ConfigMap/Secret/권한
 # - 102-ingress: 외부 접근용 VIP
+# - 303-postgres: collect_job DB (startupProbe 가 첫 Ready 전에 접속을 확인)
 # ===================================================
 apiVersion: v2
 name: api

@@ -1,17 +1,29 @@
-data-layer-api 배포 완료 → Release {{ .Release.Name }} / Chart {{ .Chart.Name }}-{{ .Chart.Version }}
+[data-layer-api 배포 완료]
+Release: {{ .Release.Name }}
+Chart  : {{ .Chart.Name }}-{{ .Chart.Version }}
+Image  : {{ .Values.global.harborRegistry }}/data-layer/api:{{ .Values.imageTag }}
+배포   : Argo CD 앱 api (develop merge → GitLab CD — helm install/upgrade 를 쓰지 않는다)
 
 [구성]
-- Deployment : data-layer-api ({{ .Values.replicas }} — /quality/apply 충돌 때문에 1 고정)
+- Deployment : data-layer-api ({{ .Values.replicas }} — /quality/apply 충돌 때문에 1 고정 / RollingUpdate + preStop 10초 → 무중단)
 - Service    : data-layer-api ({{ .Values.port }})
 - Ingress    : http://{{ .Values.global.hosts.api }}  (REST: /api — X-API-Key 필요)
+- Ready      : startupProbe(첫 Ready 전에만 DB SELECT 1) → readiness(/health)
 
 [클러스터 내부 주소]
 - http://data-layer-api.{{ .Values.global.namespace }}.svc.cluster.local:{{ .Values.port }}
 
+[배포 전제]
+- 300-data-layer-base : 공용 ConfigMap / Secret · DB 계정 Secret({{ .Values.global.postgres.clusterName }}-app-user) · 권한
+- 303-postgres        : collect_job 테이블 (startupProbe 가 DB 접속을 확인한다 — 안 되면 Ready 가 안 된다)
+- Harbor              : api:{{ .Values.imageTag }} (MR CI 가 빌드 입력 해시로 빌드 → CD 가 Argo 파라미터로 넣는다)
+
 [확인]
+argocd app get api --show-params
 kubectl -n {{ .Values.global.namespace }} get deploy,svc,ing -l app=data-layer-api
 curl -s http://{{ .Values.global.hosts.api }}/health
 
 [주의]
 - 파드 hostAliases 의 VIP({{ .Values.global.ingressVip }}) 는 102-ingress · Ansible ingress_vip 와 같아야 한다
-- DQ '적용' 상한 = 드레인(DATA_QUALITY_RESTART_DRAIN_TIMEOUT) + 60초 < proxyReadTimeout({{ .Values.ingress.proxyReadTimeout }})
+- DQ '적용' 상한 = 드레인(DATA_QUALITY_RESTART_DRAIN_TIMEOUT) + 60초 < proxyReadTimeout({{ .Values.ingress.proxyReadTimeout }}) — 적용 중에는 merge(배포)하지 않는다
+- Argo 앱을 지워도 데이터는 DB · RustFS 에 그대로 남는다 (PVC 없음)

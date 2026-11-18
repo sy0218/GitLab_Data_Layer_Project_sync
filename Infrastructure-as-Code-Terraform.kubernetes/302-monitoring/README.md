@@ -355,12 +355,14 @@ ap 의 Alloy 만 `inotify_init: too many open files` 로 CrashLoopBackOff 였다
 | 용도 | 주소 | 소비자 |
 |---|---|---|
 | 내부 질의 | `http://prometheus.data-layer.svc.cluster.local:9090` | Grafana 데이터소스 |
-| 내부 Grafana | `http://grafana.data-layer.svc.cluster.local:3000` | 305-api 서버사이드 대시보드 조회 |
+| 내부 Grafana | `http://grafana.data-layer.svc.cluster.local:3000` | 없음 — 305-api 도 아래 외부 주소를 쓴다(표 아래 예외) |
 | StatsD 수신 | `statsd-exporter.data-layer.svc.cluster.local:9125`(UDP) = `global.statsd` | 304-airflow 코어 · 워커 파드 |
 | 외부 Prometheus | `http://data-layer-prometheus` | 브라우저 (디버깅 UI, 무인증) |
-| 외부 Grafana | `http://data-layer-grafana` | 브라우저 / iframe |
+| 외부 Grafana | `http://data-layer-grafana` | 브라우저 / iframe · 305-api 서버사이드 대시보드 조회(파드 안에선 `hostAliases`) |
 
 인그레스로 열었다고 내부 호출(데이터소스 등)을 외부 이름으로 바꾸면 안 된다 — 그 이름은 파드 안에서 해석되지 않는다.
+예외는 305-api 하나다 — `GRAFANA_URL`(외부 주소) 하나를 서버사이드 대시보드 조회와 화면 iframe 주소에 같이 쓰므로, 파드에 `hostAliases`(`global.ingressVip`)로 이름을 심어
+.240 Ingress 를 거쳐 부른다. 그래서 Ingress 가 죽으면 관리 화면의 대시보드 목록도 실패한다(305 README 'values 계약').
 
 ## values 계약
 
