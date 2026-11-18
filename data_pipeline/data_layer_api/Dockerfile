@@ -6,7 +6,7 @@
 # cdm 패키지의 DQ/도메인 설정 로직을 재사용하여 중복 구현을 방지한다.
 # 실행: python -m data_layer_api.main
 # =============================================================================
-FROM python:3.12-slim
+FROM python:3.12.16-slim-trixie
 
 WORKDIR /app
 
