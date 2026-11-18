@@ -140,6 +140,33 @@ kubectl -n data-layer exec rustfs-0 -- sh -c 'export MC_CONFIG_DIR=/tmp/.mc; mc 
 
 - 초기화 Job 의 계정 생성은 `|| echo "이미 존재하는 계정 — 건너뜀"` 이라 다른 이유로 실패해도 Job 은 성공한다 — 첫 설치 뒤엔 `airflow users list` 로 계정을 본다.
 
+## 감시 (302 모니터링)
+
+Airflow 가 메트릭을 **StatsD 로 스스로 보낸다** — Secret `airflow-env` 의 4줄(`AIRFLOW__METRICS__STATSD_ON` · `_HOST` · `_PORT` · `_INFLUXDB_ENABLED`, 주소는 `global.statsd`)을
+코어와 워커 파드(같은 Secret 을 envFrom)가 읽고, 302 의 statsd-exporter 가 받아 Prometheus 형식으로 바꾼다.
+대시보드 `data-layer-airflow` + 알림 AF1~AF4 · R1(`docs/monitoring/airflow.md`, 302 README '알림').
+
+| 알림 | 무엇을 보나 |
+|---|---|
+| AF1 스케줄러 멈춤 (critical) | `airflow_scheduler_heartbeat` 가 3분 동안 안 늚 |
+| AF2 DAG 파일 import 에러 | `airflow_dag_processing_import_errors` > 0 |
+| AF3 DAG 실행 실패 | `airflow_dagrun_duration_failed_count{dag_id}` — 최근 1시간, DAG 마다 |
+| AF4 Airflow 파드 비정상 | Argo 앱 `airflow` 가 Healthy 아님 10분(api-server·scheduler·dag-processor NotReady) |
+
+```bash
+# 이 차트가 보내고 있는지 (실행 중 프로세스의 설정)
+kubectl -n data-layer exec deploy/airflow-scheduler -- airflow config get-value metrics statsd_on          # True
+kubectl -n data-layer logs deploy/airflow-scheduler | grep -i "could not configure statsclient"            # 아무것도 없어야 한다
+curl -s 'http://data-layer-prometheus/api/v1/query?query=rate(airflow_scheduler_heartbeat[3m])'            # 0 보다 커야 한다
+```
+
+- **302 의 statsd-exporter 가 먼저 있어야 한다** — Airflow 3.1.5 는 첫 메트릭 때 주소를 한 번만 찾고, 못 찾으면 재시작할 때까지 메트릭을 조용히 끈다
+  (`airflow/stats.py` — `socket.gaierror` 면 `NoStatsLogger`). 그래서 302(받는 쪽)와 이 차트(보내는 쪽)는 다른 MR 로 켰다(2026-11-16).
+- **실패 알림은 `ti_failures` 가 아니라 DAG 실행 결과로 건다** — 3.1.5 의 `ti_failures` 는 스케줄러가 처리한 비정상 종료(워커 파드가 죽는 등)에서만 올라가고,
+  태스크가 예외로 끝나는 흔한 실패는 워커 → API 서버 경로라 메트릭이 없다. 태스크 단위 결과는 `task.duration`(워커가 성공·실패 모두 보냄)과 대시보드로 본다.
+- **AF2 는 Airflow 가 DAG 파일로 인정한 파일만 본다** — `dag_discovery_safe_mode`(기본 True)라 `airflow` 와 `dag` 글자가 없는 파이썬 파일은 읽지도 않는다.
+- 태스크별 CPU·메모리는 워커 파드 라벨 `dag_id`·`task_id`(KubernetesExecutor 가 붙임)를 302 Alloy 가 pause 컨테이너에서 읽어 이어 붙인다 — 수집이 60초라 1분 넘게 도는 태스크부터 보인다.
+
 ## 일상 운영
 
 - **DAG 반영에 배포는 없다** — 코드 수정 → 3노드 rsync → `dagRefreshInterval`(30초) 안에 재스캔이다(아래 '코드 반영').
@@ -216,7 +243,8 @@ kubectl -n data-layer logs deploy/airflow-dag-processor --tail=50   # 파싱/imp
 - `global.*` 은 **이 차트에 없다** — 저장소 루트 `values.common.yaml` 이 유일한 정의처다
   (`-f values.common.yaml`). 여기서 쓰는 것은 `namespace` · `harborRegistry` · `ingressClassName` · `hosts.airflow` ·
   `postgres.clusterName`/`port`/`databases.airflow`·`collector` · `secrets.postgresUser`/`postgresPassword`/`collectorCryptoKey` ·
-  `objstore.endpoint`/`buckets.airflowLogs` · `secrets.objstoreAccessKey`/`objstoreSecretKey` · `kafka.brokers`/`ports.client` 다.
+  `objstore.endpoint`/`buckets.airflowLogs` · `secrets.objstoreAccessKey`/`objstoreSecretKey` · `kafka.brokers`/`ports.client` · `statsd.host`/`port` 다.
+  `statsd.*` 는 302 statsd-exporter Service 의 FQDN·UDP 포트와 같은 원본이다(어긋나면 302 렌더가 fail) — 바꾸면 코어가 재시작돼야 새 주소로 보낸다.
 - **`imageTag` 는 차트 로컬 값이고 values.yaml 에 없다**(스키마 required `^[0-9a-f]{12}$`) — CD 가 Argo 파라미터로 빌드 입력 3파일 해시를 넣는다.
   `global.imageTag` 는 쓰지 않으며, `helm lint/template` 에도 `--set-string imageTag=<해시>` 가 필요하다(`--set` 으로 숫자뿐인 해시를 주면 스키마 string 위반).
 - **`repo.hostPath` / `repo.dirs` / `airflowHome` 은 이 차트 소유다.** `dirs` 의 이름 하나가
@@ -290,3 +318,5 @@ kubectl -n data-layer logs deploy/airflow-dag-processor --tail=50   # 파싱/imp
   초기화 Job 은 훅이라 남아 있을 수 있다 → `kubectl -n data-layer delete job airflow-init`.
 - `triggerer.replicas: 0` 은 랩 메모리 절약용 임시값이다. deferrable 오퍼레이터를 쓰기 시작하면 1 로
   올린다(startupProbe 는 이미 들어 있다) — 아니면 태스크가 영원히 deferred 에 머문다.
+- `AIRFLOW__METRICS__STATSD_INFLUXDB_ENABLED` 를 빼지 않는다 — 빼면 `dag_id`·`task_id` 가 라벨이 아니라 메트릭 이름에 섞여 AF3 가 DAG 마다 울리지 않고 태스크 패널이 빈다(에러는 없다).
+- 302 statsd-exporter Service 를 지웠다 다시 만들면(ClusterIP 가 바뀜) 이 차트의 코어를 재시작해야 메트릭이 다시 들어온다 — Airflow 가 시작할 때 정한 IP 로만 보낸다(그동안 AF1).
