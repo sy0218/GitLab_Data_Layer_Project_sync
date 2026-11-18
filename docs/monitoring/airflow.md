@@ -1,7 +1,8 @@
 # 🌀 `Airflow` / `rsync` 모니터링
 
 > **`KubernetesExecutor` 로 운영하는 `Airflow` 의 스케줄러 / DAG 파싱 / DAG 실행 결과 / 태스크별 리소스와  
-> DAG 코드를 3노드에 맞추는 `rsync` 동기화를 관측하여 ↷ "배치가 제때 도는지와 장애 원인을 파악" 합니다.**
+> DAG 코드를 각 노드에 맞추는 `rsync` 동기화를 관측하여 ↷  
+> "배치가 제때 도는지와 장애 원인을 파악" 합니다.**
 
 - 기준: `Airflow` `3.1.5` (`KubernetesExecutor`, `cncf-kubernetes` 프로바이더 `10.11.0`) / `statsd_exporter` `v0.31.0` / `Argo CD` `v3.5.4` / 소스 + `dev` 클러스터 실측
 - 검증일: `2026-11-17`
@@ -10,10 +11,10 @@
 
 ## 1️⃣ `Airflow` 모니터링 목적
 
-> **수집 DAG(`Batch_Data_Collector` 등)가 원천 데이터를 모아 `Kafka` `raw.*` 토픽에 넣습니다.  
-> 태스크는 하나마다 워커 파드로 뜨고, DAG 코드는 이미지가 아니라 노드 폴더(`rsync` 로 3노드에 맞춤)에서 읽습니다.**
+> **수집 `DAG` ( `Batch_Data_Collector` 등 )가 원천 데이터를 모아 `Kafka` `raw.*` 토픽에 넣습니다.  
+> 태스크는 하나마다 워커 파드로 뜨고, DAG 코드는 이미지가 아니라 노드 폴더 ( `rsync` 로 노드에 동기 ) 에서 읽습니다.**
 
-- DAG 코드의 원본은 `ap` 의 모노레포 체크아웃이라 **저장 = 바로 배포** 입니다 → 깨진 파일도 그대로 들어옵니다.
+- DAG 코드의 원본은 `ap` 의 모노레포 체크아웃이라 **저장 = 바로 배포** 입니다.
 
 ```text
 DAG 파일 저장 (ap 체크아웃)
@@ -34,7 +35,7 @@ scheduler ── 실행할 태스크 ──▶ 워커 파드 (태스크 1개 = �
 |---|---|
 | **상태 관측** | 스케줄러 / dag-processor / API 서버 / `rsync` 가 정상 동작하는지 확인 |
 | **동작 관측** | DAG 파싱 주기 / 실행기 슬롯 / DAG 와 태스크 실행 시간 / 태스크별 `CPU` 와 메모리 추적 |
-| **장애 관측** | 스케줄러 멈춤, DAG 파일 깨짐, DAG 실행 실패, 코어 파드 비정상, 코드 동기화 실패 감지 |
+| **장애 관측** | 스케줄러 멈춤, DAG 파일 깨짐, DAG 실행 실패, `Airflow` 컴포넌트 파드 비정상, 코드 동기화 실패 감지 |
 
 ---
 
@@ -43,7 +44,7 @@ scheduler ── 실행할 태스크 ──▶ 워커 파드 (태스크 1개 = �
 ```text
 Airflow (scheduler / dag-processor / 워커) ─UDP─▶ statsd-exporter ─┐  :9102   스케줄러 / 파싱 / 실행 결과 / 실행 시간
 Argo CD 컨트롤러 ──────────────────────────────────────────────────┤  :8082   앱 상태 (airflow / airflow-rsync 가 Healthy 인가)
-Alloy (cAdvisor) ──────────────────────────────────────────────────┘  :12345  코어 파드 / 워커 파드(태스크) 리소스
+Alloy (cAdvisor) ──────────────────────────────────────────────────┘  :12345  `Airflow` 컴포넌트 파드 / 워커 파드(태스크) 리소스
         │
         ▼
    Prometheus
@@ -58,10 +59,8 @@ Alloy (cAdvisor) ─────────────────────
    장애 발생 / 복구 알림
 ```
 
-- `Airflow` 는 메트릭을 스스로 보냅니다(`StatsD` push) → `Kafka` 처럼 exporter 가 물어보러 가는 구조가 아니라,
+- `Airflow` 는 메트릭을 스스로 보냅니다 ( `StatsD` push ) → `Kafka` 처럼 exporter 가 물어보러 가는 구조가 아니라,
   **받아서 `Prometheus` 형식으로 바꿔 주는 `statsd-exporter`(Prometheus 공식, `Airflow` 공식 Helm 차트와 같은 도구 / 버전)** 를 `302-monitoring` 에 하나 둡니다.
-  - 하나만 두는 이유 → `Airflow` 파드는 노드에 고정이 아니라, 노드마다 받으면 파드가 옮겨 갈 때 옛 노드에 마지막 값(게이지)이 남습니다.
-  - `dag_id` / `task_id` 는 `STATSD_INFLUXDB_ENABLED` 로 메트릭 이름 뒤에 붙여 보내고, `statsd-exporter` 가 라벨로 바꿉니다.
 - `rsync` 는 메트릭을 내지 않습니다 → readiness 가 "모든 노드 동기화 성공" 이라 실패하면 `Argo CD` 앱이 `Progressing` 이 됩니다.
   **`Argo CD` 의 `argocd_app_info` 하나로, 스크립트를 고치지 않고 봅니다.**
 - 태스크별 리소스 → 워커 파드의 `dag_id` / `task_id` 라벨은 `pause` 컨테이너에만 실려서, `Alloy` 에 라벨 키 2개를 더하고 파드 이름으로 이어 붙입니다.
@@ -82,39 +81,39 @@ Alloy (cAdvisor) ─────────────────────
 
 ### 🤔 왜? 이렇게 관측하지?
 
-| 관측 관점 | 확인해야 하는 이유 |
+| 관측 항목 | 설계 이유 |
 |---|---|
-| **실패는 태스크가 아니라 DAG 실행으로 본다** | `Airflow` `3.1.5` 의 `ti_failures` 는 워커 파드가 죽는 등 스케줄러가 처리한 비정상 종료만 셈 → 태스크가 예외로 실패하는 흔한 경우는 메트릭이 없음 |
-| **첫 실패도 센다** | `statsd-exporter` 가 다시 뜨면 시계열이 비었다가 첫 실패 때 1 로 새로 생김 → 단순 `increase()` 는 0 으로 봄. 전체 재부팅이 잦아 `unless offset` 으로 새 시계열도 셈 |
-| **파드 상태는 `Argo CD` 로 본다** | `kube-state-metrics` 가 없음 → `Argo CD` 가 이미 계산한 앱 Healthy 를 그대로 수집. `rsync` 는 readiness 가 동기화 결과라 이것 하나로 충분 |
-| **태스크 리소스는 `pause` 라벨로 잇는다** | 파드 라벨은 `pause` 컨테이너에만 실리고 실제 태스크 컨테이너(`base`)에는 없음 → 파드 이름으로 붙여야 태스크 이름이 나옴 |
-| **큐 정체는 따로 알리지 않는다** | `queued` 가 600초를 넘으면 `Airflow` 가 다시 시도하고, 끝내 실패하면 DAG 실패(`AF3`)로 잡힘 → 대시보드(풀 슬롯)로만 봄 |
+| **DAG 실패 감지** | `ti_failures`는 일반적인 태스크 예외 실패를 모두 수집하지 못하므로 DAG 최종 실패 기준으로 감지 |
+| **첫 실패 집계** | `statsd-exporter` 재시작 후 새로 생성되는 시계열도 실패 건수에 포함하도록 처리 |
+| **파드 상태 확인** | `kube-state-metrics` 없이 Argo CD의 Application `Healthy` 상태를 활용. `rsync`는 Readiness 상태로 동기화 여부 확인 |
+| **태스크 리소스 매핑** | `dag_id`, `task_id` 라벨이 `pause` 컨테이너에만 있어 파드 이름을 기준으로 실제 Worker 컨테이너 메트릭과 연결 |
+| **큐 적체 감시** | 별도 알림은 구성하지 않고 대시보드에서 Pool 슬롯과 큐 상태를 확인. 장시간 대기 후 실패하는 경우 DAG 실패 알림으로 감지 
 
-> **핵심: 스케줄러 → DAG 파일 → DAG 실행(`Airflow` 가 하는 일)과 코어 파드 → 코드 동기화(돌아가는 바탕)까지 연결해서 관측해야  
+> **핵심: 스케줄러 → DAG 파일 → DAG 실행 ( `Airflow` 가 하는 일 ) 과 `Airflow` 컴포넌트 파드 → 코드 동기화 까지 연결해서 관측해야  
 > 배치가 실제로 제때 도는지 판단할 수 있습니다.**
 
 ---
 
 ## 4️⃣ 수집 경로와 주의점 (`StatsD` / 태스크 리소스)
 
-> `Airflow` 는 시작할 때 `StatsD` 주소를 **한 번만** 찾습니다. 못 찾으면 에러 한 줄만 남기고 재시작할 때까지 메트릭을 끕니다(조용함).  
+> `Airflow` 는 시작할 때 `StatsD` 주소를 **한 번만** 찾습니다. 못 찾으면 에러 한 줄만 남기고 재시작할 때까지 메트릭을 끕니다 (`사일런트 페일러`).  
 > 그래서 받는 쪽(302)을 먼저 배포하고, 보내는 쪽(304)은 다음 MR 로 켰습니다.
 
 ```text
-① statsd-exporter Service (302) 가 먼저 떠 있다
-② Airflow 가 시작할 때 주소를 한 번 찾는다   statsd-exporter.data-layer.svc.cluster.local:9125
+1. statsd-exporter Service (302) 가 먼저 떠 있다
+2. Airflow 가 시작할 때 주소를 한 번 찾는다   statsd-exporter.data-layer.svc.cluster.local:9125
        └── 못 찾으면 → 재시작 전까지 메트릭 꺼짐 (에러 한 줄)
-③ 이벤트마다 UDP 한 줄                       airflow.dagrun.duration.failed,dag_id=X:1500|ms
-④ statsd-exporter 가 바꿔 둔다               airflow_dagrun_duration_failed_count{dag_id="X"}
-⑤ Prometheus 가 60초마다 긁는다
+3. 이벤트마다 UDP 한 줄                       airflow.dagrun.duration.failed,dag_id=X:1500|ms
+4. statsd-exporter 가 바꿔 둔다               airflow_dagrun_duration_failed_count{dag_id="X"}
+5. Prometheus 가 60초마다 긁는다
 ```
 
-| 주의 | 이유 |
+| 주의 항목 | 핵심 내용 |
 |---|---|
-| `STATSD_INFLUXDB_ENABLED` 를 빼지 않는다 | 빼면 `dag_id` 가 라벨이 아니라 메트릭 이름에 섞여 `AF3` 가 DAG 별로 울리지 않음 |
-| 실행 시간은 요약값(`quantile`)으로 본다 | 요약값은 실행 뒤 약 10분이면 `NaN` → `>= 0` 으로 거르고 계단선으로 다음 실행까지 이어 봄 (`increase` 평균은 첫 실행을 못 봄) |
-| 태스크 리소스는 1분 넘게 도는 태스크부터 | 수집 간격이 60초라 몇 초짜리 태스크는 원리상 안 보임 (태스크 실행 시간은 `StatsD` 라 짧아도 보임) |
-| `statsd-exporter` 는 값을 메모리에만 든다 | 재시작하면 카운터가 처음부터 → `Prometheus` 가 reset 으로 처리하고, 알림 식은 새 시계열도 셈 |
+| **StatsD 설정 유지** | `STATSD_INFLUXDB_ENABLED` 를 제거하면 `dag_id`가 메트릭 이름에 포함되어 DAG별 실패 알림이 정상 동작하지 않을 수 있음 |
+| **실행 시간 집계** | 실행 시간은 Summary의 `quantile` 값으로 확인. 값이 사라지는 구간은 `NaN` 처리와 계단선 표시로 보완 |
+| **태스크 리소스 수집** | Prometheus 수집 주기가 60초이므로 1분 미만의 짧은 태스크는 리소스 사용량을 놓칠 수 있음 |
+| **Exporter 재시작** | `statsd-exporter`는 메트릭을 메모리에 저장하므로 재시작 시 카운터가 초기화됨. 알림 규칙에서 카운터 초기화와 신규 시계열을 고려해야 함 |
 
 ---
 
@@ -133,19 +132,22 @@ Alloy (cAdvisor) ─────────────────────
 
 ### 🚨 장애 알림 규칙
 
-| 알림 | 감지 조건 | 대기 (`for`) | 등급 |
+| 알림 | 감지 조건 | 대기 시간 | 등급 |
 |---|---|---|---|
-| **`AF1`** | 스케줄러 `heartbeat` 가 3분 동안 안 늘어남 (`statsd-exporter` 가 죽어도 울림) | 2m | Critical |
-| **`AF2`** | 읽지 못한 DAG 파일이 있음 (`import` 에러) | 2m | Warning |
-| **`AF3`** | 최근 1시간 안에 실패로 끝난 DAG 실행이 있음 (DAG 마다 따로) | 0s | Warning |
-| **`AF4`** | `Argo CD` 가 보는 `airflow` 앱이 `Healthy` 가 아님 (API 서버 / 스케줄러 / dag-processor NotReady) | 10m | Warning |
-| **`R1`** | `Argo CD` 가 보는 `airflow-rsync` 앱이 `Healthy` 가 아님 (한 노드 이상 동기화 실패) | 10m | Warning |
+| **AF1** | Scheduler Heartbeat 3분 이상 미수신 | 2분 | Critical |
+| **AF2** | DAG 파일 파싱 및 Import 오류 발생 | 2분 | Warning |
+| **AF3** | 최근 1시간 내 DAG 실행 실패 | 즉시 | Warning |
+| **AF4** | Argo CD의 `airflow` 앱이 `Healthy` 상태가 아님 | 10분 | Warning |
+| **R1** | Argo CD의 `airflow-rsync` 앱이 `Healthy` 상태가 아님 | 10분 | Warning |
 
-- `AF1` 2m → `liveness` 재시작(약 2분)은 넘깁니다. 대시보드 `수집` 칸이 `없음` 이면 `Airflow` 가 아니라 수집 통로 문제입니다.
-- `AF2` 는 `Airflow` 가 DAG 파일로 인정한 파일만 봅니다 → `dag_discovery_safe_mode` 라 `airflow` 와 `dag` 글자가 없는 파일은 아예 읽지 않습니다(실제 DAG 파일엔 항상 있음).
-- `AF3` 는 1시간 창이라 한 번 울리고 1시간 뒤 해제됩니다(`Kafka` `L2` 와 같은 방식). 실패한 워커 파드는 지우지 않아 `kubectl -n data-layer get pods -l dag_id=<DAG>` 로도 볼 수 있습니다.
-- `AF4` / `R1` 10m → 배포 / 재시작 중의 잠깐 `Progressing` 과 `rsync` 의 30초 재시도는 넘깁니다. `R1` 이 울리면 `rsync` 로그의 `FAIL <IP>` 가 실패한 노드입니다.
+### ⚠️ 알림별 확인 사항
 
+- **AF1**: Airflow 장애뿐 아니라 StatsD 수집 경로 장애도 감지 가능. 대시보드의 `수집` 상태가 `없음`이면 수집 경로부터 확인
+- **AF2**: Airflow가 DAG 파일로 인식한 파일의 Import 오류만 감지
+- **AF3**: DAG별 실패를 감지하며, 최근 1시간 기준으로 알림 유지. 실패한 Worker Pod는 삭제하지 않아 별도 조회 가능
+- **AF4 / R1**: 배포 및 재시작 중 발생하는 일시적인 상태 변화는 제외하도록 10분 대기
+  - `AF4` → Airflow 컴포넌트 상태 확인
+  - `R1` → rsync 로그에서 `FAIL <IP>`로 동기화 실패 노드 확인
 ---
 
 ## 6️⃣ 알림 검증 결과
