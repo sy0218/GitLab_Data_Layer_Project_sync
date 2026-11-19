@@ -47,7 +47,7 @@ spec:
 
       containers:
         - name: cdc-connect
-          image: {{ .Values.global.harborRegistry }}/data-layer/kafka-connect:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/kafka-connect:{{ .Values.imageTag }}
           imagePullPolicy: IfNotPresent
 
           ports:

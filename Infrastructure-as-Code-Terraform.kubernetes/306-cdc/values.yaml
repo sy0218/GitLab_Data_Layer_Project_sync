@@ -28,3 +28,11 @@ replicationFactor: 3
 # JVM Heap
 # - Worker당 512MB ~ 1280MB
 heapOpts: "-Xms512m -Xmx1280m"
+
+
+# ===============================================
+# [이미지 태그 → 여기 두지 않는다]
+# - CD 가 ArgoCD 앱 파라미터로 넣는다: --helm-set-string imageTag=<해시 12자리>
+# - 해시 = data_layer_debezium/Dockerfile 하나 (cdc-tag.sh) → connect_json 만 바뀐 커밋은 태그 그대로
+# - 로컬 helm lint / template 에도 필요: --set-string imageTag=$(sh ../.gitlab/scripts/cdc-tag.sh ../data_pipeline/data_layer_debezium)
+# ===============================================
