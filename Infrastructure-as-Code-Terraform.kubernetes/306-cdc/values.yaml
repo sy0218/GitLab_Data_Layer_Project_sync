@@ -6,6 +6,7 @@
 
 # Connect Worker 수
 # - 같은 groupId의 Worker끼리 커넥터/태스크를 분산 처리
+# - 2 유지 → 노드 3개 + 노드당 1개 규칙이라 3이면 롤링 때 새 파드가 갈 노드가 없어 멈춘다 (올리려면 strategy maxSurge 0 / maxUnavailable 1)
 replicas: 2
 
 # Connect 클러스터 식별자
