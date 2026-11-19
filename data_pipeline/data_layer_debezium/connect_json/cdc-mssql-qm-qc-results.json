@@ -1,0 +1,96 @@
+{
+  "name": "cdc-mssql-qm-qc-results",
+  "config": {
+    "_comment_00_개요": "SQL Server cdc.dbo.cdc_test_qm_qc_result -> raw.qm.qm-chemical.qc-results. 배치 경로(Airflow collector)와 같은 토픽에 같은 모양으로 넣는다. JSON 은 // 주석을 못 쓰므로(Connect REST 가 ALLOW_COMMENTS 꺼짐) _comment_* 키로 대체한다 — Connect 가 미지의 키는 무시하고 WARN 만 남긴다.",
+
+    "name": "cdc-mssql-qm-qc-results",
+    "connector.class": "io.debezium.connector.sqlserver.SqlServerConnector",
+
+    "_comment_01_접속": "MySQL/Postgres 와 달리 로그를 직접 읽지 않는다. SQL Server 네이티브 CDC 가 SQL Agent 잡으로 변경분을 cdc.* 시스템 테이블에 적재하고, Debezium 은 그 테이블을 폴링한다. 그래서 SQL Agent 가 멈추면 변경이 아예 캡처되지 않는다(400-test-rdb 의 MSSQL_AGENT_ENABLED). 주소는 그 스테이지의 Service DNS 다 — 소스 DB 가 s1 의 docker 컨테이너(192.168.56.201:11433)에서 K8s 로 옮겨오며 바뀌었고, 이제 노드 IP 에 묶이지 않는다.",
+    "database.hostname": "cdc-mssql.data-layer.svc.cluster.local",
+    "database.port": "1433",
+    "database.user": "sa",
+    "database.password": "${CDC_SOURCE_DB_PASSWORD}",
+
+    "_comment_02_encrypt": "MS JDBC 드라이버 10 버전부터 encrypt 기본값이 true 다. 자체 서명 인증서만 있는 이 서버에 그대로 붙으면 'could not establish a secure connection ... SSL' 로 접속 자체가 실패한다. SQL Server 커넥터에서 가장 흔한 첫 실패 원인.",
+    "database.encrypt": "false",
+
+    "_comment_03_DB지정": "database.names 는 복수형이다(Debezium 2.x 부터 다중 DB 지원으로 바뀜). 단수 database.dbname 을 쓰면 설정 검증에서 걸린다.",
+    "database.names": "cdc",
+    "table.include.list": "dbo.cdc_test_qm_qc_result",
+
+    "_comment_04_토픽라벨": "SQL Server 는 라벨이 4 단이다 — <topic.prefix>.<DB>.<스키마>.<테이블> = cdc.mssql.cdc.dbo.cdc_test_qm_qc_result. (MySQL 은 prefix.DB.테이블 3 단, Postgres 는 prefix.스키마.테이블 3 단이라 커넥터마다 단 수가 다르다.) 이 이름은 아래 predicates 패턴과 정확히 일치해야 하고, 마지막 route SMT 가 실제 목적지로 갈아치우므로 이 이름의 토픽은 생성되지 않는다.",
+    "topic.prefix": "cdc.mssql",
+
+    "_comment_05_스키마이력": "MySQL/MSSQL/Oracle 커넥터는 DDL 이력 토픽이 필수다(Postgres 는 불필요). 커넥터마다 다른 토픽명을 써야 한다 — 공유하면 서로의 스키마 이력을 덮어쓴다.",
+    "schema.history.internal.kafka.bootstrap.servers": "192.168.56.200:9092,192.168.56.201:9092,192.168.56.202:9092",
+    "schema.history.internal.kafka.topic": "cdc.schema-history.mssql",
+
+    "_comment_06_스냅샷": "no_data = 스키마만 읽고 기존 데이터는 건너뛴다. initial 로 두면 기동할 때마다 기존 221 행이 전량 다시 흘러 배치 경로 데이터와 겹친다.",
+    "snapshot.mode": "no_data",
+
+    "_comment_07_타입": "qc_target/qc_score/qc_deviation 은 FLOAT 이라 그대로 double 로 오지만, DECIMAL 컬럼이 추가될 경우를 대비해 double 로 못 박는다. time.precision.mode=connect 가 없으면 Debezium 자체 로직타입으로 나가서 아래 TimestampConverter 가 인식하지 못한다.",
+    "decimal.handling.mode": "double",
+    "time.precision.mode": "connect",
+
+    "_comment_08_삭제와하트비트": "삭제 정책 미정이라 tombstone(null 메시지)을 만들지 않는다.",
+    "tombstones.on.delete": "false",
+    "heartbeat.interval.ms": "60000",
+
+    "_comment_09_컨버터": "value 는 스키마 없는 순수 JSON 오브젝트(배치 경로와 동일). key 는 StringConverter — 아래 ExtractField$Key 가 스칼라로 만든 값을 평문 UTF-8 로 직렬화한다.",
+    "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false",
+
+    "_comment_10_predicate": "SMT 는 하트비트/스키마변경 레코드에도 적용된다. 하트비트 키는 {serverName:...} 이라 batch_id 가 없어서 ExtractField$Key 가 'Unknown field' 로 태스크를 죽인다(첫 하트비트가 뜨는 60 초 후에 죽어서 원인 파악이 헷갈린다). 그래서 데이터 토픽일 때만 SMT 를 돌린다. 패턴이 틀리면 SMT 가 전부 스킵되고 cdc.mssql.cdc.dbo.cdc_test_qm_qc_result 토픽이 실제로 생겨버린다(진단 신호).",
+    "predicates": "onlyQcResults",
+    "predicates.onlyQcResults.type": "org.apache.kafka.connect.transforms.predicates.TopicNameMatches",
+    "predicates.onlyQcResults.pattern": "cdc\\.mssql\\.cdc\\.dbo\\.cdc_test_qm_qc_result",
+
+    "_comment_11_SMT순서": "나열 순서가 곧 실행 순서다. hdr 는 before 를 살리려면 unwrap 앞이어야 하고(unwrap 이 before 를 버린다), origin 은 route 앞이어야 한다(route 가 토픽명을 바꾸면 그 뒤 SMT 의 predicate 가 더 이상 매칭되지 않아 조용히 스킵된다 — origin 헤더가 안 붙는 증상).",
+    "transforms": "hdr,unwrap,drop,ts1,key,origin,route",
+
+    "_comment_12_hdr": "변경 전 행(before)을 cdc_before 헤더로 복사. 다만 기본 SimpleHeaderConverter 가 타임스탬프를 따옴표 없이 렌더해서 순수 JSON 이 아니다 — 눈으로 보는 참고용이고 코드로 파싱하면 안 된다.",
+    "transforms.hdr.type": "org.apache.kafka.connect.transforms.HeaderFrom$Value",
+    "transforms.hdr.fields": "before",
+    "transforms.hdr.headers": "cdc_before",
+    "transforms.hdr.operation": "copy",
+    "transforms.hdr.predicate": "onlyQcResults",
+
+    "_comment_13_unwrap": "Debezium 봉투({before,after,op,source})를 벗겨 after 안의 행만 남긴다. 이게 없으면 mapper 가 최상위에서 batch_id 를 못 찾아 전건 dlq.raw 로 간다. 버려지는 메타데이터 중 스칼라만 add.headers 로 되살린다(before 는 구조체라 여기 못 싣는다 — 그래서 위 hdr 가 따로 있다). SQL Server 는 LSN 이 change_lsn/commit_lsn 두 종류다.",
+    "transforms.unwrap.type": "io.debezium.transforms.ExtractNewRecordState",
+    "transforms.unwrap.delete.tombstone.handling.mode": "drop",
+    "transforms.unwrap.add.headers": "op,ts_ms,source.ts_ms,source.change_lsn,source.commit_lsn,source.db,source.schema,source.table,source.snapshot",
+    "transforms.unwrap.add.headers.prefix": "cdc_",
+    "transforms.unwrap.predicate": "onlyQcResults",
+
+    "_comment_14_drop": "배치 경로(CSV)에 없는 컬럼을 뺀다. DQ 스키마가 additionalProperties 를 허용해서 남겨도 통과하지만 CDM 봉투에 잡음이 섞인다.",
+    "transforms.drop.type": "org.apache.kafka.connect.transforms.ReplaceField$Value",
+    "transforms.drop.exclude": "created_at,updated_at",
+    "transforms.drop.predicate": "onlyQcResults",
+
+    "_comment_15_시간변환": "DATETIME2 는 epoch 정수로 온다. 그대로 두면 consumer 의 kst_dt 가 쓰는 pd.to_datetime() 이 정수를 나노초로 해석해 1970 년으로 둔갑한다. 시간 컬럼이 qc_ts 하나뿐이라 인스턴스도 하나. (Postgres 는 TIMESTAMPTZ -> ISO 문자열로 와서 이 변환이 아예 불필요했고, MySQL 은 컬럼이 2 개라 2 개 걸었다.)",
+    "transforms.ts1.type": "org.apache.kafka.connect.transforms.TimestampConverter$Value",
+    "transforms.ts1.field": "qc_ts",
+    "transforms.ts1.target.type": "string",
+    "transforms.ts1.format": "yyyy-MM-dd HH:mm:ss",
+    "transforms.ts1.predicate": "onlyQcResults",
+
+    "_comment_16_key": "메시지 키를 {batch_id:...} 구조체에서 스칼라로 꺼낸다. batch_id 는 임의 선택이 아니라 config/qm_chemical.yaml 의 qm.qc_result.id_columns 값이다 — publisher(_row_key)와 mapper(id_part)가 같은 규칙으로 키/entity_key 를 만들기 때문에 어긋나면 같은 엔티티가 다른 파티션·다른 entity_key 로 갈린다.",
+    "transforms.key.type": "org.apache.kafka.connect.transforms.ExtractField$Key",
+    "transforms.key.field": "batch_id",
+    "transforms.key.predicate": "onlyQcResults",
+
+    "_comment_17_origin": "mapper 가 이 헤더로 lineage 출처를 기록한다(src_type = origin.split('.')[0] -> 'cdc'). 배치 경로는 airflow.sftp 로 들어오므로 계보에서 구분된다.",
+    "transforms.origin.type": "org.apache.kafka.connect.transforms.InsertHeader",
+    "transforms.origin.header": "origin",
+    "transforms.origin.value.literal": "cdc.mssql_cdc",
+    "transforms.origin.predicate": "onlyQcResults",
+
+    "_comment_18_route": "최종 목적지. topic.prefix 를 아무리 바꿔도 Debezium 이 뒤에 .DB.스키마.테이블 을 붙이므로, 원하는 토픽에 바로 넣으려면 이 SMT 가 반드시 필요하다. predicate 로 이미 데이터 토픽만 걸러졌으니 regex 는 .* 로 둔다.",
+    "transforms.route.type": "org.apache.kafka.connect.transforms.RegexRouter",
+    "transforms.route.regex": ".*",
+    "transforms.route.replacement": "raw.qm.qm-chemical.qc-results",
+    "transforms.route.predicate": "onlyQcResults"
+  }
+}

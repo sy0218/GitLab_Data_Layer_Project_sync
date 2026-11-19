@@ -102,6 +102,13 @@
     - data_pipeline/data_layer_airflow/processor/**/*
     - Infrastructure-as-Code-Terraform.kubernetes/305-api/**/*
 
+  # CDC(Kafka Connect) 이미지 빌드 대상
+  # - 빌드 입력은 Dockerfile 기준 (cdc-tag.sh 해시 대상과 일치)
+  # - connect_json/ 은 이미지에 포함하지 않으므로 변경 시 빌드하지 않는다.
+  cdc: &changes-cdc
+    - data_pipeline/data_layer_debezium/Dockerfile
+    - Infrastructure-as-Code-Terraform.kubernetes/306-cdc/**/*
+
 # ----------------------------------------------------------------
 # CI (feature → develop PR)
 #   - 변경된 컴포넌트만 CI ⤵
@@ -165,6 +172,11 @@
     - if: *if-mr-develop
       changes: *changes-api
 
+.rules:cdc:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-cdc
+
 # ----------------------------------------------------------------
 # CD (develop Merge)
 #   - 변경된 컴포넌트만 CD → 코드 동기화 / 배포 / 알림
@@ -218,6 +230,11 @@
   rules:
     - if: *if-mg-develop
       changes: *changes-api
+
+.rules:cdc:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-cdc
 
 # ----------------------------------------------------------------
 # CD (develop Merge)

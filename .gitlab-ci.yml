@@ -165,6 +165,7 @@ include:
   # ------------------------------------
   # [Data Pipeline]
   # ------------------------------------
+  - local: '.gitlab/ci/cdc.yml'
   #- local: '.gitlab/ci/ingestion.yml'     # 수집 Layer CI/CD
   #- local: '.gitlab/ci/mapper.yml'        # 표준화 Layer CI/CD
   #- local: '.gitlab/ci/consumer.yml'      # 마트 적재 Layer CI/CD
@@ -193,6 +194,11 @@ include:
   # [Data Layer API]
   # ------------------------------------
   - local: '.gitlab/cd/api.yml'           # Data Layer API deploy
+
+  # ------------------------------------
+  # [Data Pipeline]
+  # ------------------------------------
+  - local: '.gitlab/cd/cdc.yml'           # CDC(Kafka Connect) deploy
 
   # ------------------------------------
   # [공통]

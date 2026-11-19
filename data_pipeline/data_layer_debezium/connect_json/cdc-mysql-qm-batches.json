@@ -1,0 +1,100 @@
+{
+  "name": "cdc-mysql-qm-batches",
+  "config": {
+    "_comment_00_개요": "MySQL cdc.cdc_test_qm_batches -> raw.qm.qm-chemical.batches. 배치 경로(Airflow collector)와 같은 토픽에 같은 모양으로 넣는다. JSON 은 // 주석을 못 쓰므로(Connect REST 가 ALLOW_COMMENTS 꺼짐) _comment_* 키로 대체한다 — Connect 가 미지의 키는 무시하고 WARN 만 남긴다.",
+
+    "name": "cdc-mysql-qm-batches",
+    "connector.class": "io.debezium.connector.mysql.MySqlConnector",
+
+    "_comment_01_접속": "MySQL 은 pgoutput 같은 플러그인 개념이 없다. binlog 를 복제 클라이언트로 붙어 읽는다. 주소는 400-test-rdb 스테이지의 Service DNS 다 — 소스 DB 가 s1 의 docker 컨테이너(192.168.56.201:13306)에서 K8s 로 옮겨오며 바뀌었고, 이제 노드 IP 에 묶이지 않는다.",
+    "database.hostname": "cdc-mysql.data-layer.svc.cluster.local",
+    "database.port": "3306",
+    "database.user": "cdc",
+    "database.password": "${CDC_SOURCE_DB_PASSWORD}",
+
+    "_comment_02_server_id": "MySQL 전용 필수값. 복제 클라이언트 식별자다. 소스의 server-id(=1) 및 다른 커넥터와 절대 겹치면 안 된다 — 겹치면 서로 binlog 연결을 끊는다.",
+    "database.server.id": "5001",
+
+    "_comment_03_토픽라벨": "Debezium 은 모든 레코드에 <topic.prefix>.<DB>.<테이블> 이름을 붙인다. 여기선 cdc.mysql.cdc.cdc_test_qm_batches 가 된다(prefix 가 cdc.mysql, DB 이름도 cdc 라서 cdc 가 두 번 나온다 — 오타 아님). 이 이름은 아래 predicates 패턴과 정확히 일치해야 하고, 마지막 route SMT 가 실제 목적지로 갈아치우므로 이 이름의 토픽은 생성되지 않는다.",
+    "topic.prefix": "cdc.mysql",
+    "database.include.list": "cdc",
+    "table.include.list": "cdc.cdc_test_qm_batches",
+
+    "_comment_04_스키마이력": "MySQL/MSSQL/Oracle 커넥터는 DDL 이력 토픽이 필수다(Postgres 는 불필요). 커넥터마다 다른 토픽명을 써야 한다 — 공유하면 서로의 스키마 이력을 덮어쓴다.",
+    "schema.history.internal.kafka.bootstrap.servers": "192.168.56.200:9092,192.168.56.201:9092,192.168.56.202:9092",
+    "schema.history.internal.kafka.topic": "cdc.schema-history.mysql",
+
+    "_comment_05_스냅샷": "no_data = 스키마만 읽고 기존 데이터는 건너뛴다. initial 로 두면 기동할 때마다 기존 221 행이 전량 다시 흘러 배치 경로 데이터와 겹친다.",
+    "snapshot.mode": "no_data",
+
+    "_comment_06_타입": "decimal.handling.mode=double 이 없으면 숫자가 base64 바이트로 온다. time.precision.mode=connect 가 없으면 Debezium 자체 로직타입(io.debezium.time.Timestamp)으로 나가서 아래 TimestampConverter 가 인식하지 못한다.",
+    "decimal.handling.mode": "double",
+    "time.precision.mode": "connect",
+
+    "_comment_07_삭제와하트비트": "삭제 정책 미정이라 tombstone(null 메시지)을 만들지 않는다. 하트비트는 변경이 없어도 60 초마다 복제 위치를 전진시킨다(저활동 테이블의 로그 적재 방지).",
+    "tombstones.on.delete": "false",
+    "heartbeat.interval.ms": "60000",
+
+    "_comment_08_컨버터": "value 는 스키마 없는 순수 JSON 오브젝트(배치 경로와 동일). key 는 StringConverter — 아래 ExtractField$Key 가 스칼라로 만든 값을 평문 UTF-8 로 직렬화한다.",
+    "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false",
+
+    "_comment_09_predicate": "SMT 는 하트비트/스키마변경 레코드에도 적용된다. 하트비트 키는 {serverName:...} 이라 event/batch 키 필드가 없어서 ExtractField$Key 가 'Unknown field' 로 태스크를 죽인다. 그래서 데이터 토픽일 때만 SMT 를 돌린다. 패턴이 틀리면 SMT 가 전부 스킵되고 cdc.mysql.cdc.cdc_test_qm_batches 토픽이 실제로 생겨버린다(진단 신호).",
+    "predicates": "onlyBatches",
+    "predicates.onlyBatches.type": "org.apache.kafka.connect.transforms.predicates.TopicNameMatches",
+    "predicates.onlyBatches.pattern": "cdc\\.mysql\\.cdc\\.cdc_test_qm_batches",
+
+    "_comment_10_SMT순서": "나열 순서가 곧 실행 순서다. hdr 는 before 를 살리려면 unwrap 앞이어야 하고(unwrap 이 before 를 버린다), origin 은 route 앞이어야 한다(route 가 토픽명을 바꾸면 그 뒤 SMT 의 predicate 가 더 이상 매칭되지 않아 조용히 스킵된다).",
+    "transforms": "hdr,unwrap,drop,ts1,ts2,key,origin,route",
+
+    "_comment_11_hdr": "변경 전 행(before)을 cdc_before 헤더로 복사. REPLICA IDENTITY/binlog FULL 이라 값이 채워져 있다. 다만 기본 SimpleHeaderConverter 가 타임스탬프를 따옴표 없이 렌더해서 순수 JSON 이 아니다 — 눈으로 보는 참고용이고 코드로 파싱하면 안 된다.",
+    "transforms.hdr.type": "org.apache.kafka.connect.transforms.HeaderFrom$Value",
+    "transforms.hdr.fields": "before",
+    "transforms.hdr.headers": "cdc_before",
+    "transforms.hdr.operation": "copy",
+    "transforms.hdr.predicate": "onlyBatches",
+
+    "_comment_12_unwrap": "Debezium 봉투({before,after,op,source})를 벗겨 after 안의 행만 남긴다. 이게 없으면 mapper 가 최상위에서 batch_id 를 못 찾아 전건 dlq.raw 로 간다. 버려지는 메타데이터 중 스칼라만 add.headers 로 되살린다(before 는 구조체라 여기 못 싣는다 — 그래서 위 hdr 가 따로 있다). MySQL 은 binlog 위치라 Postgres 의 lsn/txId 대신 file/pos 를 쓴다.",
+    "transforms.unwrap.type": "io.debezium.transforms.ExtractNewRecordState",
+    "transforms.unwrap.delete.tombstone.handling.mode": "drop",
+    "transforms.unwrap.add.headers": "op,ts_ms,source.ts_ms,source.file,source.pos,source.db,source.table,source.snapshot",
+    "transforms.unwrap.add.headers.prefix": "cdc_",
+    "transforms.unwrap.predicate": "onlyBatches",
+
+    "_comment_13_drop": "배치 경로(CSV)에 없는 컬럼을 뺀다. DQ 스키마가 additionalProperties 를 허용해서 남겨도 통과하지만 CDM 봉투에 잡음이 섞인다.",
+    "transforms.drop.type": "org.apache.kafka.connect.transforms.ReplaceField$Value",
+    "transforms.drop.exclude": "created_at,updated_at",
+    "transforms.drop.predicate": "onlyBatches",
+
+    "_comment_14_시간변환": "MySQL DATETIME 은 epoch 정수로 온다. 그대로 두면 consumer 의 kst_dt 가 쓰는 pd.to_datetime() 이 정수를 나노초로 해석해 1970 년으로 둔갑한다. SMT 는 필드 하나씩만 처리하므로 시간 컬럼 2 개에 인스턴스 2 개가 필요하다. (Postgres 는 TIMESTAMPTZ -> ISO 문자열로 와서 이 변환이 아예 불필요했다.)",
+    "transforms.ts1.type": "org.apache.kafka.connect.transforms.TimestampConverter$Value",
+    "transforms.ts1.field": "batch_start",
+    "transforms.ts1.target.type": "string",
+    "transforms.ts1.format": "yyyy-MM-dd HH:mm:ss",
+    "transforms.ts1.predicate": "onlyBatches",
+
+    "transforms.ts2.type": "org.apache.kafka.connect.transforms.TimestampConverter$Value",
+    "transforms.ts2.field": "batch_end",
+    "transforms.ts2.target.type": "string",
+    "transforms.ts2.format": "yyyy-MM-dd HH:mm:ss",
+    "transforms.ts2.predicate": "onlyBatches",
+
+    "_comment_15_key": "메시지 키를 {batch_id:...} 구조체에서 스칼라로 꺼낸다. batch_id 는 임의 선택이 아니라 config/qm_chemical.yaml 의 qm.batch.id_columns 값이다 — publisher(_row_key)와 mapper(id_part)가 같은 규칙으로 키/entity_key 를 만들기 때문에 어긋나면 같은 엔티티가 다른 파티션·다른 entity_key 로 갈린다.",
+    "transforms.key.type": "org.apache.kafka.connect.transforms.ExtractField$Key",
+    "transforms.key.field": "batch_id",
+    "transforms.key.predicate": "onlyBatches",
+
+    "_comment_16_origin": "mapper 가 이 헤더로 lineage 출처를 기록한다(src_type = origin.split('.')[0] -> 'cdc'). 배치 경로는 airflow.sftp 로 들어오므로 계보에서 구분된다.",
+    "transforms.origin.type": "org.apache.kafka.connect.transforms.InsertHeader",
+    "transforms.origin.header": "origin",
+    "transforms.origin.value.literal": "cdc.mysql_cdc",
+    "transforms.origin.predicate": "onlyBatches",
+
+    "_comment_17_route": "최종 목적지. topic.prefix 를 아무리 바꿔도 Debezium 이 뒤에 .DB.테이블 을 붙이므로, 원하는 토픽에 바로 넣으려면 이 SMT 가 반드시 필요하다. predicate 로 이미 데이터 토픽만 걸러졌으니 regex 는 .* 로 둔다.",
+    "transforms.route.type": "org.apache.kafka.connect.transforms.RegexRouter",
+    "transforms.route.regex": ".*",
+    "transforms.route.replacement": "raw.qm.qm-chemical.batches",
+    "transforms.route.predicate": "onlyBatches"
+  }
+}
