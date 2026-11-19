@@ -39,7 +39,7 @@ kubectl get clusterrolebinding \
 
 [배포 순서]
 이 Chart를 먼저 배포한 후
-Kafka / RustFS / PostgreSQL / Neo4j / Monitoring / Airflow / API 워크로드를 배포한다.
+Kafka / RustFS / PostgreSQL / Neo4j / Monitoring / Airflow / API / CDC 워크로드를 배포한다.
 
 - Kafka       → 301-kafka (Argo CD)
 - RustFS      → 301-rustfs (Argo CD)
@@ -49,6 +49,7 @@ Kafka / RustFS / PostgreSQL / Neo4j / Monitoring / Airflow / API 워크로드를
 - Airflow     → 304-airflow (Argo CD)
 - Airflow 코드 동기화 → 304-airflow-rsync (Argo CD)
 - Data API    → 305-api (Argo CD)
+- CDC         → 306-cdc (Kafka Connect · Argo CD)
 
 
 [설정 관리]
