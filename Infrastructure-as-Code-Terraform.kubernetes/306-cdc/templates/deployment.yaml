@@ -128,7 +128,7 @@ spec:
           # → /connectors 는 Worker 가 Connect 그룹에 합류한 뒤에야 200 → Ready = Argo Healthy 기준
           readinessProbe:
             httpGet:
-              path: /connectors
+              path: /health
               port: rest
             periodSeconds: 10
             failureThreshold: 6
