@@ -3,7 +3,7 @@
 #   - 자동 sync 없음 → GitLab CD 가 sync 를 트리거한다
 #   - 차트 안 순서 없음 → Service / Deployment 는 Argo 기본 순서(kind)로 충분 (먼저 끝나야 할 설정 / PVC / Job 이 없다)
 #   - 롤링: RollingUpdate → 비어 있는 노드에 새 파드를 먼저 띄우고 Ready 뒤 옛 파드 종료 (노드당 1개라 replicas 는 노드 수 - 1 까지)
-#   - Healthy = readiness(/connectors → Worker 가 Connect 그룹에 합류해야 200) / 첫 기동은 startupProbe 가 최대 300초 기다린다(플러그인 스캔)
+#   - Healthy = readiness(/health → Worker 가 Connect 그룹에 합류해야 200) / 첫 기동은 startupProbe 가 최대 300초 기다린다(플러그인 스캔)
 # ===============================================
 apiVersion: argoproj.io/v1alpha1
 kind: Application

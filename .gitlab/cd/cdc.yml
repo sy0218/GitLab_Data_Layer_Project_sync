@@ -25,7 +25,7 @@ Cdc:setup-cd-image:
 # ----------------------------------------------------------------
 # 2. ArgoCD 배포
 #   - 배포 앞뒤 green 없음 → 지킬 쿼럼이 없고, 앞 검사는 고장 난 cdc 를 고치는 배포까지 막는다
-#     readiness(/connectors → Worker 가 Connect 그룹에 합류) 가 실제 동작을 본다 → app wait --health 가 곧 green
+#     readiness(/health → Worker 가 Connect 그룹에 합류) 가 실제 동작을 본다 → app wait --health 가 곧 green
 #   - resource_group → 동시 배포 방지
 #   - RollingUpdate → 새 파드가 Ready 여야 옛 파드가 내려간다 → 새 파드가 실패해도 옛 파드가 계속 서비스
 #   - 예산: startupProbe 최악 5분(10초 × 30, 플러그인 스캔) < 600초(Degraded → wait 즉시 실패)

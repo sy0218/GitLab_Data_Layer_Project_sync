@@ -125,7 +125,8 @@ spec:
             failureThreshold: 30
 
           # 정상적으로 API를 제공하는 Worker만 트래픽 수신
-          # → /connectors 는 Worker 가 Connect 그룹에 합류한 뒤에야 200 → Ready = Argo Healthy 기준
+          # → /health 는 Worker 가 내부 토픽을 읽고 Connect 그룹에 합류한 뒤에야 200 (워커 스레드가 직접 답한다) → Ready = Argo Healthy 기준
+          #   /connectors 는 메모리의 설정 사본을 바로 읽어 합류 전에도 200 이라 쓰지 않는다
           readinessProbe:
             httpGet:
               path: /health
