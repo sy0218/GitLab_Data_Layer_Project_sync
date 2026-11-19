@@ -19,7 +19,7 @@
 |---|---|---|---|
 | `100 ~ 200` | `Storage` / `LoadBalancer` / `Ingress` / 커스텀 `Operator` / `Argo CD` / `Harbor` | **`Terraform`** | 플랫폼 기반을 구성하고 버전/설정을 고정 |
 | `300 이후` | `Data Pipeline` 애플리케이션 | **`Helm`** | 애플리케이션을 패키징하고 지속적으로 배포/업데이트 |
-| `argocd/` 에 등록된 차트 | 현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` | **`Argo CD`** + GitLab CD | `develop` merge 커밋을 그대로 클러스터에 반영 (이미지 태그 주입 · 롤링 완료 대기) |
+| `argocd/` 에 등록된 차트 | 현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` | **`Argo CD`** + GitLab CD | `develop` merge 커밋을 그대로 클러스터에 반영 (이미지 태그 주입 · 롤링 완료 대기) |
 
 ---
 
@@ -89,7 +89,7 @@ Infrastructure-as-Code-Terraform.kubernetes/
 ├── 304-airflow/            # 워크플로우 오케스트레이션 (Airflow) ← ArgoCD 관리
 ├── 304-airflow-rsync/      # Airflow 코드 디렉토리 노드 간 동기화 (rsync Sync Pod) ← ArgoCD 관리
 ├── 305-api/                # 데이터 레이어 API 및 관리 서비스 (FastAPI) ← ArgoCD 관리
-├── 306-cdc/                # CDC 파이프라인 (Kafka Connect, Debezium)
+├── 306-cdc/                # CDC 파이프라인 (Kafka Connect, Debezium) ← ArgoCD 관리
 ├── 307-pipeline/           # 데이터 처리 및 Consumer 파이프라인
 ├── 308-spark/              # Spark on K8s 작업 창구 (Iceberg)
 ├── 400-test-rdb/           # CDC 연동 테스트용 RDB (Oracle, SQL Server, PostgreSQL, MySQL)
@@ -145,7 +145,7 @@ docker login data-layer-harbor:80           # 사전: /etc/docker/daemon.json �
 ```
 - 모든 워크로드는 `data-layer-harbor:80/data-layer/<name>:<tag>` 를 pull 한다
 - 여기서 쓴 태그를 `values.common.yaml` 의 `global.imageTag` 에 **그대로** 넣는다
-  (예외: `argocd/` 등록 차트(`301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api`)는 MR CI 가 소스 디렉토리 해시를 태그로 push 하고 CD 가 ArgoCD 파라미터로 넣는다 → `104-argocd` 'CD 흐름'. 303 은 태그 앞에 PG 버전 — CNPG 가 태그에서 PG 버전을 읽는다, 304 는 빌드 입력 3파일만 해시 — 폴더에 DAG 코드가 같이 있다, 305 는 Dockerfile 이 COPY 하는 입력만 해시 — 빌드 컨텍스트가 `data_pipeline` 전체다)
+  (예외: `argocd/` 등록 차트(`301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc`)는 MR CI 가 소스 디렉토리 해시를 태그로 push 하고 CD 가 ArgoCD 파라미터로 넣는다 → `104-argocd` 'CD 흐름'. 303 은 태그 앞에 PG 버전 — CNPG 가 태그에서 PG 버전을 읽는다, 304 는 빌드 입력 3파일만 해시 — 폴더에 DAG 코드가 같이 있다, 305 는 Dockerfile 이 COPY 하는 입력만 해시 — 빌드 컨텍스트가 `data_pipeline` 전체다, 306 은 Dockerfile 하나만 해시 — 폴더에 커넥터 JSON 이 같이 있다)
 - `[주의]` `imagePullPolicy: IfNotPresent` 라서 **태그 재사용 금지**
 
 ---
@@ -155,7 +155,7 @@ docker login data-layer-harbor:80           # 사전: /etc/docker/daemon.json �
 **번호 순서대로** 배포합니다. 
 - 플랫폼(`100~200`)은 → `Terraform`
 - 데이터 레이어 워크로드(`300 이후`)는 → `Helm`
-- 그중 `argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api`)는 → `ArgoCD` (develop merge 후 GitLab CD 가 sync)
+- 그중 `argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc`)는 → `ArgoCD` (develop merge 후 GitLab CD 가 sync)
 
 ```bash
 # Terraform 스택
@@ -346,6 +346,7 @@ merge → develop
 | `airflow` | `304-airflow` | `data_pipeline/data_layer_airflow` 의 빌드 입력 3파일(태그 = `Dockerfile`·`Dockerfile.dockerignore`·`requirements.txt` 해시 — `.gitlab/scripts/airflow-tag.sh`, 이미지 정보는 `.gitlab/ci/airflow.yml` 의 `.airflow:image`) | `.gitlab/cd/airflow.yml` |
 | `airflow-rsync` | `304-airflow-rsync` | `data_pipeline/data_layer_rsync` (`alpine:3.24.1` + rsync·openssh-client·inotify-tools — Harbor 이름은 `rsync`, 앱 이름과 다르다) | `.gitlab/cd/airflow-rsync.yml` |
 | `api` | `305-api` | `data_pipeline` 의 빌드 입력(태그 = Dockerfile 이 COPY 하는 입력 + `.dockerignore` 해시 — `.gitlab/scripts/api-tag.sh`, 빌드 컨텍스트 `data_pipeline` = `APP_BUILD_CONTEXT`, 이미지 정보는 `.gitlab/ci/api.yml` 의 `.api:image`) | `.gitlab/cd/api.yml` |
+| `cdc` | `306-cdc` | `data_pipeline/data_layer_debezium/Dockerfile` (`quay.io/debezium/connect:3.5.2.Final` — 태그 = Dockerfile 하나의 해시 `.gitlab/scripts/cdc-tag.sh`, 같은 폴더의 커넥터 JSON 은 해시에 없다, Harbor 이름은 `kafka-connect` — 앱 이름과 다르다, 이미지 정보는 `.gitlab/ci/cdc.yml` 의 `.cdc:image`) | `.gitlab/cd/cdc.yml` |
 
 > 태그 = 소스 디렉토리 해시 → **내용이 같으면 태그도 같다** → 재빌드도, 롤링도 일어나지 않는다. `resource_group` 으로 같은 앱의 배포는 한 번에 하나.
 > sync 타임아웃 = `ARGOCD_WAIT_TIMEOUT` → helm hook 은 Argo 에서 PostSync 훅이 되어 모든 리소스 Healthy 뒤에 돈다 → 훅이 있는 앱(`301-hadoop` 의 `hadoop-dirs` · `301-kafka` 의 `kafka-topics` · `301-rustfs` 의 `rustfs-buckets`)은 sync 가 롤링 전체를 기다린다.
@@ -373,10 +374,11 @@ kubectl apply -f argocd/postgres.yaml
 kubectl apply -f argocd/airflow.yaml
 kubectl apply -f argocd/airflow-rsync.yaml
 kubectl apply -f argocd/api.yaml
+kubectl apply -f argocd/cdc.yaml
 → imageTag 가 없어 첫 렌더는 실패(ComparisonError)가 정상 → 첫 CD 잡이 넣는다
 → CD 잡이 앱을 찾아야 하므로 그 차트의 첫 MR 을 merge 하기 **전에** 등록한다
 → 클러스터에 아직 없는 앱(kafka · rustfs 처음)은 CD 의 사전 상태 확인이 실패한다 → 첫 설치만 MR 단계에서 손으로 1회 (301-kafka/README.md '첫 설치')
-→ 사전 확인이 없는 neo4j·monitoring·postgres·airflow·airflow-rsync·api 는 등록만 돼 있으면 merge CD 가 설치까지 하지만, 첫 기동 문제를 merge 전에 보려고 같은 절차로 손으로 설치했다
+→ 사전 확인이 없는 neo4j·monitoring·postgres·airflow·airflow-rsync·api·cdc 는 등록만 돼 있으면 merge CD 가 설치까지 하지만, 첫 기동 문제를 merge 전에 보려고 같은 절차로 손으로 설치했다
 
 [검증]
 # 1. 컴포넌트 Running (server / repo-server / application-controller / applicationset-controller / redis)
@@ -396,6 +398,7 @@ argocd app get postgres --show-params
 argocd app get airflow --show-params
 argocd app get airflow-rsync --show-params
 argocd app get api --show-params
+argocd app get cdc --show-params
 ```
 
 - `[주의]` **`argocd/*.yaml` 을 다시 `kubectl apply` 해도 CD 가 넣은 파라미터는 남는다** (파일에 없는 필드는 안 건드림) → 지워지는 건 앱을 지웠다 다시 만들거나 `kubectl replace` 할 때 → 렌더 실패 → 해당 앱의 최근 deploy 잡 **Retry** 로 복구
@@ -1989,60 +1992,68 @@ curl -s http://data-layer-api/health
 ---
 
 ### 🔹 12. 306-cdc
-
-- **Kafka Connect + Debezium CDC 워커**
-- Deployment 1 / replicas **2**
-- Service `cdc-connect:8083` → Kafka Connect REST API
-- Connect 상태는 **Kafka 내부 토픽 3종**에 저장
-- 실제 Connector 등록은 **관리 화면 또는 REST API**에서 수행
+- **Kafka Connect(Debezium) CDC 워커 (Deployment · PVC 없음)**
+- **ArgoCD 관리 → develop merge 후 GitLab CD 가 배포 (`helm install/upgrade` 를 쓰지 않는다)**
+- replicas **2** · 노드당 1개(required anti-affinity) / `RollingUpdate` → 새 파드가 빈 노드에 먼저 뜨고, 그룹 합류 뒤 옛 파드가 내려간다 (→ `306-cdc/README.md`)
+- **이미지** = `kafka-connect`(Debezium 3.5.2 / Kafka 4.2), 태그 = Dockerfile 하나의 해시(`cdc-tag.sh` — 같은 폴더의 커넥터 JSON 은 해시에 없다)
+- **Healthy** = readiness `/health`(내부 토픽을 읽고 Connect 그룹에 합류한 뒤 200) → CD 앞뒤 상태 확인 없음
+- Connect 상태는 **Kafka 내부 토픽 3종** — 커넥터 등록은 **관리 화면(305) 또는 REST API**
 
 ```bash
 # =====================================================
-# 1. Helm 배포
+# 0. 배포 전제
 # =====================================================
 
-helm lint 306-cdc -f values.common.yaml
-helm template cdc ./306-cdc -f values.common.yaml
+# 1. 300-data-layer-base (공용 ConfigMap — KAFKA_BOOTSTRAP / KAFKA_CONNECT_URL) · 301-kafka (브로커)
 
-helm install cdc ./306-cdc \
-  -f values.common.yaml \
-  -n data-layer
+# 2. Harbor 이미지 준비
+# → MR CI 가 Dockerfile 해시로 빌드/Push (global.imageTag 를 쓰지 않는다)
 
-# [주의] Debezium Plugin 스캔으로 첫 Ready까지 수 분 소요 가능
-# → startupProbe 최대 300초
+# 3. 104-argocd 설치 + argocd/cdc.yaml 등록
+# → 클러스터에 없을 때의 첫 설치 → 306-cdc/README.md '첫 설치'
+
+
+# =====================================================
+# 1. 배포 (ArgoCD — 104-argocd 'CD 흐름')
+# =====================================================
+
+# imageTag 는 schema 필수 (해시 12자리) → 직접 넣는다
+TAG=$(sh ../.gitlab/scripts/cdc-tag.sh ../data_pipeline/data_layer_debezium)
+helm lint 306-cdc -f values.common.yaml --set-string imageTag=$TAG
+helm template cdc 306-cdc -f values.common.yaml --set-string imageTag=$TAG | kubectl apply --dry-run=server -f -
+
+# 배포 = develop merge → CD 잡 (app set → sync → wait — 앞뒤 상태 확인 없음: readiness /health 가 그룹 합류를 본다)
+argocd app set  cdc --helm-set-string imageTag=$TAG
+argocd app sync cdc
+argocd app wait cdc --health
+
+# 2026-11-19 첫 설치: 시작 뒤 11~19초에 Ready · 재시작 0
+# 롤링 리허설: readiness 가 /connectors 일 때 합류 1.3초 전에 Ready → /health 로 바꾼 뒤 합류 → Ready → 옛 파드 종료 (25초)
 
 
 # =====================================================
 # 2. 배포 상태 확인
 # =====================================================
 
-helm -n data-layer status cdc
-# → STATUS = deployed
+argocd app get cdc --show-params
 
-kubectl -n data-layer get deploy,pod,svc \
-  -l app=cdc-connect -o wide
+→ Sync Status = Synced / Health Status = Healthy / imageTag = <해시 12자리>
 
-# → Worker 2개 2/2 Ready
-# → 가능하면 서로 다른 노드에 배치
+kubectl -n data-layer get deploy,pod,svc -l app=cdc-connect -o wide
 
+→ Worker 2개 2/2 Ready · 서로 다른 노드
 
-# =====================================================
-# 3. Kafka Connect REST 확인
-# =====================================================
+kubectl -n data-layer exec deploy/cdc-connect -- curl -s localhost:8083/health
 
-kubectl -n data-layer exec deploy/cdc-connect -- \
-  curl -s localhost:8083/
+→ {"status":"healthy","message":"Worker has completed startup and is ready to handle requests."}
 
-# → Connect 버전 / Kafka Cluster 정보 확인
+kubectl -n data-layer exec deploy/cdc-connect -- curl -s localhost:8083/connectors
 
-kubectl -n data-layer exec deploy/cdc-connect -- \
-  curl -s localhost:8083/connectors
-
-# → [] : 아직 Connector 미등록
+→ [] : 아직 Connector 미등록
 
 
 # =====================================================
-# 4. Connect 내부 토픽 확인
+# 3. Connect 내부 토픽 확인
 # =====================================================
 
 kubectl -n data-layer exec kafka-0 -- \
@@ -2050,11 +2061,19 @@ kubectl -n data-layer exec kafka-0 -- \
   --bootstrap-server localhost:9092 \
   --list | grep connect-
 
-# → connect-configs
-# → connect-offsets
-# → connect-status
-#
-# Connector 설정 / Offset / 상태 정보를 Kafka에 저장
+→ connect-configs / connect-offsets / connect-status (RF 3 · compact — 첫 기동 때 Connect 가 만든다)
+
+
+# =====================================================
+# 4. 운영
+# =====================================================
+
+# 코드(Dockerfile) 변경 = MR → merge → CD (새 태그 → 롤링) / 커넥터 JSON 만 바뀐 커밋은 파이프라인이 돌지 않는다
+# 브로커 표가 바뀌면 300 upgrade 후 kubectl -n data-layer rollout restart deploy/cdc-connect
+# replicas 는 2 유지 → 3이면 롤링 때 새 파드가 갈 노드가 없어 멈춘다 (올리려면 strategy maxSurge 0 / maxUnavailable 1)
+
+# [주의] helm install/upgrade/uninstall 금지 (Argo 앱)
+# Argo 앱을 지워도 커넥터 설정·오프셋은 Kafka 내부 토픽에 그대로 (PVC 없음)
 ```
 
 
@@ -2552,7 +2571,8 @@ harbor_admin_password = "..."           # Ansible buildkit_registry_password 와
 | `helm uninstall` 대상 아님 — Argo 앱을 지워도 PVC 가 없어 메타DB(303)·로그(RustFS)·코드(hostPath)는 그대로 (초기화 Job 은 훅이라 남을 수 있다) | `304-airflow` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
 | `helm uninstall` 대상 아님 — Argo 앱을 지워도 노드의 코드는 그대로, 동기화만 멈춘다 (PVC·훅 없음) | `304-airflow-rsync` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
 | `helm uninstall` 대상 아님 — Argo 앱을 지워도 PVC 가 없어 데이터는 DB(303)·RustFS 에 그대로, 화면·API 만 내려간다 (훅 없음) | `305-api` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
-| 안전 (PVC 없음) | `306-cdc` · `307-pipeline` · `308-spark` |
+| `helm uninstall` 대상 아님 — Argo 앱을 지워도 PVC 가 없어 커넥터 설정·오프셋은 Kafka 내부 토픽에 그대로, 다시 설치하면 같은 커넥터가 이어서 돈다 (훅 없음) | `306-cdc` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
+| 안전 (PVC 없음) | `307-pipeline` · `308-spark` |
 
 ---
 </br>
@@ -2690,7 +2710,7 @@ Service → Pod
 - **접속 주소는 값이 아니라 파생값** → `KAFKA_BOOTSTRAP` · `COLLECTOR_DB_HOST` · `ICEBERG_WAREHOUSE` 등은 `_helpers.tpl` 이 `global` 원본(노드 표·clusterName·nameservice)에서 조립한다. 주소 문자열을 values 에 복사하지 않는다
 - **공용 환경변수 값은 `values.common.yaml` 의 `global.env` 한 곳** → 300 템플릿은 키 이름 그대로 옮겨 담기만 하고 값을 적지 않는다. 값은 따옴표 문자열만, 조립 키·Secret 키는 둘 수 없다 (스키마가 막는다)
 - **설정 ConfigMap 은 그것을 읽는 워크로드 차트가 소유** → 같은 릴리스면 `checksum/*` 어노테이션으로 `helm upgrade`(Argo 앱은 sync) 만으로 롤아웃, 다른 릴리스(300 의 `data-layer-env` 를 읽는 306 등)면 **사람이 재기동**
-- **`argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api`)의 배포 주체는 GitLab CD** → `helm install/upgrade` 를 섞지 않고, 수동은 `argocd app set/sync`. 이미지 태그는 `global.imageTag` 가 아니라 디렉토리 해시(앱 파라미터 — kafka 는 이미지 4종이라 `imageTags.*` 4개, postgres 는 앞에 PG 버전, airflow·api 는 빌드 입력만의 해시)
+- **`argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc`)의 배포 주체는 GitLab CD** → `helm install/upgrade` 를 섞지 않고, 수동은 `argocd app set/sync`. 이미지 태그는 `global.imageTag` 가 아니라 디렉토리 해시(앱 파라미터 — kafka 는 이미지 4종이라 `imageTags.*` 4개, postgres 는 앞에 PG 버전, airflow·api 는 빌드 입력만의 해시)
 - **RollingUpdate StatefulSet(elasticsearch·hadoop·kafka·rustfs)** 은 CD 의 sync 만으로 한 대씩 재기동된다 → 다음 파드로 넘어가는 기준은 readinessProbe (ES green · HDFS 의 JN 동기화/NN HA/DN 블록 복제 · Kafka 클러스터 URP 0 + KRaft 쿼럼 Lag · RustFS 잠금·쓰기 쿼럼 + `minReadySeconds` 30). 시작 전·후 상태는 CD 잡이 검사한다 (`hdfs-green.sh` · `kafka-green.sh` · `rustfs-green.sh`)
 - **`301-neo4j` 는 Recreate Deployment(단일 인스턴스)** → 이미지·파드 템플릿이 바뀐 sync 는 파드를 내렸다 올린다(짧은 중단). readiness 가 컨슈머 계정 쿼리(첫 Ready 전 `RETURN 1`)라 `argocd app wait --health` 가 곧 확인이다 → CD 잡에 앞뒤 상태 확인이 없다
 - **`302-monitoring` 은 Recreate Deployment 2개(Prometheus·Grafana) + DaemonSet(Alloy)** → 이미지·설정이 바뀐 sync 는 Prometheus·Grafana 를 내렸다 올리고(짧은 중단), Alloy 는 노드 하나씩 바꾼다(readiness = 스크랩 경로 응답). ConfigMap 템플릿은 주석만 고쳐도 checksum 이 바뀌어 롤아웃된다. CD 잡에 앞뒤 상태 확인이 없고, 노드 선행은 Ansible `user_open_files`(inotify 512)
@@ -2698,4 +2718,5 @@ Service → Pod
 - **`304-airflow` 는 초기화 Job(Argo `Sync` 훅, wave 1)이 먼저** → `db migrate` 가 성공해야 코어 4종·Ingress(wave 2)를 적용하고 sync 마다 다시 돈다(할 일이 없으면 수 초, 실패하면 옛 파드 유지). api-server 는 RollingUpdate, scheduler·dag-processor·triggerer 는 Recreate(잠깐 스케줄 공백). readiness(HTTP · heartbeat · dag-processor startupProbe)가 곧 green이고, DAG 코드는 배포가 아니라 rsync 다
 - **`304-airflow-rsync` 는 Recreate Deployment(Sync Pod 1개)** → 스크립트·이미지가 바뀐 sync 는 파드를 내렸다 올린다(교체 30초 — PID 1 `sh` 가 SIGTERM 을 무시). readiness = 전 노드 rsync 성공(실패하면 `retrySeconds` 30 마다 재시도)이라 `argocd app wait --health` 가 곧 확인 → CD 잡에 앞뒤 상태 확인이 없다. 원본은 ap 의 모노레포 체크아웃(저장 = 3노드 반영)
 - **`305-api` 는 RollingUpdate Deployment(1개) + preStop 10초** → 이미지·템플릿이 바뀐 sync 는 새 파드가 Ready(startupProbe 의 첫 DB 확인 + `/health`)가 된 뒤에 옛 파드를 내린다. preStop 동안 Ingress 가 옛 파드를 빼서 화면이 끊기지 않는다(2026-11-19 리허설 200번 중 실패 0 — preStop 이 없을 땐 160번 중 3번 502). 새 파드가 안 뜨면 옛 파드가 계속 서비스하고 600초 뒤 Degraded → CD 실패. CD 잡에 앞뒤 상태 확인이 없다
+- **`306-cdc` 는 RollingUpdate Deployment(워커 2개, 노드당 1개)** → 이미지·템플릿이 바뀐 sync 는 새 파드를 빈 노드에 먼저 띄우고, readiness `/health`(Connect 그룹 합류) 뒤에 옛 파드를 내린다(2026-11-19 25초). `/connectors` 는 합류 전에도 200 이라 readiness 로 쓰지 않는다 → CD 잡에 앞뒤 상태 확인이 없다. replicas 를 노드 수(3)로 올리면 롤링이 멈춘다(새 파드가 갈 노드가 없다)
 - **커밋** → `type(scope): subject`, 한국어 명령형 50자, scope 는 스택 번호 ([COMMIT_CONVENTION.md](COMMIT_CONVENTION.md)). Terraform apply 뒤 tfstate 변경분도 같은 흐름에서 커밋
