@@ -116,6 +116,7 @@ spec:
               value: {{ .Values.heapOpts | quote }}
 
           # 플러그인 초기화가 끝날 때까지 기동 실패로 판단하지 않음
+          # → 성공해야 readiness / liveness 가 시작된다 → 둘 다 initialDelaySeconds 를 두지 않는다 (두면 Ready 만 늦어진다)
           startupProbe:
             httpGet:
               path: /
@@ -124,11 +125,11 @@ spec:
             failureThreshold: 30
 
           # 정상적으로 API를 제공하는 Worker만 트래픽 수신
+          # → /connectors 는 Worker 가 Connect 그룹에 합류한 뒤에야 200 → Ready = Argo Healthy 기준
           readinessProbe:
             httpGet:
               path: /connectors
               port: rest
-            initialDelaySeconds: 30
             periodSeconds: 10
             failureThreshold: 6
 
@@ -137,7 +138,6 @@ spec:
             httpGet:
               path: /
               port: rest
-            initialDelaySeconds: 90
             periodSeconds: 60
             failureThreshold: 6
 
