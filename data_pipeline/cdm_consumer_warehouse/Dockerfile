@@ -13,9 +13,15 @@ FROM eclipse-temurin:11.0.33_10-jre-noble AS hadoop
 ARG HADOOP_VERSION=3.4.3
 ARG APACHE_MIRROR=https://archive.apache.org/dist
 
+# 파이프 중간 명령 실패도 RUN 실패로 처리
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+WORKDIR /tmp
+
+# apt 패키지 버전 고정 X (noble 저장소에서 구버전이 사라지면 빌드 실패)
+# hadolint ignore=DL3008
 RUN set -eux; \
     apt-get update; apt-get install -y --no-install-recommends curl ca-certificates; \
-    cd /tmp; \
     curl -fsSLO "${APACHE_MIRROR}/hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz"; \
     echo "$(curl -fsSL "${APACHE_MIRROR}/hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz.sha512" | grep -oE '[0-9a-f]{128}')  hadoop-${HADOOP_VERSION}.tar.gz" | sha512sum -c -; \
     tar -xzf "hadoop-${HADOOP_VERSION}.tar.gz" -C /opt \
