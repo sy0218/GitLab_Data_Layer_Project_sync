@@ -8,7 +8,7 @@
 # -----------------------------------------------------------------------------
 # 1단계: Hadoop 클라이언트 구성
 # -----------------------------------------------------------------------------
-FROM eclipse-temurin:11-jre-noble AS hadoop
+FROM eclipse-temurin:11.0.33_10-jre-noble AS hadoop
 
 ARG HADOOP_VERSION=3.4.3
 ARG APACHE_MIRROR=https://archive.apache.org/dist
@@ -29,7 +29,7 @@ RUN set -eux; \
 # -----------------------------------------------------------------------------
 # 2단계: Python + JRE + Hadoop
 # -----------------------------------------------------------------------------
-FROM python:3.12-slim
+FROM python:3.12.16-slim-trixie
 
 WORKDIR /app
 

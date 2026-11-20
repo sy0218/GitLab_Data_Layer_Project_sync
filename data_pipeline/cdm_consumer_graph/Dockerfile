@@ -4,7 +4,7 @@
 # - 공통 cdm 패키지를 공유하고 Graph Consumer만 별도 실행
 # =============================================================================
 
-FROM python:3.12-slim
+FROM python:3.12.16-slim-trixie
 
 WORKDIR /app
 
