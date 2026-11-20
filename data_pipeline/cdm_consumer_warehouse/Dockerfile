@@ -35,7 +35,8 @@ RUN set -eux; \
         --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/tools" \
         --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/yarn" \
         --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/mapreduce"; \
-    mv "/opt/hadoop-${HADOOP_VERSION}" /opt/hadoop
+    mv "/opt/hadoop-${HADOOP_VERSION}" /opt/hadoop; \
+    mkdir -p /opt/hadoop/share/hadoop/yarn /opt/hadoop/share/hadoop/mapreduce
 
 
 # -----------------------------------------------------------------------------
@@ -77,4 +78,4 @@ COPY . /app/cdm/
 ENV PYTHONPATH=/app
 
 # Hadoop classpath를 구성한 뒤 Warehouse Consumer 실행
-CMD ["sh", "-c", "export CLASSPATH=$(hadoop classpath --glob) && exec python -m cdm.cdm_consumer_warehouse.runner"]
+CMD ["sh", "-c", "CLASSPATH=$(hadoop classpath --glob) || exit 1; export CLASSPATH; exec python -m cdm.cdm_consumer_warehouse.runner"]
