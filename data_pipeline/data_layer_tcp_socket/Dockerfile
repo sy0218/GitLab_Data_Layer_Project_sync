@@ -1,0 +1,31 @@
+# =============================================================================
+# [CDM TCP Socket Collector]
+# - TCP 스트림 → raw.* Kafka
+# - 필요한 공통 모듈만 포함하는 독립 이미지
+# - 수신 포트와 도메인 설정은 런타임에 조회
+# =============================================================================
+
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# Collector 의존성 설치
+# - pyproject.toml을 단일 출처로 사용
+# - 먼저 설치해 코드 변경 시 레이어 캐시 활용
+COPY data_layer_tcp_socket/pyproject.toml /tmp/pyproject.toml
+
+RUN python -c "import tomllib; deps=tomllib.load(open('/tmp/pyproject.toml','rb'))['project']['dependencies']; open('/tmp/req.txt','w').write(chr(10).join(deps))" \
+  && pip install --no-cache-dir -r /tmp/req.txt
+
+# Collector가 사용하는 공통 모듈만 복사
+# - env / Kafka Producer / MinIO 설정 접근
+# - models는 패키지 import에 필요
+COPY __init__.py models.py env.py kafka_hook.py objstore.py /app/cdm/
+
+# TCP Collector 코드
+COPY data_layer_tcp_socket /app/cdm/data_layer_tcp_socket/
+
+ENV PYTHONPATH=/app
+
+# TCP Socket Collector 실행
+CMD ["python", "-m", "cdm.data_layer_tcp_socket.runner"]

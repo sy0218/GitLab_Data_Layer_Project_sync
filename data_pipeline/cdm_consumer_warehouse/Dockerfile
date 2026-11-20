@@ -1,0 +1,68 @@
+# =============================================================================
+# [CDM Warehouse Consumer]
+# - cdm-topic → Iceberg
+# - 데이터 파일은 HDFS에 저장
+# - JRE + Hadoop 클라이언트를 포함해 HDFS(libHDFS) 접근
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 1단계: Hadoop 클라이언트 구성
+# -----------------------------------------------------------------------------
+FROM eclipse-temurin:11-jre-noble AS hadoop
+
+ARG HADOOP_VERSION=3.4.3
+ARG APACHE_MIRROR=https://archive.apache.org/dist
+
+RUN set -eux; \
+    apt-get update; apt-get install -y --no-install-recommends curl ca-certificates; \
+    cd /tmp; \
+    curl -fsSLO "${APACHE_MIRROR}/hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz"; \
+    echo "$(curl -fsSL "${APACHE_MIRROR}/hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz.sha512" | grep -oE '[0-9a-f]{128}')  hadoop-${HADOOP_VERSION}.tar.gz" | sha512sum -c -; \
+    tar -xzf "hadoop-${HADOOP_VERSION}.tar.gz" -C /opt \
+        --exclude="hadoop-${HADOOP_VERSION}/share/doc" \
+        --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/tools" \
+        --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/yarn" \
+        --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/mapreduce"; \
+    mv "/opt/hadoop-${HADOOP_VERSION}" /opt/hadoop
+
+
+# -----------------------------------------------------------------------------
+# 2단계: Python + JRE + Hadoop
+# -----------------------------------------------------------------------------
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# JRE + Hadoop 클라이언트 복사
+COPY --from=hadoop /opt/java/openjdk /opt/java/openjdk
+COPY --from=hadoop /opt/hadoop /opt/hadoop
+
+# HDFS 설정은 307-pipeline에서 ConfigMap으로 주입
+ENV JAVA_HOME=/opt/java/openjdk \
+    HADOOP_HOME=/opt/hadoop \
+    HADOOP_CONF_DIR=/etc/hadoop/conf \
+    ARROW_LIBHDFS_DIR=/opt/hadoop/lib/native \
+    LD_LIBRARY_PATH=/opt/java/openjdk/lib/server \
+    PATH=/opt/java/openjdk/bin:/opt/hadoop/bin:${PATH}
+
+# Consumer 의존성 설치
+# - pyproject.toml을 단일 출처로 사용
+# - 먼저 설치해 코드 변경 시 레이어 캐시 활용
+COPY cdm_consumer_warehouse/pyproject.toml /tmp/pyproject.toml
+
+RUN python -c "import tomllib; deps=tomllib.load(open('/tmp/pyproject.toml','rb'))['project']['dependencies']; open('/tmp/req.txt','w').write(chr(10).join(deps))" \
+  && pip install --no-cache-dir -r /tmp/req.txt
+
+# LineageEvent 패키지 설치
+# - Avro 스키마는 MinIO에서 런타임 조회
+COPY data_lineage/dist/data_lineage-0.1.0-py3-none-any.whl /tmp/
+RUN pip install --no-cache-dir /tmp/data_lineage-0.1.0-py3-none-any.whl
+
+# cdm 전체 패키지 복사
+# - contract / shared / warehouse consumer 공통 코드 사용
+COPY . /app/cdm/
+
+ENV PYTHONPATH=/app
+
+# Hadoop classpath를 구성한 뒤 Warehouse Consumer 실행
+CMD ["sh", "-c", "export CLASSPATH=$(hadoop classpath --glob) && exec python -m cdm.cdm_consumer_warehouse.runner"]

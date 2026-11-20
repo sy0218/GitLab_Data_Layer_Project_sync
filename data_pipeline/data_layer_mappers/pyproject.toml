@@ -1,0 +1,32 @@
+# =============================================================================
+# DSAI CDM — 독립 의존성 매니페스트 (Mapper 워커용)
+# =============================================================================
+# backend/pyproject.toml 과 분리된 자체 toml. cdm 파이프라인(mapper/worker)이
+# 필요로 하는 런타임 의존성만 선언한다. Dockerfile 이 이 [project.dependencies]
+# 를 단일 출처로 읽어 설치한다.
+#
+# package=false : 배포용 패키지가 아니라 '앱(워커)' 묶음 — 코드는 PYTHONPATH 로
+# 올리고 pip 로는 의존성만 깐다(빌드/휠 불필요).
+# =============================================================================
+
+[project]
+name = "dsai-cdm"
+version = "0.1.0"
+description = "DSAI CDM 파이프라인 — Mapper 워커 (raw.* → cdm-topic, Avro)"
+requires-python = ">=3.11"
+dependencies = [
+    # Kafka 클라이언트 + AvroSerializer + SchemaRegistryClient (fastavro 포함)
+    "confluent-kafka[avro]==2.14.2",
+    # config/<domain>.yaml 로드
+    "pyyaml==6.0.3",
+    # 설정·스키마 오브젝트 저장소(cdm.objstore) — MinIO 설정 버킷에서 config/schemas 로드
+    "minio==7.2.20",
+    # DQ 게이트 — raw 행 JSON Schema 검증 (data_quality.py)
+    #   jsonschema: 위반 시 전건 상세 수집(DLQ reason) + 스키마 self-check + format 권위자
+    "jsonschema==4.26.0",
+    #   fastjsonschema: 정상 행 핫패스 — 스키마를 파이썬 코드로 컴파일(~8배). 위반만 jsonschema 로 상세 수집
+    "fastjsonschema==2.21.2",
+]
+
+[tool.uv]
+package = false
