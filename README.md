@@ -14,6 +14,17 @@
 
 ---
 
+## 🧐 더 나은 데이터 플랫폼을 위한 고민
+
+- 🤖 **`CI/CD` `Pipeline` 실패 시, `AI` 기반 장애 원인 분석 → [`📘 정리 문서`](./docs/insights/ai_root_cause_analysis.md)**
+  - 배포 및 파이프라인 실행 결과 기반 장애 원인 분석 자동화
+- 📜 **계약 기반 데이터 파이프라인 설계 → [`📘 정리 문서`](./docs/insights/contract_based_pipeline.md)**
+  - `Data` `Contract` 기반 데이터 표준화 및 파이프라인 관리
+- 🧠 **계약 및 데이터 허브 기반 개발 가이드 에이전트 → [`📘 정리 문서`](./docs/insights/data_guide_agent.md)**
+  - `Data` `Contract` 및 `Data` `Hub` 메타데이터를 활용한 개발 가이드 에이전트 구축
+
+---
+
 ## 1️⃣ 데이터 레이어 플랫폼
 
 - 프로젝트 목표
@@ -77,7 +88,7 @@
 
 * **Infrastructure**: IaC 기반 인프라 구성 및 운영 환경 구축
 * **Kubernetes Platform**: 컨테이너 기반 애플리케이션 실행 및 데이터 처리 플랫폼 구축
-* **GitLab CI/CD**: GitLab 기반 소스 관리 및 테스트·빌드·배포 자동화
+* **GitLab CI/CD**: GitLab 기반 소스 관리 및 테스트 / 빌드 / 배포 자동화
 * **Data Pipeline**: 다양한 데이터 수집 → 표준화 → 가공 → 적재
 * **Data Storage**: 요구사항에 따른 데이터 저장소 구성
 * **Application**: 데이터 조회 및 관리를 위한 Data Layer UI/API
