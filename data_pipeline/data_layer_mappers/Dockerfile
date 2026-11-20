@@ -23,9 +23,10 @@ COPY data_lineage/pyproject.toml /tmp/data_lineage/
 COPY data_lineage/data_lineage /tmp/data_lineage/data_lineage/
 RUN pip install --no-cache-dir /tmp/data_lineage
 
-# cdm 전체 패키지를 /app/cdm에 복사
+# cdm 패키지 중 Mapper 가 import 하는 파일만 복사
 # PYTHONPATH=/app → cdm.* 형태로 import
-COPY . /app/cdm/
+COPY __init__.py data_quality.py env.py kafka_hook.py models.py objstore.py /app/cdm/
+COPY data_layer_mappers /app/cdm/data_layer_mappers/
 
 ENV PYTHONPATH=/app
 

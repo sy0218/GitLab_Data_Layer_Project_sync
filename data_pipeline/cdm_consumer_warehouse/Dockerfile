@@ -73,9 +73,11 @@ COPY data_lineage/pyproject.toml /tmp/data_lineage/
 COPY data_lineage/data_lineage /tmp/data_lineage/data_lineage/
 RUN pip install --no-cache-dir /tmp/data_lineage
 
-# cdm 전체 패키지 복사
-# - contract / shared / warehouse consumer 공통 코드 사용
-COPY . /app/cdm/
+# cdm 패키지 중 Warehouse Consumer 가 import 하는 파일만 복사
+# - 공용 모듈 / 컨슈머 공통 루프(shared) / Warehouse Consumer
+COPY __init__.py env.py kafka_hook.py models.py objstore.py /app/cdm/
+COPY shared /app/cdm/shared/
+COPY cdm_consumer_warehouse /app/cdm/cdm_consumer_warehouse/
 
 ENV PYTHONPATH=/app
 

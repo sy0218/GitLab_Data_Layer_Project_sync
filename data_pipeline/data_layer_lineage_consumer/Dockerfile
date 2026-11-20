@@ -16,9 +16,10 @@ COPY data_layer_lineage_consumer/pyproject.toml /tmp/pyproject.toml
 RUN python -c "import tomllib; deps=tomllib.load(open('/tmp/pyproject.toml','rb'))['project']['dependencies']; open('/tmp/req.txt','w').write(chr(10).join(deps))" \
   && pip install --no-cache-dir -r /tmp/req.txt
 
-# cdm 전체 패키지 복사
-# - 공통 contract / kafka hook / Lineage Consumer 코드 사용
-COPY . /app/cdm/
+# cdm 패키지 중 Lineage Consumer 가 import 하는 파일만 복사
+# - 공용 모듈 / Lineage Consumer
+COPY __init__.py env.py kafka_hook.py models.py /app/cdm/
+COPY data_layer_lineage_consumer /app/cdm/data_layer_lineage_consumer/
 
 ENV PYTHONPATH=/app
 
