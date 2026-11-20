@@ -50,7 +50,7 @@ spec:
 
       containers:
         - name: cdm-mapper
-          image: {{ $.Values.global.harborRegistry }}/data-layer/cdm-mapper:{{ $.Values.global.imageTag }}
+          image: {{ $.Values.global.harborRegistry }}/data-layer/cdm-mapper:{{ index $.Values.imageTags "cdm-mapper" }}
           imagePullPolicy: IfNotPresent
 
           # 모듈별 실행 진입점

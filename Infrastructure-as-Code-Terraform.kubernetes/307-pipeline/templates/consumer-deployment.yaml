@@ -53,7 +53,7 @@ spec:
 
       containers:
         - name: cdm-consumer-{{ $kind }}
-          image: {{ $.Values.global.harborRegistry }}/data-layer/{{ $c.image }}:{{ $.Values.global.imageTag }}
+          image: {{ $.Values.global.harborRegistry }}/data-layer/{{ $c.image }}:{{ index $.Values.imageTags $c.image }}
           imagePullPolicy: IfNotPresent
 
           # 공통 환경변수 + Secret 주입

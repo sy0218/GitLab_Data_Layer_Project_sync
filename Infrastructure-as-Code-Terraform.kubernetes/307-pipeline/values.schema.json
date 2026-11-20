@@ -9,7 +9,8 @@
     "mapper",
     "consumer",
     "lineage",
-    "tcpSocket"
+    "tcpSocket",
+    "imageTags"
   ],
   "properties": {
     "global": {
@@ -18,7 +19,6 @@
       "required": [
         "namespace",
         "harborRegistry",
-        "imageTag",
         "hadoop",
         "nodes"
       ],
@@ -31,10 +31,6 @@
         "harborRegistry": {
           "type": "string",
           "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?(:[0-9]+)?$"
-        },
-        "imageTag": {
-          "type": "string",
-          "minLength": 1
         },
         "nodes": {
           "type": "array",
@@ -241,6 +237,20 @@
             "minLength": 1
           }
         }
+      }
+    },
+    "imageTags": {
+      "type": "object",
+      "description": "values.yaml 에 두지 않는다 → CD 가 ArgoCD 파라미터(--helm-set-string imageTags.<이미지 이름>)로 빌드 입력 해시 12자리(.gitlab/scripts/pipeline-tag.sh)를 넣는다",
+      "additionalProperties": false,
+      "required": ["cdm-mapper", "cdm-consumer-rdb", "cdm-consumer-graph", "cdm-consumer-warehouse", "cdm-lineage-consumer", "tcp-socket-collector"],
+      "properties": {
+        "cdm-mapper":             { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+        "cdm-consumer-rdb":       { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+        "cdm-consumer-graph":     { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+        "cdm-consumer-warehouse": { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+        "cdm-lineage-consumer":   { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+        "tcp-socket-collector":   { "type": "string", "pattern": "^[0-9a-f]{12}$" }
       }
     }
   }

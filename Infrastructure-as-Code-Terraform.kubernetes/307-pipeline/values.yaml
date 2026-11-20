@@ -80,3 +80,12 @@ tcpSocket:
   # hostNetwork 사용 → 장비는 실제 Pod가 실행된 노드 IP로 전송
   # 후보 노드가 여러 개면 장비에서 모든 노드 IP에 접근 가능해야 함
   nodeNames: ["s1"]
+
+
+# ===============================================
+# [이미지 태그 → 여기 두지 않는다]
+# - CD 가 ArgoCD 앱 파라미터로 넣는다: --helm-set-string imageTags.<이미지 이름>=<해시 12자리>
+# - 이미지마다 태그가 따로다 → 바뀐 이미지의 Deployment 만 재시작
+# - 로컬 helm lint / template 에도 6개 모두 필요:
+#   --set-string imageTags.cdm-mapper=$(sh ../.gitlab/scripts/pipeline-tag.sh ../data_pipeline/data_layer_mappers) …
+# ===============================================

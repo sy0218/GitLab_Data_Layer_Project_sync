@@ -38,7 +38,7 @@ spec:
 
       containers:
         - name: cdm-lineage-consumer
-          image: {{ .Values.global.harborRegistry }}/data-layer/cdm-lineage-consumer:{{ .Values.global.imageTag }}
+          image: {{ .Values.global.harborRegistry }}/data-layer/cdm-lineage-consumer:{{ index .Values.imageTags "cdm-lineage-consumer" }}
           imagePullPolicy: IfNotPresent
 
           # 공통 환경변수 + Secret 주입
