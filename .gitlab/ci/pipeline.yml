@@ -1,0 +1,85 @@
+# ================================================================
+# [pipeline]
+#   - Data Pipeline 처리 (CDM 매퍼 / 컨슈머 rdb·graph·warehouse / 계보 컨슈머 / TCP 수집기)
+#   - CI 항목
+#     → Dockerfile 정적 검사 (이미지 6종)
+#     → 차트 정적 검사 (helm lint + template)
+#     → 이미지 빌드 (이미지별 빌드 입력 해시 태그로 Harbor push, 6종)
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 0. 이미지 표 = <helm 파라미터>:<Harbor 이미지 이름>:<소스 디렉토리>
+#   → lint / build / deploy(cd/pipeline.yml) 가 같은 표를 본다 (argocd-deploy.sh 의 APP_IMAGES)
+#   → 태그 = 이미지별 빌드 입력 해시 (pipeline-tag.sh) → 바뀐 이미지만 빌드·롤링
+#   → 빌드 컨텍스트 = data_pipeline (Dockerfile 이 상위 경로의 공용 모듈을 COPY)
+# ----------------------------------------------------------------
+.pipeline:images:
+  variables:
+    APP_IMAGES: >-
+      imageTags.cdm-mapper:cdm-mapper:${CI_PROJECT_DIR}/data_pipeline/data_layer_mappers
+      imageTags.cdm-consumer-rdb:cdm-consumer-rdb:${CI_PROJECT_DIR}/data_pipeline/cdm_consumer_rdb
+      imageTags.cdm-consumer-graph:cdm-consumer-graph:${CI_PROJECT_DIR}/data_pipeline/cdm_consumer_graph
+      imageTags.cdm-consumer-warehouse:cdm-consumer-warehouse:${CI_PROJECT_DIR}/data_pipeline/cdm_consumer_warehouse
+      imageTags.cdm-lineage-consumer:cdm-lineage-consumer:${CI_PROJECT_DIR}/data_pipeline/data_layer_lineage_consumer
+      imageTags.tcp-socket-collector:tcp-socket-collector:${CI_PROJECT_DIR}/data_pipeline/data_layer_tcp_socket
+    APP_IMAGE_TAG_SCRIPT: "pipeline-tag.sh"
+    APP_BUILD_CONTEXT: "${CI_PROJECT_DIR}/data_pipeline"
+
+# ----------------------------------------------------------------
+# 1. GitLab CI 에 필요한 이미지 준비
+# → 정적 검사 / 단위 테스트 / 통합테스트 / end_to_end 이미지 준비
+# ----------------------------------------------------------------
+Pipeline:setup-cicd-image:
+  stage: setup
+  extends: [.setup-image, .rules:pipeline:develop:mr]
+  needs: [mr:basic:buildkit_checking] # BuildKit 이미지 확인 후 실행
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. 정적 검사 = 도커 파일 문법 / 베스트 프랙티스 (이미지 6종)
+#   → Dockerfile 정적 검사는 에러 허용 X
+# ----------------------------------------------------------------
+Pipeline:Hadolint:
+  stage: lint
+  extends: [.lint, .pipeline:images, .rules:pipeline:develop:mr]
+  needs: [Pipeline:setup-cicd-image]
+  image: ${gitlab_cicd}   # Pipeline:setup-cicd-image 의 SETUP_IMAGE_NAME
+  script:
+    - hadolint $(for spec in ${APP_IMAGES}; do echo "${spec##*:}/Dockerfile"; done)
+
+# ----------------------------------------------------------------
+# 3. 정적 검사 = helm 차트 문법 / values.schema.json 렌더
+#   → 이미지 6종 태그를 CD 와 같은 스크립트로 만들어 imageTags.* 로 넣는다 (스키마가 6개 필수 / 12자리로 막는다)
+# ----------------------------------------------------------------
+Pipeline:helm-lint:
+  stage: lint
+  extends: [.lint, .pipeline:images, .rules:pipeline:develop:mr]
+  needs: [Pipeline:setup-cicd-image]
+  image: ${gitlab_cicd}
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/pipeline-tag.sh
+    - SETS=$(for spec in ${APP_IMAGES}; do echo "--set-string ${spec%%:*}=$(sh "${GITLAB_SCRIPTS_DIR}/${APP_IMAGE_TAG_SCRIPT}" "${spec##*:}")"; done)
+    - cd "${CI_PROJECT_DIR}/Infrastructure-as-Code-Terraform.kubernetes"
+    - helm lint 307-pipeline -f values.common.yaml ${SETS}
+    - helm template pipeline ./307-pipeline -f values.common.yaml ${SETS} > /dev/null
+
+# ----------------------------------------------------------------
+# 4. 이미지 빌드 = 이미지 6종을 각 빌드 입력 해시 태그로 Harbor push
+#   → 같은 태그가 Harbor 에 있으면 생략 (태그 불변) → 바뀐 이미지만 빌드된다
+#   → merge 후 CD 가 같은 해시로 ArgoCD 에 배포한다
+# ----------------------------------------------------------------
+Pipeline:build:
+  stage: build
+  extends: [.buildkit, .pipeline:images, .rules:pipeline:develop:mr]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/pipeline-tag.sh "${GITLAB_SCRIPTS_DIR}"/build-app-image.sh
+    - |
+      for spec in ${APP_IMAGES}; do
+        rest=${spec#*:}
+        APP_IMAGE_NAME=${rest%%:*} APP_IMAGE_DIR=${rest#*:} sh "${GITLAB_SCRIPTS_DIR}/build-app-image.sh" || exit 1
+      done
