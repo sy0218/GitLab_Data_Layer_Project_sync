@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "data-lineage"
+version = "0.1.0"
+description = "DSAI 데이터 계보(lineage) 이벤트 발행 공용 패키지 — lineage-topic Avro producer"
+requires-python = ">=3.11"
+dependencies = [
+    "confluent-kafka[avro]==2.14.2",
+    # Avro 스키마(lineage_event.avsc) 조회 — MinIO 설정 버킷. cdm 쪽 objstore 와 동일 핀.
+    "minio==7.2.20",
+]
+
+[tool.setuptools.packages.find]
+include = ["data_lineage*"]

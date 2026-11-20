@@ -109,6 +109,28 @@
     - data_pipeline/data_layer_debezium/Dockerfile
     - Infrastructure-as-Code-Terraform.kubernetes/306-cdc/**/*
 
+  # CDM 이미지 6종 + Helm 차트의 빌드 / 배포 트리거 경로
+  #   → pipeline-tag.sh의 이미지별 해시 입력과 동일하게 유지
+  #   → data_lineage는 실제 이미지에 포함되는 소스만 감지
+  pipeline: &changes-pipeline
+    - data_pipeline/.dockerignore
+    - data_pipeline/__init__.py
+    - data_pipeline/env.py
+    - data_pipeline/kafka_hook.py
+    - data_pipeline/models.py
+    - data_pipeline/objstore.py
+    - data_pipeline/data_quality.py
+    - data_pipeline/shared/**/*
+    - data_pipeline/data_lineage/pyproject.toml
+    - data_pipeline/data_lineage/data_lineage/**/*
+    - data_pipeline/data_layer_mappers/**/*
+    - data_pipeline/cdm_consumer_rdb/**/*
+    - data_pipeline/cdm_consumer_graph/**/*
+    - data_pipeline/cdm_consumer_warehouse/**/*
+    - data_pipeline/data_layer_lineage_consumer/**/*
+    - data_pipeline/data_layer_tcp_socket/**/*
+    - Infrastructure-as-Code-Terraform.kubernetes/307-pipeline/**/*
+
 # ----------------------------------------------------------------
 # CI (feature → develop PR)
 #   - 변경된 컴포넌트만 CI ⤵
@@ -177,6 +199,11 @@
     - if: *if-mr-develop
       changes: *changes-cdc
 
+.rules:pipeline:develop:mr:
+  rules:
+    - if: *if-mr-develop
+      changes: *changes-pipeline
+
 # ----------------------------------------------------------------
 # CD (develop Merge)
 #   - 변경된 컴포넌트만 CD → 코드 동기화 / 배포 / 알림
@@ -235,6 +262,11 @@
   rules:
     - if: *if-mg-develop
       changes: *changes-cdc
+
+.rules:pipeline:develop:mg:
+  rules:
+    - if: *if-mg-develop
+      changes: *changes-pipeline
 
 # ----------------------------------------------------------------
 # CD (develop Merge)

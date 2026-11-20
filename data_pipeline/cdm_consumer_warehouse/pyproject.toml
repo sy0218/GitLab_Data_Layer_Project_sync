@@ -1,0 +1,33 @@
+# =============================================================================
+# [CDM Warehouse Consumer]
+#   — Python 의존성 정의
+# =============================================================================
+# Dockerfile에서 이 파일을 기준으로 의존성을 설치한다.
+# =============================================================================
+
+[project]
+name = "dsai-cdm-consumer-warehouse"
+version = "0.1.0"
+description = "DSAI CDM Warehouse Consumer ( cdm-topic → Iceberg 적재 )"
+requires-python = ">=3.11"
+
+dependencies = [
+    # Kafka Consumer + Avro + Schema Registry
+    "confluent-kafka[avro]==2.14.2",
+
+    # Iceberg Table + PostgreSQL Catalog + PyArrow
+    "pyiceberg[sql-postgres,pyarrow]==0.11.1",
+
+    # YAML 설정 파일 로드
+    "pyyaml==6.0.3",
+
+    # MinIO Object Storage 접근
+    "minio==7.2.20",
+
+    # 공용 데이터 전처리
+    "pandas==3.0.3",
+]
+
+[tool.uv]
+# 라이브러리 패키지가 아닌 실행형 워커로 사용한다.
+package = false

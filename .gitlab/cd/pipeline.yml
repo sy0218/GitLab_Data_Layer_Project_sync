@@ -1,0 +1,50 @@
+# ================================================================
+# [pipeline]
+#   - Data Pipeline 처리 (CDM 워커 Deployment 13개)
+#   - develop merge 시 ArgoCD로 배포
+#   - MR에서 빌드한 Harbor 이미지 6종을 재사용
+#
+# - 실행 환경 = ${CI_PROJECT_DIR}/.gitlab/templates.yml
+# - 실행 조건 = ${CI_PROJECT_DIR}/.gitlab/rules.yml
+# - 이미지 표(.pipeline:images) = ${CI_PROJECT_DIR}/.gitlab/ci/pipeline.yml
+# ================================================================
+
+# ----------------------------------------------------------------
+# 1. CD 이미지 준비
+#   - MR에서 빌드한 gitlab_cicd 이미지를 Harbor에서 재사용
+#   - 별도 빌드 없이 CD 실행 환경만 준비 → buildkit 확인 잡은 MR 전용이라 needs 를 비운다
+# ----------------------------------------------------------------
+Pipeline:setup-cd-image:
+  stage: setup
+  extends: [.setup-image, .rules:pipeline:develop:mg]
+  needs: []
+  variables:
+    SETUP_IMAGE_DIR: "${CI_PROJECT_DIR}/.gitlab/image_dir/gitlab_cicd"
+    SETUP_IMAGE_NAME: "gitlab_cicd"
+
+# ----------------------------------------------------------------
+# 2. ArgoCD 배포
+#   - readinessProbe → 그룹 합류 + 초기 DB 조회 완료 후 Ready
+#     → 별도 Green 배포 없이 app wait --health 로 배포 검증
+#   - 배포 전 이미지 6종의 Harbor 존재 여부 검증 → 누락 시 배포 중단
+#   - resource_group → 동시 배포 방지
+#   - RollingUpdate: 워커 12개 → 신규 파드 Ready 후 기존 파드 종료
+#     Recreate: tcp-socket-collector → 교체 중 수집 공백 발생
+#   - readiness 미통과 시 600초 후 Degraded → 배포 실패
+#     sync / wait 각 최대 900초, 잡 전체 제한 40분
+# ----------------------------------------------------------------
+Pipeline:deploy:
+  stage: deploy
+  extends: [.pipeline:images, .rules:pipeline:develop:mg]
+  needs: [Pipeline:setup-cd-image]
+  image: ${gitlab_cicd}
+  resource_group: argocd-pipeline
+  timeout: 40m
+  variables:
+    ARGOCD_APP: "pipeline"
+    ARGOCD_WAIT_TIMEOUT: "900"
+  before_script:
+    - !reference [.log-file, before_script]
+  script:
+    - sed -i 's/\r$//' "${GITLAB_SCRIPTS_DIR}"/*.sh
+    - sh "${GITLAB_SCRIPTS_DIR}/argocd-deploy.sh"
