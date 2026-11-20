@@ -11,7 +11,11 @@
 FROM eclipse-temurin:11.0.33_10-jre-noble AS hadoop
 
 ARG HADOOP_VERSION=3.4.3
-ARG APACHE_MIRROR=https://archive.apache.org/dist
+# CDN에서 먼저 다운로드 → 없으면 Archive에서 다운로드
+#   - CDN: 빠르지만 최신 릴리스만 제공
+#   - Archive: 구버전도 제공하지만 다운로드가 느림 (Hadoop 515MB)
+ARG APACHE_CDN=https://dlcdn.apache.org
+ARG APACHE_ARCHIVE=https://archive.apache.org/dist
 
 # 파이프 중간 명령 실패도 RUN 실패로 처리
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -22,8 +26,10 @@ WORKDIR /tmp
 # hadolint ignore=DL3008
 RUN set -eux; \
     apt-get update; apt-get install -y --no-install-recommends curl ca-certificates; \
-    curl -fsSLO "${APACHE_MIRROR}/hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz"; \
-    echo "$(curl -fsSL "${APACHE_MIRROR}/hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz.sha512" | grep -oE '[0-9a-f]{128}')  hadoop-${HADOOP_VERSION}.tar.gz" | sha512sum -c -; \
+    fetch() { curl -fsSL -o "$2" "${APACHE_CDN}/$1" || curl -fsSL -o "$2" "${APACHE_ARCHIVE}/$1"; }; \
+    fetch "hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz" "hadoop-${HADOOP_VERSION}.tar.gz"; \
+    fetch "hadoop/common/hadoop-${HADOOP_VERSION}/hadoop-${HADOOP_VERSION}.tar.gz.sha512" hadoop.sha512; \
+    echo "$(grep -oE '[0-9a-f]{128}' hadoop.sha512)  hadoop-${HADOOP_VERSION}.tar.gz" | sha512sum -c -; \
     tar -xzf "hadoop-${HADOOP_VERSION}.tar.gz" -C /opt \
         --exclude="hadoop-${HADOOP_VERSION}/share/doc" \
         --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/tools" \
