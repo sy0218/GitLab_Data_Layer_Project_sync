@@ -24,7 +24,7 @@ https://sy02229.tistory.com/813
 ## 1. 전체 아키텍처
 
 <p align="center">
-  <img src="./docs/images/architecture.png" width="800">
+  <img src="./docs/images/gitlab_ai.png" width="100%">
 </p>
 
 ---
