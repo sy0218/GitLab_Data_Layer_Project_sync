@@ -6,12 +6,18 @@
 #   lineage-topic ─(cdm-lineage-consumer)→ PG    장비 push ─(tcp-socket-collector)→ raw.*
 #
 # 설계
-#   - 전부 PVC 없는 Deployment. 리슨 포트가 없어 probe 없음 (이상 감지 = 컨슈머 그룹 lag)
+#   - 전부 PVC 없는 Deployment. 리슨 포트가 없어 readiness = 워커가 만드는 /tmp/ready (그룹 합류 / tcp 는 첫 DB 재조회)
+#     처리 중 이상은 컨슈머 그룹 lag 으로 본다
 #   - 매퍼는 이미지 하나 + 모듈별 command → values 의 modules 목록으로 찍는다
 #   - tcp-socket-collector 만 hostNetwork + nodeAffinity(tcpSocket.nodeNames) (리슨 포트가 런타임 DB 값이라 Service 불가)
 #
+# 배포
+#   - Argo CD 앱 pipeline (develop merge → GitLab CD), helm install/upgrade 를 쓰지 않는다
+#   - 이미지 태그 = 이미지 6종마다 Dockerfile COPY 입력 해시(pipeline-tag.sh) → Argo 파라미터 imageTags.<이미지 이름>
+#   - 매퍼는 Schema Registry 의 DQ 규칙이 먼저 있어야 뜬다 (register_data_quality_schemas)
+#
 # 의존성
-#   - 300-data-layer-base(공용 ConfigMap·Secret), 301-kafka, 301-rustfs, 301-hadoop(warehouse 컨슈머의 HDFS — /warehouse 소유자), 303-postgres 선행 배포
+#   - 300-data-layer-base(공용 ConfigMap·Secret), 301-kafka, 301-rustfs, 301-hadoop(warehouse 컨슈머의 HDFS — /warehouse 소유자), 301-neo4j(graph 컨슈머), 303-postgres 선행 배포
 # ===================================================
 apiVersion: v2
 name: pipeline

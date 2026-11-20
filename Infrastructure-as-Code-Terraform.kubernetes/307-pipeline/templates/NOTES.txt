@@ -1,4 +1,8 @@
-CDM 파이프라인 배포 완료 → Release {{ .Release.Name }} / Chart {{ .Chart.Name }}-{{ .Chart.Version }}
+[CDM 파이프라인 배포 완료]
+Release: {{ .Release.Name }}
+Chart  : {{ .Chart.Name }}-{{ .Chart.Version }}
+Images : {{ .Values.global.harborRegistry }}/data-layer/<이름>:<태그> — {{ .Values.imageTags | toJson }}
+배포   : Argo CD 앱 pipeline (develop merge → GitLab CD — helm install/upgrade 를 쓰지 않는다)
 
 [구성]
 - cdm-mapper-<모듈>      Deployment ×{{ len .Values.mapper.modules }} (replicas {{ .Values.mapper.replicas }})
@@ -6,16 +10,22 @@ CDM 파이프라인 배포 완료 → Release {{ .Release.Name }} / Chart {{ .Ch
 - cdm-lineage-consumer   Deployment ×1
 - tcp-socket-collector   Deployment ×1 (hostNetwork, nodeAffinity {{ .Values.tcpSocket.nodeNames | toJson }} 중 한 노드)
 - hdfs-client-config     ConfigMap (core-site/hdfs-site → hdfs: true 인 컨슈머의 /etc/hadoop/conf, global.hadoop 파생, checksum 롤아웃)
+- Ready                  readiness /tmp/ready (컨슈머 = 그룹 합류 / tcp = 첫 DB 재조회) → 매퍼·컨슈머·계보 RollingUpdate / tcp Recreate
 
 [전제 — 수집 노드]
 tcp-socket-collector 는 tcpSocket.nodeNames {{ .Values.tcpSocket.nodeNames | toJson }} 중 한 노드에 hostNetwork 로 뜬다
 → 장비는 그 노드 IP 로 보내야 한다 (get pod -o wide 로 어디 떴는지 확인, 후보가 둘 이상이면 장비가 둘 다 알아야 한다)
+
+[전제 — Schema Registry]
+매퍼는 <raw 토픽>-value DQ 규칙이 SR 에 있어야 뜬다 (없으면 일부러 기동 실패)
+→ api 파드에서 python -m cdm.register_data_quality_schemas (RustFS schemas/raw → SR, 멱등)
 
 [전제 — 301-hadoop]
 HDFS global.hadoop.warehouse.path 가 user {{ .Values.global.hadoop.warehouse.user }}(= HADOOP_USER_NAME) 소유로 있어야 한다 (301-hadoop hook Job hadoop-dirs 가 만든다)
 → 없으면 cdm-consumer-warehouse 가 첫 쓰기에서 권한 오류
 
 [확인]
+argocd app get pipeline --show-params
 kubectl -n {{ .Values.global.namespace }} get deploy -l app.kubernetes.io/part-of=data-layer | grep -E 'cdm-|tcp-socket'
 kubectl -n {{ .Values.global.namespace }} get pod -l app=cdm-mapper -L cdm.mapper/module
 kubectl -n {{ .Values.global.namespace }} get pod -l app=tcp-socket-collector -o wide
@@ -23,4 +33,4 @@ kubectl -n {{ .Values.global.namespace }} get pod -l app=tcp-socket-collector -o
 [주의]
 - readiness = 그룹 합류(/tmp/ready) 까지만 → 처리 중 이상은 kafka-exporter 의 컨슈머 그룹 lag(Grafana)
 - DQ 적용이 안 먹으면: get pod -l app=cdm-mapper,cdm.mapper/module=<모듈> 이 0건인지 (라벨/모듈명 불일치)
-- mapper.terminationGracePeriodSeconds({{ .Values.mapper.terminationGracePeriodSeconds }}) 는 helm upgrade·노드 drain 의 상한 — DQ 적용 재기동은 305-api 가 삭제 요청에 300 의 DATA_QUALITY_RESTART_DRAIN_TIMEOUT 을 직접 실어 보낸다
+- mapper.terminationGracePeriodSeconds({{ .Values.mapper.terminationGracePeriodSeconds }}) 는 배포(Argo sync)·노드 drain 의 상한 — DQ 적용 재기동은 305-api 가 삭제 요청에 300 의 DATA_QUALITY_RESTART_DRAIN_TIMEOUT 을 직접 실어 보낸다
