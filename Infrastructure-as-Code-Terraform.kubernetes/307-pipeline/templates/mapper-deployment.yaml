@@ -4,7 +4,7 @@
 # - 모듈별로 Deployment 생성
 # - 같은 이미지에서 실행 모듈만 command로 구분
 # - 변환 규칙은 RustFS config 버킷의 config/*.yaml에서 조회
-# - probe 없음: 포트가 없는 배치 워커
+# - readiness: 그룹 합류 후 워커가 만드는 /tmp/ready 확인 (포트가 없어 exec)
 # ===============================================
 
 {{- range .Values.mapper.modules }}
@@ -52,6 +52,12 @@ spec:
         - name: cdm-mapper
           image: {{ $.Values.global.harborRegistry }}/data-layer/cdm-mapper:{{ index $.Values.imageTags "cdm-mapper" }}
           imagePullPolicy: IfNotPresent
+
+          # 준비 = 파티션 배정(그룹 합류) → 워커가 /tmp/ready 를 만든다 (kafka_hook.py)
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/ready"]
+            periodSeconds: 5
 
           # 모듈별 실행 진입점
           command: ["python", "-m", "cdm.data_layer_mappers.{{ . }}"]

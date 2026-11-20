@@ -66,6 +66,12 @@ spec:
           image: {{ .Values.global.harborRegistry }}/data-layer/tcp-socket-collector:{{ index .Values.imageTags "tcp-socket-collector" }}
           imagePullPolicy: IfNotPresent
 
+          # 준비 = 첫 DB 재조회 성공(받을 포트를 알고 리스너를 엶) → 워커가 /tmp/ready 를 만든다
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/ready"]
+            periodSeconds: 5
+
           # 수신 포트가 런타임에 결정되므로 ports 미정의
           envFrom:
             - configMapRef:
@@ -101,7 +107,7 @@ spec:
                   name: data-layer-env
                   key: TCP_SOCKET_LOG_LEVEL
 
-          # 동적 수신 포트라 고정 probe 사용 안 함
+          # 리소스 requests는 노드 여유 확보 후 적용
           # resources:
           #   requests:
           #     cpu: "100m"

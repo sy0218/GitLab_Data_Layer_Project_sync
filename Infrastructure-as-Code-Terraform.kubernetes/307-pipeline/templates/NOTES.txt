@@ -21,6 +21,6 @@ kubectl -n {{ .Values.global.namespace }} get pod -l app=cdm-mapper -L cdm.mappe
 kubectl -n {{ .Values.global.namespace }} get pod -l app=tcp-socket-collector -o wide
 
 [주의]
-- probe 없음 → 이상 감지는 kafka-exporter 의 컨슈머 그룹 lag(Grafana)
+- readiness = 그룹 합류(/tmp/ready) 까지만 → 처리 중 이상은 kafka-exporter 의 컨슈머 그룹 lag(Grafana)
 - DQ 적용이 안 먹으면: get pod -l app=cdm-mapper,cdm.mapper/module=<모듈> 이 0건인지 (라벨/모듈명 불일치)
 - mapper.terminationGracePeriodSeconds({{ .Values.mapper.terminationGracePeriodSeconds }}) 는 helm upgrade·노드 drain 의 상한 — DQ 적용 재기동은 305-api 가 삭제 요청에 300 의 DATA_QUALITY_RESTART_DRAIN_TIMEOUT 을 직접 실어 보낸다

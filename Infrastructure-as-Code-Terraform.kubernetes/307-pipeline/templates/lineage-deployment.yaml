@@ -41,6 +41,12 @@ spec:
           image: {{ .Values.global.harborRegistry }}/data-layer/cdm-lineage-consumer:{{ index .Values.imageTags "cdm-lineage-consumer" }}
           imagePullPolicy: IfNotPresent
 
+          # 준비 = 파티션 배정(그룹 합류) → 워커가 /tmp/ready 를 만든다 (kafka_hook.py)
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/ready"]
+            periodSeconds: 5
+
           # 공통 환경변수 + Secret 주입
           envFrom:
             - configMapRef:
