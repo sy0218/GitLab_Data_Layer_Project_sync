@@ -3,6 +3,8 @@
 # - cdm-topic → Iceberg
 # - 데이터 파일은 HDFS에 저장
 # - JRE + Hadoop 클라이언트를 포함해 HDFS(libHDFS) 접근
+# - 빌드 컨텍스트 = data_pipeline / 태그 = 빌드 입력 해시 (.gitlab/scripts/pipeline-tag.sh)
+# - COPY 를 바꾸면 pipeline-tag.sh 와 .gitlab/rules.yml(changes-pipeline) 도 같이 바꾼다
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -36,6 +38,7 @@ RUN set -eux; \
         --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/yarn" \
         --exclude="hadoop-${HADOOP_VERSION}/share/hadoop/mapreduce"; \
     mv "/opt/hadoop-${HADOOP_VERSION}" /opt/hadoop; \
+    # yarn / mapreduce 는 빼고 풀어도 폴더는 있어야 hadoop classpath 가 동작한다
     mkdir -p /opt/hadoop/share/hadoop/yarn /opt/hadoop/share/hadoop/mapreduce
 
 
@@ -82,4 +85,5 @@ COPY cdm_consumer_warehouse /app/cdm/cdm_consumer_warehouse/
 ENV PYTHONPATH=/app
 
 # Hadoop classpath를 구성한 뒤 Warehouse Consumer 실행
+# - classpath 실패 시 바로 종료 → 빈 CLASSPATH 로 뜨면 HDFS 접근 때 JVM 이 죽는다
 CMD ["sh", "-c", "CLASSPATH=$(hadoop classpath --glob) || exit 1; export CLASSPATH; exec python -m cdm.cdm_consumer_warehouse.runner"]

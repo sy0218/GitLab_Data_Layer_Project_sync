@@ -2,6 +2,8 @@
 # [CDM Lineage Consumer]
 # - lineage-topic → TimescaleDB
 # - 공통 cdm 패키지를 공유하고 Lineage Consumer만 별도 실행
+# - 빌드 컨텍스트 = data_pipeline / 태그 = 빌드 입력 해시 (.gitlab/scripts/pipeline-tag.sh)
+# - COPY 를 바꾸면 pipeline-tag.sh 와 .gitlab/rules.yml(changes-pipeline) 도 같이 바꾼다
 # =============================================================================
 
 FROM python:3.12.16-slim-trixie

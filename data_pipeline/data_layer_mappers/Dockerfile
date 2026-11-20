@@ -2,6 +2,8 @@
 # [CDM Mapper 워커]
 # - raw.* → cdm-topic (Avro)
 # - 토픽별 Mapper 모듈을 동일 이미지에서 실행
+# - 빌드 컨텍스트 = data_pipeline / 태그 = 빌드 입력 해시 (.gitlab/scripts/pipeline-tag.sh)
+# - COPY 를 바꾸면 pipeline-tag.sh 와 .gitlab/rules.yml(changes-pipeline) 도 같이 바꾼다
 # =============================================================================
 
 FROM python:3.12.16-slim-trixie

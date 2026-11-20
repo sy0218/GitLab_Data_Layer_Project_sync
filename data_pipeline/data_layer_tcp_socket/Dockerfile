@@ -3,6 +3,8 @@
 # - TCP 스트림 → raw.* Kafka
 # - 필요한 공통 모듈만 포함하는 독립 이미지
 # - 수신 포트와 도메인 설정은 런타임에 조회
+# - 빌드 컨텍스트 = data_pipeline / 태그 = 빌드 입력 해시 (.gitlab/scripts/pipeline-tag.sh)
+# - COPY 를 바꾸면 pipeline-tag.sh 와 .gitlab/rules.yml(changes-pipeline) 도 같이 바꾼다
 # =============================================================================
 
 FROM python:3.12.16-slim-trixie
@@ -18,7 +20,7 @@ RUN python -c "import tomllib; deps=tomllib.load(open('/tmp/pyproject.toml','rb'
   && pip install --no-cache-dir -r /tmp/req.txt
 
 # Collector가 사용하는 공통 모듈만 복사
-# - env / Kafka Producer / MinIO 설정 접근
+# - env / Kafka Producer / RustFS 설정 접근
 # - models는 패키지 import에 필요
 COPY __init__.py models.py env.py kafka_hook.py objstore.py /app/cdm/
 
