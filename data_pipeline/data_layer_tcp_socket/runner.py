@@ -71,7 +71,7 @@ from psycopg.rows import dict_row
 # 는 배치 워커(flush+commit 으로 판정)용이라 on_delivery 를 받지 않는다.
 from .. import objstore
 from ..env import LOG_FORMAT, _env
-from ..kafka_hook import _PRODUCER_BASE_CONF
+from ..kafka_hook import _PRODUCER_BASE_CONF, mark_ready
 
 log = logging.getLogger("cdm.tcp_socket")
 
@@ -502,6 +502,9 @@ def run() -> None:
                     except Exception as exc:
                         # 포트 충돌(OSError) 등 — 그 소스만 건너뛰고 다음 주기에 다시 시도한다
                         _report(broken, name, f"리스너 열기 실패: {exc}")
+                        
+                # 첫 재조회 성공 = 받을 포트를 알고 리스너를 열었다 → 준비 신호
+                mark_ready()
 
             if time.monotonic() - last_stats >= stats_interval:
                 last_stats = time.monotonic()

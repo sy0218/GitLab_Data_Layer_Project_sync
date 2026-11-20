@@ -1,3 +1,4 @@
+from pathlib import Path
 from confluent_kafka import Consumer, Producer
 from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroSerializer
@@ -13,6 +14,15 @@ _PRODUCER_BASE_CONF = {
     "enable.idempotence": True
 }
 
+# =====================================================
+# [준비 신호]
+#   - readinessProbe가 파일 존재 여부로 애플리케이션 준비 상태 확인
+#   - 컨슈머: 파티션 할당 완료 시
+#   - TCP 수집기: DB 재조회 성공 시
+# =====================================================
+READY_FILE = Path("/tmp/ready")
+def mark_ready() -> None:
+    READY_FILE.touch()
 
 class KafkaProducerHook:
     """Kafka 프로듀서 공유 래퍼
@@ -95,7 +105,8 @@ class KafkaConsumerHook:
     # =====================================================
     def subscribe(self, topics: list[str]):
         self.consumer = Consumer(self.conf)
-        self.consumer.subscribe(topics)
+        # 파티션 배정 = 그룹 합류 → 준비 신호 (리밸런스마다 다시 불려도 같은 파일)
+        self.consumer.subscribe(topics, on_assign=lambda *_: mark_ready())
 
     # =====================================================
     # 벌크 소비 (raw bytes → 역직렬화는 호출측 책임)
