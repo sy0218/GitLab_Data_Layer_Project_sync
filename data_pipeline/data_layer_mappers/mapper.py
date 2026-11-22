@@ -2,7 +2,7 @@
 # [CDM Mapper]
 # - Kafka raw 데이터를 받아 CDM 표준 형식으로 변환하는 컴포넌트.
 #
-# - 도메인별 변환 규칙은 MinIO 설정 버킷의 config/<domain>.yaml 에서 관리한다 (cdm.objstore).
+# - 도메인별 변환 규칙은 MinIO 설정 버킷의 config/<domain>.yaml 에서 관리한다 (cdm.core.objstore).
 #   전 도메인 공용 사전(코드값·공통필드·tz)은 config/_common.yaml — 로드 시 병합한다.
 # - Mapper는 raw 를 표준화(standardize: 이름/타입/날짜/코드값 — fields 선언)한 뒤
 #   CDM 구조로 변환하고, 어디에 저장할지(target) 정보까지 함께 기록한다.
@@ -219,7 +219,7 @@ class SourceMap:
 #   objstore 는 여기서만 지연 import — SourceMap/transform 단위 테스트가 minio 없이 돈다.
 # ==========================================================
 def load_source_map(domain: str) -> SourceMap:
-    from .. import objstore
+    from ..core import objstore
 
     key = f"{objstore.CONFIG_PREFIX}{domain}.yaml"
     return SourceMap.from_text(objstore.get_text(key), key, common=objstore.common_doc())

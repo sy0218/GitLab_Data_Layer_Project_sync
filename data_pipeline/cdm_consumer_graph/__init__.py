@@ -2,7 +2,7 @@
 
 담당 store: "Neo4j" (봉투 target.store 값). 실행: python -m cdm.cdm_consumer_graph.runner
 
-runner.py      : 진입점 — 제약 선생성 + writer 조립 + 공통 루프(shared.consumer) 실행
+runner.py      : 진입점 — 제약 선생성 + writer 조립 + 공통 루프(core.consumer) 실행
 ir.py          : Node/Edge/GraphUpsert — 전처리 칸의 출력이자 writer 의 입력 (속성 그래프 일반형)
 neo4j.py       : Neo4jWriter — GraphUpsert bulk MERGE (bolt)
 constraints.py : 노드 UNIQUE 제약 선생성 (MERGE 를 인덱스-백드로)

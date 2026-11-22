@@ -31,8 +31,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import objstore
-from .register_data_quality_schemas import (
+from cdm.core import objstore
+from data_layer_api.register_data_quality_schemas import (
     _sr_request,
     raw_schema_key,
     raw_schema_keys,

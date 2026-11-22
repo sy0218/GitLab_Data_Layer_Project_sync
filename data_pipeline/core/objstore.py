@@ -30,7 +30,7 @@ CONFIG_PREFIX = "config/"                        # config/<domain>.yaml
 COMMON_KEY = "config/_common.yaml"               # 전 도메인 공용(코드사전·공통필드) — 도메인 문서 아님
 RAW_SCHEMA_PREFIX = "schemas/raw/"               # schemas/raw/<topic>.schema.json
 CDM_ENVELOPE_KEY = "schemas/cdm_envelope.avsc"
-# lineage_event.avsc 는 data_lineage 휠이 자기 SCHEMA_KEY 로 직접 읽는다(여기 상수 불필요).
+# lineage_event.avsc 는 core/lineage 가 자기 SCHEMA_KEY 로 직접 읽는다(여기 상수 불필요).
 
 
 @functools.cache

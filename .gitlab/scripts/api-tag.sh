@@ -17,12 +17,7 @@ cd "${1}/.."
 INPUTS="
 .dockerignore
 __init__.py
-models.py
-env.py
-objstore.py
-register_data_quality_schemas.py
-quality_admin.py
-config_admin.py
+core/*.py
 data_layer_mappers/__init__.py
 data_layer_mappers/mapper.py
 data_layer_mappers/transform.py

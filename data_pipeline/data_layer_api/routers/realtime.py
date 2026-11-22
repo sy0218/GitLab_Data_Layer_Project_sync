@@ -99,14 +99,14 @@ def get_options() -> RealtimeOptions:
 def get_collector_status() -> CollectorStatus:
     """수집기 Pod 상태 — 등록(DB)만으로는 '실제로 받고 있나'를 알 수 없어서 따로 본다.
 
-    Kubernetes API 클라이언트는 DQ 매퍼 재기동이 쓰는 cdm.quality_admin 의 것을 그대로
+    Kubernetes API 클라이언트는 DQ 매퍼 재기동이 쓰는 quality_admin 의 것을 그대로
     쓴다(인증·네임스페이스 해석 구현을 두 벌 두지 않는다).
 
     ⚠ "/{source_id}" 보다 먼저 선언해야 한다 (뒤에 두면 source_id=collector 로 잡혀 422).
     """
     label = settings.tcp_socket_container
     try:
-        from cdm.quality_admin import list_pods, pod_ready
+        from data_layer_api.quality_admin import list_pods, pod_ready
 
         pods = list_pods(f"app={label}", timeout=5)
     except Exception as exc:

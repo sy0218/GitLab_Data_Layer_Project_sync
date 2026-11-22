@@ -328,7 +328,7 @@ class TopicDetail(TopicSummary):
 
 # =====================================
 # 데이터레이어 객체 (설정 버킷 브라우저 + 도메인 설정 편집)
-#   kind 는 cdm.config_admin._KINDS(+common_config 특례)와 1:1 — 한쪽만 늘리면
+#   kind 는 config_admin._KINDS(+common_config 특례)와 1:1 — 한쪽만 늘리면
 #   화면에서 'other' 로 떨어진다.
 # =====================================
 ObjectKind = Literal[

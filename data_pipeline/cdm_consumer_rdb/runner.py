@@ -1,11 +1,11 @@
 # ===============================================
 # [CDM RDB Consumer]
 #   - cdm-topic → RDB(멱등 UPSERT) 적재.
-#   - writer 만 여기서 조립하고 소비 루프는 shared.consumer 가 담당한다.
+#   - writer 만 여기서 조립하고 소비 루프는 core.consumer 가 담당한다.
 # ==================s=============================
 from __future__ import annotations
 
-from ..shared import consumer
+from ..core.consumer import consumer
 from . import preprocess
 from .postgres import PostgresWriter
 

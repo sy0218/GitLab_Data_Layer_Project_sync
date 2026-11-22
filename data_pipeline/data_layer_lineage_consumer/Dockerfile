@@ -19,8 +19,9 @@ RUN python -c "import tomllib; deps=tomllib.load(open('/tmp/pyproject.toml','rb'
   && pip install --no-cache-dir -r /tmp/req.txt
 
 # cdm 패키지 중 Lineage Consumer 가 import 하는 파일만 복사
-# - 공용 모듈 / Lineage Consumer
-COPY __init__.py env.py kafka_hook.py models.py /app/cdm/
+# - 공용 모듈(core/*.py, 하위 폴더 제외) / Lineage Consumer
+COPY __init__.py /app/cdm/
+COPY core/*.py /app/cdm/core/
 COPY data_layer_lineage_consumer /app/cdm/data_layer_lineage_consumer/
 
 ENV PYTHONPATH=/app

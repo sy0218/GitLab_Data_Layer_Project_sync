@@ -3,7 +3,7 @@
 규칙(MinIO schemas/raw/*.schema.json) 편집 · 교차검증 · Schema Registry 등록 ·
 변경된 토픽의 매퍼 재기동까지 이 서비스가 직접 수행한다.
 
-검증/등록/재기동 로직은 cdm.quality_admin 을 그대로 쓴다 — 규칙 판정이
+검증/등록/재기동 로직은 quality_admin 을 그대로 쓴다 — 규칙 판정이
 register_data_quality_schemas(등록 CLI)와 갈라지면 안 되기 때문이다. 이 라우터는
 HTTP 표면만 담당한다.
 
@@ -18,7 +18,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 
-from cdm import quality_admin
+from data_layer_api import quality_admin
 
 router = APIRouter(prefix="/quality", tags=["quality"])
 

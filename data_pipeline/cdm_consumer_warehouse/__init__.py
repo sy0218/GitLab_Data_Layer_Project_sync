@@ -2,7 +2,7 @@
 
 담당 store: "Iceberg" (봉투 target.store 값). 실행: python -m cdm.cdm_consumer_warehouse.runner
 
-runner.py   : 진입점 — writer 조립 + 공통 루프(shared.consumer) 실행
+runner.py   : 진입점 — writer 조립 + 공통 루프(core.consumer) 실행
 ir.py       : Row — 전처리 칸의 출력이자 writer 의 입력 (웨어하우스 종류 무관)
 iceberg.py  : IcebergWriter — Row bulk upsert/append (pyiceberg SqlCatalog)
 preprocess/ : 엔티티별 웨어하우스 변환 칸 (현재 config 에 Iceberg 타겟이 없어 비어 있음)

@@ -2099,7 +2099,7 @@ kubectl -n data-layer exec kafka-0 -- \
 # 1. 300-data-layer-base (공용 ConfigMap / Secret) · 301-kafka (토픽) · 301-rustfs (config 버킷) · 301-hadoop (/warehouse) · 301-neo4j · 303-postgres
 
 # 2. Schema Registry 에 DQ 규칙 등록 (매퍼는 기동 때 <raw 토픽>-value 규칙이 없으면 일부러 죽는다)
-kubectl -n data-layer exec deploy/data-layer-api -- sh -c 'cd /app && python -m cdm.register_data_quality_schemas'
+kubectl -n data-layer exec deploy/data-layer-api -- sh -c 'cd /app && python -m data_layer_api.register_data_quality_schemas'
 # → RustFS schemas/raw/*.schema.json → SR (멱등) / subject 8개
 
 # 3. Harbor 이미지 준비

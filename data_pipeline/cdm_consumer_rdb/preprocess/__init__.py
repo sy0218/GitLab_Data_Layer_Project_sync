@@ -20,9 +20,9 @@
 # =======================================================
 from __future__ import annotations
 
-from ... import objstore
-from ...models import CDMEnvelope, StoreTarget
-from ...shared import preprocess as registry
+from ...core import objstore
+from ...core.models import CDMEnvelope, StoreTarget
+from ...core.consumer import preprocess as registry
 from ..ir import Row
 
 

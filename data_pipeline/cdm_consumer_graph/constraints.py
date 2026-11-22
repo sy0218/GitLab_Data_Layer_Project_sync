@@ -26,7 +26,7 @@ import os
 
 from neo4j import GraphDatabase
 
-from ..env import LOG_FORMAT
+from ..core.env import LOG_FORMAT
 
 log = logging.getLogger("cdm.consumer.graph.constraints")
 

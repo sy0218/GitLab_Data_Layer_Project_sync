@@ -69,9 +69,9 @@ from psycopg.rows import dict_row
 # 다른 파티션으로 떨어져 엔티티 순서가 깨진다(kafka_hook 의 partitioner 주석 참조).
 # 훅 클래스 자체는 쓰지 않는다: 상주 스트리밍이라 배달 콜백/poll 이 필요한데 훅의 produce()
 # 는 배치 워커(flush+commit 으로 판정)용이라 on_delivery 를 받지 않는다.
-from .. import objstore
-from ..env import LOG_FORMAT, _env
-from ..kafka_hook import _PRODUCER_BASE_CONF, mark_ready
+from ..core import objstore
+from ..core.env import LOG_FORMAT, _env
+from ..core.kafka_hook import _PRODUCER_BASE_CONF, mark_ready
 
 log = logging.getLogger("cdm.tcp_socket")
 

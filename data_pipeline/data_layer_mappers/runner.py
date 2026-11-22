@@ -5,12 +5,11 @@ import logging
 import signal
 from datetime import datetime, timedelta, timezone
 
-from data_lineage import LineageEvent
-
-from .. import objstore
-from ..data_quality import DataQualityGate
-from ..env import LOG_FORMAT, _env
-from ..kafka_hook import KafkaConsumerHook, KafkaProducerHook
+from ..core import objstore
+from ..core.env import LOG_FORMAT, _env
+from ..core.kafka_hook import KafkaConsumerHook, KafkaProducerHook
+from ..core.lineage import LineageEvent
+from .data_quality import DataQualityGate
 from .mapper import load_source_map, CanonicalizeError, TransformError
 
 log = logging.getLogger("cdm.mapper")
@@ -106,7 +105,7 @@ def run(raw_topic: str, group_id: str, domain: str):
     # 카프카 부트스트랩
     kafka_bootstrap = _env("KAFKA_BOOTSTRAP")
 
-    # avro 스키마 관련 (봉투 스키마는 MinIO 설정 버킷 — cdm.objstore)
+    # avro 스키마 관련 (봉투 스키마는 MinIO 설정 버킷 — cdm.core.objstore)
     schema_registry_url = _env("SCHEMA_REGISTRY_URL")
 
     # kafka 토픽 관련

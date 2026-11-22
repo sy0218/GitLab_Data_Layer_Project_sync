@@ -20,9 +20,10 @@ RUN python -c "import tomllib; deps=tomllib.load(open('/tmp/pyproject.toml','rb'
   && pip install --no-cache-dir -r /tmp/req.txt
 
 # Collector가 사용하는 공통 모듈만 복사
-# - env / Kafka Producer / RustFS 설정 접근
+# - env / Kafka Producer / RustFS 설정 접근 → core/*.py (하위 폴더 제외)
 # - models는 패키지 import에 필요
-COPY __init__.py models.py env.py kafka_hook.py objstore.py /app/cdm/
+COPY __init__.py /app/cdm/
+COPY core/*.py /app/cdm/core/
 
 # TCP Collector 코드
 COPY data_layer_tcp_socket /app/cdm/data_layer_tcp_socket/

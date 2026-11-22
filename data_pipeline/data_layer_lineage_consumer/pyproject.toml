@@ -4,7 +4,7 @@
 # consumer 보다 훨씬 가볍다 — Avro 소비 + TS 적재만. pandas 불필요.
 # Dockerfile 이 이 [project.dependencies] 를 단일 출처로 읽어 설치한다.
 # confluent-kafka 는 [avro] 핀 — runner 가 AvroDeserializer 로 lineage-topic 을 직접
-# 역직렬화하고, 공유하는 cdm.kafka_hook 도 모듈 레벨에서 AvroSerializer 를 import 한다.
+# 역직렬화하고, 공유하는 cdm.core.kafka_hook 도 모듈 레벨에서 AvroSerializer 를 import 한다.
 # =============================================================================
 
 [project]

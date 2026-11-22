@@ -19,10 +19,10 @@ COPY data_layer_api/pyproject.toml /tmp/pyproject.toml
 RUN python -c "import tomllib; deps=tomllib.load(open('/tmp/pyproject.toml','rb'))['project']['dependencies']; open('/tmp/req.txt','w').write(chr(10).join(deps))" \
  && pip install --no-cache-dir -r /tmp/req.txt
 
-# cdm에서 API가 사용하는 DQ / 설정 관리 모듈만 복사
-# 로직 중복을 방지하고 공통 구현을 그대로 재사용
-COPY __init__.py models.py env.py objstore.py register_data_quality_schemas.py \
-     quality_admin.py config_admin.py /app/cdm/
+# cdm 공용 모듈만 복사 (core/*.py, 하위 폴더 제외)
+# DQ / 설정 관리 모듈(quality_admin / config_admin / register_data_quality_schemas)은 data_layer_api 안에 있다
+COPY __init__.py /app/cdm/
+COPY core/*.py /app/cdm/core/
 
 # 도메인 설정 검증에 필요한 mapper 모듈
 COPY data_layer_mappers/__init__.py data_layer_mappers/mapper.py \

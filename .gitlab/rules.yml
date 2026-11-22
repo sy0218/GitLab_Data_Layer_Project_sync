@@ -88,12 +88,7 @@
   api: &changes-api
     - data_pipeline/.dockerignore
     - data_pipeline/__init__.py
-    - data_pipeline/models.py
-    - data_pipeline/env.py
-    - data_pipeline/objstore.py
-    - data_pipeline/register_data_quality_schemas.py
-    - data_pipeline/quality_admin.py
-    - data_pipeline/config_admin.py
+    - data_pipeline/core/*.py
     - data_pipeline/data_layer_mappers/__init__.py
     - data_pipeline/data_layer_mappers/mapper.py
     - data_pipeline/data_layer_mappers/transform.py
@@ -111,18 +106,11 @@
 
   # CDM 이미지 6종 + Helm 차트의 빌드 / 배포 트리거 경로
   #   → pipeline-tag.sh의 이미지별 해시 입력과 동일하게 유지
-  #   → data_lineage는 실제 이미지에 포함되는 소스만 감지
+  #   → core 는 통째로 감지 (이미지별 범위는 pipeline-tag.sh 가 나눈다)
   pipeline: &changes-pipeline
     - data_pipeline/.dockerignore
     - data_pipeline/__init__.py
-    - data_pipeline/env.py
-    - data_pipeline/kafka_hook.py
-    - data_pipeline/models.py
-    - data_pipeline/objstore.py
-    - data_pipeline/data_quality.py
-    - data_pipeline/shared/**/*
-    - data_pipeline/data_lineage/pyproject.toml
-    - data_pipeline/data_lineage/data_lineage/**/*
+    - data_pipeline/core/**/*
     - data_pipeline/data_layer_mappers/**/*
     - data_pipeline/cdm_consumer_rdb/**/*
     - data_pipeline/cdm_consumer_graph/**/*
