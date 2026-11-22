@@ -15,12 +15,12 @@
 ## 설계 — Argo 로 배포할 때 지킬 것
 
 - **태그 = 이미지마다 Dockerfile 이 COPY 하는 입력 + `.dockerignore` 의 해시**(`.gitlab/scripts/pipeline-tag.sh <이미지 폴더>`).
-  이미지 6종이 공용 모듈(`__init__` · `env` · `kafka_hook` · `models` · `objstore` · `shared/` · `data_lineage`)을 나눠 써서 폴더 해시(`dir-hash.sh`)는 너무 좁고(공용 모듈 변경이 안 잡힘),
+  이미지 6종이 공용 모듈(`__init__` · `core/` 의 최상위 `.py` · `core/consumer/` · `core/lineage/`)을 나눠 써서 폴더 해시(`dir-hash.sh`)는 너무 좁고(공용 모듈 변경이 안 잡힘),
   `data_pipeline` 전체 해시는 너무 넓다(DAG·API 만 고쳐도 6종 재빌드 + 13개 롤링). 그래서 이미지마다 입력만 해시해 **바뀐 이미지의 Deployment 만** 롤링한다.
   CI 변수(`APP_IMAGE_TAG_SCRIPT`)는 이미지 표 전체에 하나라 스크립트가 폴더 이름으로 목록을 고른다(`case`). `.gitlab/rules.yml` 의 `changes-pipeline` = 그 합집합 + 이 차트.
   ⚠ Dockerfile 의 COPY 를 바꾸면 `pipeline-tag.sh` 와 `changes-pipeline` 을 같이 바꾼다(어긋나면 태그가 바뀌어도 빌드·배포가 안 돌거나 그 반대).
 - **Dockerfile 은 필요한 파일만 COPY 한다.** 전에는 `COPY . /app/cdm/` 로 `data_pipeline` 통째(`.env` · DAG · API · 화면까지)를 넣었다 —
-  import 를 따라가 이미지마다 쓰는 파일만 COPY 로 바꿨다(이미지 안 파일: 매퍼 20 · rdb 17 · graph 26 · warehouse 17 · 계보 8 · tcp 10). `data_lineage` 는 휠이 아니라 소스에서 설치한다(휠 = git 에 없는 빌드 산출물).
+  import 를 따라가 이미지마다 쓰는 파일만 COPY 로 바꿨다. 공용 코드는 `core/` 한 곳(2026-11-22) — 최상위 `.py` 는 전 이미지(`COPY core/*.py`, 하위 폴더 제외), `core/consumer/` 는 컨슈머 3, `core/lineage/`(pip 설치 없이 COPY)는 매퍼 + 컨슈머 3(컨슈머는 `COPY core` 통째).
   빌드 컨텍스트는 `data_pipeline`(`APP_BUILD_CONTEXT`), 이미지 표는 `.gitlab/ci/pipeline.yml` 의 `.pipeline:images`(cd 도 extends).
 - **`imageTags.<Harbor 이미지 이름>` 6개**(차트 로컬, 스키마 6키 required · `^[0-9a-f]{12}$`). 템플릿은 `index .Values.imageTags "<이름>"`, consumer 는 `consumer.kinds.<종류>.image` 를 키로 쓴다.
   이미지 표의 가운데 이름이 차트와 다르면 CI·CD 는 초록인데 차트가 없는 이미지를 받아 ImagePullBackOff 가 된다(304-airflow-rsync · 306-cdc 와 같은 함정).
@@ -62,7 +62,7 @@ CD 에 시작 전 검사가 없어 Application 만 등록돼 있으면 첫 merge
 
 ```bash
 # 0) Schema Registry 에 DQ 규칙 (없으면 매퍼 8개가 기동 때 죽는다)
-kubectl -n data-layer exec deploy/data-layer-api -- sh -c 'cd /app && python -m cdm.register_data_quality_schemas'
+kubectl -n data-layer exec deploy/data-layer-api -- sh -c 'cd /app && python -m data_layer_api.register_data_quality_schemas'
 kubectl get --raw "/api/v1/namespaces/data-layer/services/schema-registry:9096/proxy/subjects"   # raw.qm.qm-chemical.*-value 8개
 
 # 1) MR CI 통과 → Harbor 에 6종이 있어야 다음으로

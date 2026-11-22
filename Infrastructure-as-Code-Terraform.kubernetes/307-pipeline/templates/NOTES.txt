@@ -18,7 +18,7 @@ tcp-socket-collector 는 tcpSocket.nodeNames {{ .Values.tcpSocket.nodeNames | to
 
 [전제 — Schema Registry]
 매퍼는 <raw 토픽>-value DQ 규칙이 SR 에 있어야 뜬다 (없으면 일부러 기동 실패)
-→ api 파드에서 python -m cdm.register_data_quality_schemas (RustFS schemas/raw → SR, 멱등)
+→ api 파드에서 python -m data_layer_api.register_data_quality_schemas (RustFS schemas/raw → SR, 멱등)
 
 [전제 — 301-hadoop]
 HDFS global.hadoop.warehouse.path 가 user {{ .Values.global.hadoop.warehouse.user }}(= HADOOP_USER_NAME) 소유로 있어야 한다 (301-hadoop hook Job hadoop-dirs 가 만든다)

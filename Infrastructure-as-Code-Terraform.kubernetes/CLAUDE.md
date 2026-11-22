@@ -167,7 +167,7 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
   기동 중 죽는 이미지는 파일을 못 만들어 Ready 가 한 번도 안 된다 → 진행 기한이 리셋되지 않아 600초 Degraded → CD 실패(minReadySeconds 는 재시작마다 Ready 가 반짝여 가짜 초록·기한 리셋이라 쓰지 않는다). 처리 중 이상은 범위 밖(컨슈머 lag·DLQ 알림).
   **`imageTags.<Harbor 이미지 이름>` 6개**(차트 로컬, 스키마 6키 required · `^[0-9a-f]{12}$`, 템플릿 `index .Values.imageTags "<이름>"` — consumer 는 `consumer.kinds.<종류>.image` 를 키로) = 이미지마다 Dockerfile 이 COPY 하는 입력 + `.dockerignore` 해시(`.gitlab/scripts/pipeline-tag.sh <이미지 폴더>`, 합집합 = `rules.yml` `changes-pipeline`)
   → 공용 모듈을 고치면 그걸 쓰는 이미지만 재빌드·롤링, DAG·API 만 바뀐 커밋엔 안 돈다. 빌드 컨텍스트 `data_pipeline`(`APP_BUILD_CONTEXT`), 이미지 표 `.gitlab/ci/pipeline.yml` `.pipeline:images`(cd 도 extends). 매퍼·컨슈머는 `RollingUpdate`(새 파드가 합류해 Ready → 옛 파드 종료), tcp 는 `Recreate`(교체 공백 약 3초).
-  **설치 전제: Schema Registry 의 DQ 규칙**(`<raw 토픽>-value` 8개 — 매퍼는 기동 때 없으면 일부러 죽는다) → api 파드에서 `python -m cdm.register_data_quality_schemas`(RustFS `schemas/raw/*` → SR, 멱등). sync-wave·`Delete=false` 없음(PVC 없음, ConfigMap → Deployment 는 kind 순서), 앱 wave 2.
+  **설치 전제: Schema Registry 의 DQ 규칙**(`<raw 토픽>-value` 8개 — 매퍼는 기동 때 없으면 일부러 죽는다) → api 파드에서 `python -m data_layer_api.register_data_quality_schemas`(RustFS `schemas/raw/*` → SR, 멱등). sync-wave·`Delete=false` 없음(PVC 없음, ConfigMap → Deployment 는 kind 순서), 앱 wave 2.
   타임아웃 사슬: `global.env.DATA_QUALITY_RESTART_DRAIN_TIMEOUT`(180, 305 가 `gracePeriodSeconds` 로 실어 보낸다) + 재기동 대기 60 = 240 < 305 `proxyReadTimeout`(300) — 하나를 올리면 같이. `terminationGracePeriodSeconds`(300)는 사슬 밖.
 - `308-spark` — Spark on K8s **작업 창구**: Deployment `spark-workbench` 1(`sleep infinity`, `kubectl exec` 로 spark-submit — Service·Ingress·PVC·hook 없음), executor 는 잡마다 파드(권한 = 300 바인딩). `nodeNames` nodeAffinity(`global.nodes` 검사).
   PySpark 코드는 읽기 전용 hostPath `/data_layer_project/data_pipeline/data_layer_airflow/spark_jobs`(304 `repo.hostPath` 아래라 304-airflow-rsync 가 맞춘다, `type: Directory`). ConfigMap `spark-defaults` + `spark-hadoop-config`(307 `hdfs-client-config` 와 같은 내용의 사본) + `checksum/*`.
@@ -427,7 +427,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 | 306-cdc Dockerfile(빌드 입력 — 지금은 COPY 없음) | `.gitlab/scripts/cdc-tag.sh`(Dockerfile 만 해시) · `.gitlab/rules.yml` 의 `changes-cdc`(COPY 를 더하면 셋을 같이 · 저장소 안 커플링) |
 | 307-pipeline 이미지 6종의 Dockerfile COPY 대상(빌드 입력) | `.gitlab/scripts/pipeline-tag.sh` 의 이미지별 목록(`case`) · `.gitlab/rules.yml` 의 `changes-pipeline`(합집합) — 셋이 같아야 한다(어긋나면 태그가 바뀌어도 빌드·배포가 안 돌거나 그 반대 · 저장소 안 커플링) |
 | 307-pipeline `imageTags` 키 = Harbor 이미지 이름(템플릿 고정 + consumer 는 `consumer.kinds.<종류>.image`) | `.gitlab/ci/pipeline.yml` `.pipeline:images`(파라미터:이미지:디렉토리 — 가운데 이름이 다르면 CI·CD 는 초록인데 배포가 ImagePullBackOff) · 스키마 `imageTags` 6키 |
-| 307 readinessProbe 의 `/tmp/ready` | `data_pipeline/kafka_hook.py` 의 `READY_FILE`(컨슈머 `on_assign`) · `data_layer_tcp_socket/runner.py` 의 `mark_ready()`(어긋나면 영영 NotReady — 저장소 안 커플링) |
+| 307 readinessProbe 의 `/tmp/ready` | `data_pipeline/core/kafka_hook.py` 의 `READY_FILE`(컨슈머 `on_assign`) · `data_layer_tcp_socket/runner.py` 의 `mark_ready()`(어긋나면 영영 NotReady — 저장소 안 커플링) |
 | 307 매퍼 모듈의 `RAW_TOPIC` | Schema Registry subject `<raw 토픽>-value`(원본 RustFS `schemas/raw/<토픽>.schema.json` → `register_data_quality_schemas` — 없으면 매퍼 기동 실패) |
 | `global.secrets.collectorCryptoKey` · 400 `secrets.cdcSourceDbPassword` | `data_pipeline/.env` · `data_layer_airflow/airflow.env`(값 원천 문서) |
 | 301-kafka `topics` · 307 `mapper.modules` · 308 `catalog`(`cdm`) · 400 Service 이름/포트/계정 | `data_pipeline/scripts/kafka/kafka.conf` TOPICS · 매퍼 모듈 파일 · `cdm_consumer_warehouse` 의 `SqlCatalog("cdm")` · Debezium 커넥터 JSON |
