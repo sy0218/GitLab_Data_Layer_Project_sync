@@ -16,20 +16,19 @@ cd "${1}/.."
 IMG=$(basename "${1}")
 
 # 이미지별 공통 빌드 입력
-COMMON=".dockerignore __init__.py env.py kafka_hook.py models.py"
+COMMON=".dockerignore __init__.py"
 
-# 소스에서 설치하는 공통 패키지
-LINEAGE="data_lineage/pyproject.toml data_lineage/data_lineage"
-
+# core 는 Dockerfile COPY 와 같은 단위로 해시
+#   - core/*.py = 최상위만 (하위 폴더 제외) / core = 통째 (컨슈머 3)
 case "${IMG}" in
   data_layer_mappers)
-    INPUTS="${COMMON} objstore.py data_quality.py ${LINEAGE} data_layer_mappers" ;;
+    INPUTS="${COMMON} core/*.py core/lineage data_layer_mappers" ;;
   cdm_consumer_rdb|cdm_consumer_graph|cdm_consumer_warehouse)
-    INPUTS="${COMMON} objstore.py shared ${LINEAGE} ${IMG}" ;;
+    INPUTS="${COMMON} core ${IMG}" ;;
   data_layer_lineage_consumer)
-    INPUTS="${COMMON} data_layer_lineage_consumer" ;;
+    INPUTS="${COMMON} core/*.py data_layer_lineage_consumer" ;;
   data_layer_tcp_socket)
-    INPUTS="${COMMON} objstore.py data_layer_tcp_socket" ;;
+    INPUTS="${COMMON} core/*.py data_layer_tcp_socket" ;;
   *)
     echo "[ERROR] 모르는 이미지 폴더: ${IMG} → pipeline-tag.sh 에 목록 추가" >&2
     exit 1 ;;

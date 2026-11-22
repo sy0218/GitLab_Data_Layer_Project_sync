@@ -1,6 +1,6 @@
 """DQ 규칙 등록 스크립트 — MinIO schemas/raw/*.schema.json → Schema Registry (one-shot).
 
-규칙의 단일 원본은 MinIO 설정 버킷이다(로컬 파일 아님 — cdm.objstore).
+규칙의 단일 원본은 MinIO 설정 버킷이다(로컬 파일 아님 — cdm.core.objstore).
 오브젝트 이름 = raw 토픽명 (subject 자동 도출):
     schemas/raw/<topic>.schema.json  →  subject <topic>-value (schemaType=JSON)
 
@@ -17,9 +17,9 @@
     POST /subjects/<subject>/versions {"schemaType": "JSON", "schema": ...}
         — 동일 스키마 재등록은 SR 이 기존 버전 반환(멱등). 규칙 변경만 새 버전.
 
-실행 (컨테이너 안이든 호스트든 — CDM_OBJSTORE_* env 필요):
-    python -m cdm.register_data_quality_schemas            # SCHEMA_REGISTRY_URL 필요
-    python -m cdm.register_data_quality_schemas --check    # 교차검증만 (SR 접속 안 함)
+실행 (api 파드 안 → PYTHONPATH=/app 에 cdm 패키지가 있어야 한다 / CDM_OBJSTORE_* env 필요):
+    python -m data_layer_api.register_data_quality_schemas            # SCHEMA_REGISTRY_URL 필요
+    python -m data_layer_api.register_data_quality_schemas --check    # 교차검증만 (SR 접속 안 함)
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ import urllib.request
 
 from jsonschema import Draft202012Validator
 
-from . import objstore
+from cdm.core import objstore
 
 
 # =====================================

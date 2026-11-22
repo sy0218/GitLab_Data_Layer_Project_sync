@@ -70,7 +70,7 @@ def processors() -> list[str]:
 def topics() -> list[str]:
     """config/<domain>.yaml 이 선언한 raw 토픽 — DQ 규칙 검증과 같은 로더를 쓴다."""
     try:
-        from cdm.objstore import topic_raw_id_columns
+        from cdm.core.objstore import topic_raw_id_columns
 
         return sorted(topic_raw_id_columns())
     except (Exception, SystemExit) as exc:  # 설정 미마운트/비어있음 → SystemExit 도 난다

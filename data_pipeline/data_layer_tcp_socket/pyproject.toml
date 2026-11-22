@@ -5,7 +5,7 @@
 # 소비/역직렬화가 없어 Schema Registry 도 Avro 도 쓰지 않는다(raw.* 는 JSON 토픽).
 # Dockerfile 이 이 [project.dependencies] 를 단일 출처로 읽어 설치한다.
 #
-# confluent-kafka 는 [avro] 핀 유지 — cdm.kafka_hook 가 모듈 레벨에서 AvroSerializer 를
+# confluent-kafka 는 [avro] 핀 유지 — cdm.core.kafka_hook 가 모듈 레벨에서 AvroSerializer 를
 # import 하므로(이 워커는 프로듀서 정책 상수만 가져다 쓰지만 동일 익스트라가 필요하다).
 # data_layer_lineage_consumer/pyproject.toml 과 같은 이유다.
 # =============================================================================
@@ -19,7 +19,7 @@ dependencies = [
     "confluent-kafka[avro]==2.14.2",
     # config/<domain>.yaml 로드 → 메시지 키 컬럼(id_columns)
     "pyyaml==6.0.3",
-    # 설정·스키마 오브젝트 저장소(cdm.objstore) — MinIO 설정 버킷에서 config/schemas 로드
+    # 설정·스키마 오브젝트 저장소(cdm.core.objstore) — MinIO 설정 버킷에서 config/schemas 로드
     "minio==7.2.20",
     # realtime_source 조회 (화면이 등록한 수신 대상) — lineage_consumer 와 같은 핀
     "psycopg[binary]==3.2.3",

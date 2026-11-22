@@ -7,9 +7,9 @@
 """
 from __future__ import annotations
 
-from ...models import CDMEnvelope, StoreTarget
-from ...shared._val import _split, _v
-from ...shared.preprocess import prep
+from ...core.models import CDMEnvelope, StoreTarget
+from ...core.consumer._val import _split, _v
+from ...core.consumer.preprocess import prep
 from ..ir import Edge, GraphUpsert, Node
 
 

@@ -2,7 +2,7 @@
 
 규칙의 단일 진실은 Schema Registry:
     subject = <raw_topic>-value (schemaType=JSON, compat=NONE)
-    등록/관리는 register_data_quality_schemas.py (schemas/raw/*.schema.json → SR).
+    등록/관리는 data_layer_api/register_data_quality_schemas.py (schemas/raw/*.schema.json → SR).
 
 mapper 기동 시 latest 를 1회 컴파일해 캐시한다 — 규칙 변경(새 버전 등록) 반영은
 mapper restart (config 성격이라 config/<domain>.yaml 수정과 같은 운영 리듬).
@@ -38,7 +38,7 @@ class DataQualityGate:
         except Exception as exc:
             raise RuntimeError(
                 f"DQ 규칙 조회 실패 — subject={self._subject}. "
-                f"register_data_quality_schemas.py 로 먼저 등록할 것: {exc}"
+                f"api 파드에서 python -m data_layer_api.register_data_quality_schemas 로 먼저 등록할 것: {exc}"
             ) from exc
 
         schema = json.loads(latest.schema.schema_str)

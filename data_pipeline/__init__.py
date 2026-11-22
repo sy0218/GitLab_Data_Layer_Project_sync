@@ -5,19 +5,20 @@
     raw.* → [Mapper] → cdm-topic → [Consumer ×3] → RDB / Graph / Warehouse
             canonicalize            materialize
 
-- models                 : 공유 데이터 계약 (StoreTarget / CDMEnvelope)
+- core/                  : 워커 공용 (env / kafka_hook / models = 공유 데이터 계약 / objstore)
+  core/consumer/         : 컨슈머 공통 소비 루프 + 전처리 레지스트리 + 헬퍼
+  core/lineage/          : lineage-topic 발행 (매퍼 + 컨슈머)
 - data_layer_mappers/    : raw.* 소비 → canonicalize
-- shared/                : 컨슈머 공통 소비 루프 + 전처리 레지스트리 + 헬퍼
 - cdm_consumer_rdb/      : cdm-topic 소비 → RDB(PostgreSQL) 적재
 - cdm_consumer_graph/    : cdm-topic 소비 → 그래프 DB(Neo4j) 적재
 - cdm_consumer_warehouse/: cdm-topic 소비 → 웨어하우스(Iceberg) 적재
 
-models 는 표준 라이브러리(dataclasses)만 쓰므로 어느 워커가 import 해도 부담이 없다.
+core.models 는 표준 라이브러리(dataclasses)만 쓰므로 어느 워커가 import 해도 부담이 없다.
 """
 
 from __future__ import annotations
 
-from .models import CDMEnvelope, StoreTarget
+from .core.models import CDMEnvelope, StoreTarget
 
 # "from cdm import *" / "cdm.CDMEnvelope" 시 공개할 항목
 __all__ = [

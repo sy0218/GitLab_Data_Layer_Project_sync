@@ -1,8 +1,8 @@
 """Lineage Event — 단계별 lineage 이벤트를 lineage 토픽으로 발행.
 
-DSAI 파이프라인 공용 lineage 발행 wheel. 프로듀서를 내장하고, Avro 스키마
-(lineage_event.avsc)는 MinIO 설정 버킷에서 받는다 — 파이프라인의 다른 설정·스키마와
-같은 자리에서 관리하기 위해서다(wheel 재배포 없이 교체 가능).
+매퍼/컨슈머 공용 lineage 발행 모듈(core/lineage, pip 설치 없이 이미지에 COPY). 프로듀서를 내장하고,
+Avro 스키마(lineage_event.avsc)는 RustFS 설정 버킷에서 받는다 → 파이프라인의 다른 설정/스키마와
+같은 자리에서 관리하기 위해서다(이미지 재빌드 없이 교체 가능).
 
 env (LineageEvent 생성 시점에 필요):
 - CDM_OBJSTORE_ENDPOINT / CDM_OBJSTORE_ACCESS_KEY / CDM_OBJSTORE_SECRET_KEY

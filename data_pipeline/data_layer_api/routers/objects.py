@@ -1,6 +1,6 @@
 """데이터레이어 객체 — 설정 버킷(MinIO) 조회 + 도메인 설정 편집.
 
-목록/본문/저장 로직은 cdm.config_admin 을 그대로 쓴다 — 도메인 설정 판정이
+목록/본문/저장 로직은 config_admin 을 그대로 쓴다 — 도메인 설정 판정이
 mapper 기동 시 판정(SourceMap)과 갈리면 "화면에선 저장됐는데 매퍼가 안 뜬다"가 된다.
 이 라우터는 HTTP 표면만 담당한다.
 
@@ -20,7 +20,7 @@ mapper 기동 시 판정(SourceMap)과 갈리면 "화면에선 저장됐는데 �
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from cdm import config_admin
+from data_layer_api import config_admin
 
 from data_layer_api.schemas import (
     DomainConfigIn,

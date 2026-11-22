@@ -17,9 +17,9 @@ dependencies = [
     "psycopg[binary]==3.3.4",
     # config/<domain>.yaml 로드(check_coverage) — mapper 와 동일 핀
     "pyyaml==6.0.3",
-    # 설정·스키마 오브젝트 저장소(cdm.objstore) — MinIO 설정 버킷에서 config/schemas 로드
+    # 설정·스키마 오브젝트 저장소(cdm.core.objstore) — MinIO 설정 버킷에서 config/schemas 로드
     "minio==7.2.20",
-    # pandas 제거(CDM 표준화 이관) — 제네릭 투영 칸은 shared._tz/_val 을 쓰지 않는다.
+    # pandas 제거(CDM 표준화 이관) — 제네릭 투영 칸은 core.consumer._tz/_val 을 쓰지 않는다.
     # 시각은 mapper 가 표준화한 ISO 문자열을 그대로 PG 에 넘긴다(서버측 캐스팅).
 ]
 

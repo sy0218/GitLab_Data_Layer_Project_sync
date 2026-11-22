@@ -25,8 +25,8 @@ from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroDeserializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 
-from ..env import LOG_FORMAT, _env
-from ..kafka_hook import KafkaConsumerHook, KafkaProducerHook
+from ..core.env import LOG_FORMAT, _env
+from ..core.kafka_hook import KafkaConsumerHook, KafkaProducerHook
 
 log = logging.getLogger("cdm.lineage")
 
@@ -54,7 +54,7 @@ def _send_dlq(producer, dlq_topic, msg, reason: str) -> None:
         producer.produce(
             dlq_topic,
             value=msg.value(),  # 원본 lineage 이벤트 바이트 그대로(재투입 가능)
-            # 원본 키 승계 — lineage-topic 은 key=entity_key 로 발행되므로(data_lineage.lineage)
+            # 원본 키 승계 — lineage-topic 은 key=entity_key 로 발행되므로(core/lineage)
             # 재투입 시 같은 파티션이 유지된다. 구 무키 잔량 메시지는 None 그대로(무해).
             key=msg.key(),
             headers=[("reason", reason.encode("utf-8"))],

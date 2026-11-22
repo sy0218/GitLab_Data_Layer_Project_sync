@@ -1,14 +1,14 @@
 """CDM Graph Consumer 진입점 — cdm-topic → 그래프 DB(멱등 MERGE) 적재.
 
-writer 만 여기서 조립하고 소비 루프는 shared.consumer 가 담당한다.
+writer 만 여기서 조립하고 소비 루프는 core.consumer 가 담당한다.
 DB 교체 = 같은 계약(write/close)의 writer 구현 + 아래 한 줄 교체.
 """
 from __future__ import annotations
 
 import logging
 
-from ..env import _env
-from ..shared import consumer
+from ..core.env import _env
+from ..core.consumer import consumer
 from . import preprocess  # noqa: F401 — import 부수효과로 그래프 칸 등록
 from .constraints import ensure_graph_constraints
 from .neo4j import Neo4jWriter

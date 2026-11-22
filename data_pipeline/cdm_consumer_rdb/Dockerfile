@@ -18,17 +18,10 @@ COPY cdm_consumer_rdb/pyproject.toml /tmp/pyproject.toml
 RUN python -c "import tomllib; deps=tomllib.load(open('/tmp/pyproject.toml','rb'))['project']['dependencies']; open('/tmp/req.txt','w').write(chr(10).join(deps))" \
   && pip install --no-cache-dir -r /tmp/req.txt
 
-# LineageEvent 패키지 설치
-# - data_lineage/ 소스에서 설치 (휠 파일은 저장소에 두지 않는다)
-# - Avro 스키마는 RustFS config 버킷에서 런타임 조회
-COPY data_lineage/pyproject.toml /tmp/data_lineage/
-COPY data_lineage/data_lineage /tmp/data_lineage/data_lineage/
-RUN pip install --no-cache-dir /tmp/data_lineage
-
 # cdm 패키지 중 RDB Consumer 가 import 하는 파일만 복사
-# - 공용 모듈 / 컨슈머 공통 루프(shared) / RDB Consumer
-COPY __init__.py env.py kafka_hook.py models.py objstore.py /app/cdm/
-COPY shared /app/cdm/shared/
+# - core 통째 (공용 모듈 / 컨슈머 공통 루프 consumer / 계보 발행 lineage) / RDB Consumer
+COPY __init__.py /app/cdm/
+COPY core /app/cdm/core/
 COPY cdm_consumer_rdb /app/cdm/cdm_consumer_rdb/
 
 ENV PYTHONPATH=/app

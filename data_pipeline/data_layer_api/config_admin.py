@@ -1,6 +1,6 @@
 """데이터레이어 객체 관리 — data-layer-api /api/objects/* 의 백엔드 로직.
 
-설정 버킷(cdm.objstore)에 든 오브젝트를 화면에서 보고, 도메인 설정만 편집한다.
+설정 버킷(cdm.core.objstore)에 든 오브젝트를 화면에서 보고, 도메인 설정만 편집한다.
 
     보기(4종)  config/*.yaml · schemas/*.avsc · schemas/raw/*.json · debezium/connect_json/*.json
     쓰기(1종)  config/*.yaml 만
@@ -27,8 +27,8 @@ import re
 
 import yaml
 
-from . import objstore
-from .data_layer_mappers.mapper import SourceMap
+from cdm.core import objstore
+from cdm.data_layer_mappers.mapper import SourceMap
 
 log = logging.getLogger("cdm.config_admin")
 

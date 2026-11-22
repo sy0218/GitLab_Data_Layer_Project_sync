@@ -24,10 +24,9 @@ from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroDeserializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 
-from data_lineage import LineageEvent
-
 from ..env import LOG_FORMAT, _env
 from ..kafka_hook import KafkaConsumerHook, KafkaProducerHook
+from ..lineage import LineageEvent
 from ..models import CDMEnvelope
 from .preprocess import check_coverage, resolve
 

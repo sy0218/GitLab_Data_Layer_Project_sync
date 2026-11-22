@@ -15,11 +15,6 @@ schemas/
 # Airflow 실행 로그 제외
 data_layer_airflow/logs/
 
-# Python 패키지 빌드 산출물/메타데이터 제외
-data_lineage/build/
-data_lineage/*.egg-info/
-
 # ⚠️ 아래 항목은 이미지 빌드에 필요하므로 제외하지 않음
-# - data_lineage/dist/ : Dockerfile에서 wheel COPY
 # - data_layer_frontend/ : API 이미지에 정적 파일로 포함
 # - .env : lineage_check.py에서 이미지 내부의 /app/cdm/.env 사용
