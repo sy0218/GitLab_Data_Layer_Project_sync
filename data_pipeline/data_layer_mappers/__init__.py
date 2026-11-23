@@ -1,9 +1,20 @@
-"""CDM Mapper 워커 패키지.
-
-토픽별 워커는 data_layer_mappers/<domain>_<entity>.py 에 1개씩 있고, 각자
-runner.run(raw_topic, group_id, domain) 만 호출한다(엔진 공유, 토픽/그룹만 다름). 실행:
-
-    python -m cdm.data_layer_mappers.qm_chemical_batches   # raw.qm.qm-chemical.batches 전담
-
-각 워커는 독립 consumer group 이라 토픽별로 따로 스케일/배포한다.
-"""
+# =============================================
+# [CDM Mapper]
+#   - 워커 패키지
+#   - raw.* topic (kafka) → cdm topic (kafka) 
+# =============================================
+# 토픽별 독립적으로, 워커를 실행 합니다.
+# 공통 엔진(runner)을 공유하고 → 토픽, Consumer Group만 다르게 설정
+#
+# 워커 위치: data_layer_mappers/<domain>_<entity>.py
+# 실행 방식: runner.run(raw_topic, group_id, domain)
+#
+# 각 워커는 독립 Consumer Group을 사용하여
+# 토픽별 개별 배포 및 스케일링 가능
+# 
+# 즉, 쿠버네티스 HPA 를 통해 수평 확장이 가능합니다. 
+#
+# ---------------------------------------------
+# [실행 예시 ]
+# ---------------------------------------------
+# python -m cdm.data_layer_mappers.qm_chemical_batches

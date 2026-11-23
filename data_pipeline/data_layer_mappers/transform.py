@@ -1,17 +1,15 @@
 # ==========================================================
 # [CDM 표준화 변환 엔진]
-# - config/<domain>.yaml 의 entities.<entity>.fields 선언을 기동 시 1회 컴파일해
-#   필드별 클로저 리스트로 만든다 (행마다 YAML 해석 금지 — sensor_reading 급 고volume 대비.
-#   data_quality.py 의 fastjsonschema.compile 과 같은 전략).
-# - 연산자는 닫힌 어휘 3개뿐: cdm_field / type / code. 표현식 엔진 금지.
-#     cdm_field: X  → raw 컬럼을 CDM 표준 이름 X 로 바꾸고 _common.yaml
-#                     common_fields.X 의 규칙(type/code)을 적용한다. 단독 키만 허용.
-#     type: T       → string | int | float | bool | datetime | csv 캐스팅
-#     code: C       → _common.yaml codes.C 사전으로 코드값 표준화
-# - 선언 안 된 raw 컬럼은 손대지 않고 통과한다("선언은 바꿀 것만").
-# - 변환 실패 = TransformError → mapper 가 DLQ(reason_kind=transform_failed)로 보낸다.
-#   결측(None/빈 문자열)은 실패가 아니라 None 이다 — 필수 여부 판정은 DQ 게이트(required) 몫.
-# - 이 모듈은 순수 stdlib 만 쓴다(objstore/minio import 금지) — 단위 테스트가 인프라 없이 돈다.
+# - 도메인 YAML의 fields 선언을 기동 시 컴파일해 필드별 변환 함수 생성
+# - 행 처리 시 YAML 해석 없이 사전 컴파일된 함수만 실행 (고처리량 대응)
+# - 허용 연산자: cdm_field / type / code
+#   cdm_field : _common.yaml의 공통 필드 규칙 참조 (단독 선언)
+#   type      : string / int / float / bool / datetime / csv 캐스팅
+#   code      : 공통 코드사전 기반 값 표준화
+# - 미선언 필드는 원본 그대로 유지
+# - 설정 오류는 기동 시 검출, 데이터 변환 오류는 TransformError로 처리
+# - 결측값은 None으로 변환하며 필수 여부 검증은 DQ 게이트에서 수행
+# - 외부 인프라 의존성 없이 실행 가능한 순수 변환 모듈
 # ==========================================================
 from __future__ import annotations
 
@@ -20,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 
 class TransformError(ValueError):
-    """표준화 실패 — 필드/이유를 담아 DLQ reason 으로 그대로 실린다."""
+    """필드 변환 실패 — 대상 필드와 실패 사유를 보존한다."""
 
     def __init__(self, field: str, reason: str) -> None:
         super().__init__(f"{field}: {reason}")
@@ -28,27 +26,26 @@ class TransformError(ValueError):
         self.reason = reason
 
 
-# 허용 연산자/타입 — 목록 밖의 키는 로딩(컴파일) 시점에 죽인다("설정 누락 시 기동 실패").
+# 허용 연산자와 타입
 _FIELD_KEYS = {"cdm_field", "type", "code"}
 _COMMON_KEYS = {"type", "code"}
 _TYPES = {"string", "int", "float", "bool", "datetime", "csv"}
 
-# bool 별칭 표 — 구 cdm_consumer_graph/preprocess/qm_qc_result._to_bool 을 흡수(단일 출처).
+# bool 입력 별칭
 _BOOL_TRUE = {"true", "t", "1", "yes", "y"}
 _BOOL_FALSE = {"false", "f", "0", "no", "n"}
 
-# datetime 폴백 포맷 — fromisoformat(py3.11+)이 ISO 계열('2025-07-01 00:00:00', '20250701',
-# offset 포함)을 다 받으므로 나머지 관측 형태만 폴백으로 둔다.
+# ISO8601 외 datetime 입력 지원 포맷
 _DT_FORMATS = ("%Y/%m/%d %H:%M:%S", "%Y/%m/%d", "%Y%m%d%H%M%S")
 
 
 def _missing(value) -> bool:
-    """결측 판정 — None / 공백뿐인 문자열. (숫자 0, False 는 결측이 아니다.)"""
+    """None 또는 공백 문자열 판정 (0과 False는 유효값)."""
     return value is None or (isinstance(value, str) and not value.strip())
 
 
 # ==========================================================
-# 타입 캐스터 — 전부 (field, value) -> value. 결측은 None, 파싱 불가는 TransformError.
+# 타입 캐스터 — 결측은 None, 변환 실패는 TransformError
 # ==========================================================
 def _to_string(field: str, value):
     if _missing(value):
@@ -64,7 +61,7 @@ def _to_int(field: str, value):
     try:
         return int(str(value).strip()) if not isinstance(value, int) else value
     except ValueError:
-        # "3.0" 같은 정수값 실수 표기는 허용, "3.5" 는 정보 손실이라 거부
+        # 정수형 실수 표기(3.0)는 허용하고 소수부가 있는 값은 거부
         try:
             f = float(str(value).strip())
         except ValueError:
@@ -103,9 +100,8 @@ def _to_bool(field: str, value):
 
 
 def _to_csv(field: str, value):
-    """콤마 구분 코드 문자열 정규화 — trim / 빈값·'nan' 제거 / 순서 보존 dedupe.
-    ⚠ 리스트를 만들지 않는다 — CDM Avro data 는 map<union{...,string}> 이라 배열을 못 싣는다.
-    리스트화(_split)는 여전히 소비 칸의 구조 변환 몫이고, 여기선 입력만 깨끗하게 한다."""
+    """CSV 문자열 정규화 — 공백·빈값·nan 제거 및 중복 제거 (순서 유지).
+    Avro 저장 구조에 맞춰 리스트가 아닌 문자열로 반환한다."""
     if _missing(value):
         return None
     seen: dict[str, None] = {}
@@ -118,13 +114,11 @@ def _to_csv(field: str, value):
 
 def _make_datetime(tz: tzinfo):
     def _to_datetime(field: str, value):
-        """raw 시각 → ISO8601(+오프셋 포함) 문자열.
-        naive 입력은 tz(기본 Asia/Seoul) 벽시계로 간주, aware 입력은 tz 로 환산.
-        저장도 이 tz 다(UTC 변환 안 함) — 기존 kst_dt/kst_off 와 동일 좌표라 마이그레이션 0."""
+        """문자열 시각을 지정 시간대의 ISO8601 문자열로 변환한다.
+        naive 입력은 지정 시간대 기준, aware 입력은 지정 시간대로 환산한다."""
         if _missing(value):
             return None
         if not isinstance(value, str):
-            # epoch 숫자는 초/밀리초 모호성이 커서 받지 않는다 — 원천에서 문자열로 보낼 것.
             raise TransformError(field, f"datetime 은 문자열이어야 함: {value!r}")
         s = value.strip()
         dt = None
@@ -145,20 +139,20 @@ def _make_datetime(tz: tzinfo):
     return _to_datetime
 
 
+# 타입별 변환 함수
 _CASTERS = {
     "string": _to_string,
     "int": _to_int,
     "float": _to_float,
     "bool": _to_bool,
     "csv": _to_csv,
-    # datetime 은 tz 를 물고 있어 _make_datetime 으로 엔진 컴파일 시점에 만든다.
+    # datetime은 엔진의 시간대 설정을 반영해 별도 생성
 }
 
 
 # ==========================================================
-# 코드셋 — canonical: [별칭...] 역인덱스. 기동 시 1회 컴파일.
-#   매칭: 정본 그대로 → 별칭 그대로 → casefold. 미매핑은 on_unknown 정책
-#   (reject=TransformError→DLQ / passthrough=원본 유지).
+# 코드사전 
+#   — 기동 시 정본/별칭 역인덱스 생성
 # ==========================================================
 class CodeSet:
     def __init__(self, name: str, spec: dict, default_unknown: str) -> None:
@@ -168,14 +162,16 @@ class CodeSet:
         self.on_unknown = spec.pop("on_unknown", None) or default_unknown
         if self.on_unknown not in ("reject", "passthrough"):
             raise ValueError(f"codes.{name}.on_unknown: reject|passthrough 만 허용 ({self.on_unknown!r})")
-        # 2-pass 등록 — 정본을 전부 먼저 깔아야 '별칭 ↔ 다른 정본' 충돌이 선언 순서와
-        # 무관하게 잡힌다 (1-pass 는 정본이 나중에 나오면 별칭이 조용히 정본을 가림).
+
+        # 정본을 먼저 등록해 별칭과 정본 간 충돌을 선언 순서와 무관하게 검출
         self._exact: dict[str, str] = {}
         self._folded: dict[str, str] = {}
         canonicals = [str(c) for c in spec]
         for can in canonicals:
-            self._exact[can] = can                    # 정본 자신도 항상 매칭
+            self._exact[can] = can
             self._folded.setdefault(can.casefold(), can)
+
+        # 별칭을 정본에 연결하고 중복 매핑 검증
         for canonical, aliases in spec.items():
             can = str(canonical)
             if aliases is None:
@@ -192,6 +188,7 @@ class CodeSet:
                 self._folded.setdefault(a.casefold(), can)
 
     def apply(self, field: str, value):
+        """정본/별칭 매핑 후 미등록 값은 정책에 따라 거부하거나 유지한다."""
         if _missing(value):
             return None
         s = str(value).strip()
@@ -204,13 +201,12 @@ class CodeSet:
 
 
 def compile_codes(codes: dict | None, default_unknown: str) -> dict[str, CodeSet]:
+    """코드사전 전체를 기동 시 컴파일한다."""
     return {name: CodeSet(name, dict(spec or {}), default_unknown) for name, spec in (codes or {}).items()}
 
 
 # ==========================================================
-# 엔티티 변환기 — fields 선언 1개당 (raw 이름, 출력 이름, 변환 fn) 하나로 컴파일.
-# apply() 는 새 dict 를 만든다(원본 raw dict 불변 — DQ 게이트가 원본을 계속 봐야 하고,
-# canonicalize 가 data 로 실을 dict 와 원본이 같은 객체면 안 된다).
+# 엔티티 변환기 — 필드 선언을 변환 단계로 컴파일
 # ==========================================================
 class EntityTransform:
     def __init__(self, steps: list[tuple[str, str, object]]) -> None:
@@ -218,16 +214,18 @@ class EntityTransform:
         self.output_names = {out for _, out, _ in steps}
 
     def apply(self, row: dict) -> dict:
+        """원본을 보존한 새 dict에 필드명 변경 및 값 변환을 적용한다."""
         out = dict(row)
         for raw_name, out_name, fn in self._steps:
             if raw_name not in out:
-                continue  # 결측 컬럼은 키를 만들어내지 않는다 (빈 dict 부팅 프로브도 이 경로)
+                continue
             value = out.pop(raw_name)
             try:
                 out[out_name] = fn(raw_name, value)
             except TransformError:
                 raise
-            except Exception as exc:  # 캐스터 버그 방어 — 원인 보존해 DLQ reason 으로
+            except Exception as exc:
+                # 예상하지 못한 캐스터 오류도 변환 실패로 통일
                 raise TransformError(raw_name, f"{type(exc).__name__}: {exc}") from exc
         return out
 
@@ -239,12 +237,12 @@ def compile_entity(
     codesets: dict[str, CodeSet],
     tz_name: str,
 ) -> EntityTransform:
-    """entities.<entity>.fields → EntityTransform. 선언 오류는 전부 여기서(기동 시) 죽는다."""
+    """YAML 필드 선언을 검증하고 실행 가능한 변환 단계로 컴파일한다."""
     common_fields = common_fields or {}
     to_datetime = _make_datetime(ZoneInfo(tz_name))
 
     def _resolve(where: str, spec: dict):
-        """{type|code} 한 장 → 변환 fn. cdm_field 해석 뒤의 공통 경로."""
+        """type/code 선언을 실제 변환 함수로 연결한다."""
         unknown = set(spec) - _COMMON_KEYS
         if unknown:
             raise ValueError(f"{where}: 알 수 없는 키 {sorted(unknown)} — 허용: {sorted(_COMMON_KEYS)}")
@@ -255,13 +253,14 @@ def compile_entity(
             if cs is None:
                 raise ValueError(f"{where}: 미정의 코드사전 참조 '{spec['code']}' — _common.yaml codes 확인")
             return cs.apply
-        type_name = spec.get("type", "string")  # 연산자 생략 = string (이름만 바꾸는 선언)
+        type_name = spec.get("type", "string")
         if type_name not in _TYPES:
             raise ValueError(f"{where}: 알 수 없는 type '{type_name}' — 허용: {sorted(_TYPES)}")
         return to_datetime if type_name == "datetime" else _CASTERS[type_name]
 
     steps: list[tuple[str, str, object]] = []
     seen_out: dict[str, str] = {}
+
     for raw_name, fspec in (fields or {}).items():
         fspec = fspec or {}
         if not isinstance(fspec, dict):
@@ -271,6 +270,7 @@ def compile_entity(
             raise ValueError(
                 f"{entity_type}.fields.{raw_name}: 알 수 없는 키 {sorted(unknown)} — 허용: {sorted(_FIELD_KEYS)}")
 
+        # cdm_field는 공통 필드 규칙을 참조하며 단독으로 선언
         if "cdm_field" in fspec:
             if set(fspec) != {"cdm_field"}:
                 raise ValueError(
@@ -287,15 +287,14 @@ def compile_entity(
             out_name = raw_name
             fn = _resolve(f"{entity_type}.fields.{raw_name}", dict(fspec))
 
+        # 여러 raw 필드가 동일한 CDM 필드로 매핑되는 것 방지
         if out_name in seen_out:
             raise ValueError(
                 f"{entity_type}: 출력 이름 충돌 '{out_name}' ← {seen_out[out_name]!r}, {raw_name!r}")
         seen_out[out_name] = raw_name
         steps.append((raw_name, out_name, fn))
 
-    # 개명 체인 금지 — 어떤 필드의 출력 이름이 '다른' 필드의 raw 이름과 같으면
-    # apply() 의 in-place pop/set 순서에 따라 값이 조용히 덮여 사라진다
-    # (선언 순서 의존 데이터 소실). 기동 시점에 죽인다.
+    # 출력 이름이 다른 선언의 raw 이름과 겹치는 개명 체인 방지
     declared_raw = {raw for raw, _, _ in steps}
     for raw_name, out_name, _ in steps:
         if out_name != raw_name and out_name in declared_raw:
