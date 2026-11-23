@@ -4,6 +4,7 @@
 
     보기(4종)  config/*.yaml · schemas/*.avsc · schemas/raw/*.json · debezium/connect_json/*.json
     쓰기(1종)  config/*.yaml 만
+    (위 경로는 기본값 → 실제 prefix 는 CDM_OBJSTORE_* env, 원본 values.common.yaml global.env)
 
 쓰기를 도메인 설정으로 좁힌 이유:
     - *.avsc 는 와이어 계약이다. 바꾸면 mapper/consumer 코드도 같이 바뀌어야 해서
@@ -18,7 +19,7 @@
 저장은 버킷만 바꾼다 — 워커는 도메인 설정을 기동 시 1회 읽으므로 재기동해야 반영된다.
 재기동은 이 모듈이 하지 않는다(운영 명령으로만): docker compose restart <서비스>.
 
-전제 (compose data-layer-api 서비스): CDM_OBJSTORE_* env.
+전제: CDM_OBJSTORE_* env → 300 ConfigMap data-layer-env / Secret data-layer-secrets (화면 분류 prefix 2개 포함).
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ import re
 import yaml
 
 from cdm.core import objstore
+from cdm.core.env import _env
 from cdm.data_layer_mappers.mapper import SourceMap
 
 log = logging.getLogger("cdm.config_admin")
@@ -76,11 +78,12 @@ entities:
 """
 
 # 화면 분류 → (키 prefix, 확장자, 편집 가능 여부)
+# prefix 는 전부 env → 앞 둘은 파이프라인과 공용이라 objstore 상수, 뒤 둘은 이 화면만 써서 여기서 읽는다
 _KINDS = (
     ("domain_config", objstore.CONFIG_PREFIX, ".yaml", True),
     ("raw_rule", objstore.RAW_SCHEMA_PREFIX, ".schema.json", False),
-    ("avro_schema", "schemas/", ".avsc", False),
-    ("connector_json", "debezium/connect_json/", ".json", False),
+    ("avro_schema", _env("CDM_OBJSTORE_AVRO_SCHEMA_PREFIX"), ".avsc", False),
+    ("connector_json", _env("CDM_OBJSTORE_CONNECTOR_JSON_PREFIX"), ".json", False),
 )
 
 
@@ -89,7 +92,7 @@ def _kind_of(key: str) -> tuple[str, bool] | None:
     # objstore.config_docs() 의 도메인 필터와 같은 규칙(비대칭이면 화면에선 편집 가능해
     # 보이는데 파이프라인은 무시하는 유령 문서가 생긴다).
     # 편집을 막는 이유: 저장 검증(SourceMap)이 도메인 문서 기준이라 공용 문서를 통과시킬 수
-    # 없고, 공용 사전 수정은 전 도메인 매퍼 재기동을 전제하므로 레포 + minio-init 경로로만 간다.
+    # 없고, 공용 사전 수정은 전 도메인 매퍼 재기동을 전제하므로 레포 + 시드(mc pipe) 경로로만 간다.
     if (key.startswith(objstore.CONFIG_PREFIX) and key.endswith(".yaml")
             and key.removeprefix(objstore.CONFIG_PREFIX).startswith("_")):
         return "common_config", False
