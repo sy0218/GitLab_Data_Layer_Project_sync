@@ -7,6 +7,7 @@ Avro 스키마(lineage_event.avsc)는 RustFS 설정 버킷에서 받는다 → �
 env (LineageEvent 생성 시점에 필요):
 - CDM_OBJSTORE_ENDPOINT / CDM_OBJSTORE_ACCESS_KEY / CDM_OBJSTORE_SECRET_KEY
 - CDM_OBJSTORE_BUCKET
+- CDM_OBJSTORE_LINEAGE_EVENT_KEY → 버킷 안 lineage_event.avsc 키 (300 ConfigMap, 원본 values.common.yaml global.env)
 """
 from __future__ import annotations
 
@@ -23,8 +24,6 @@ from minio import Minio
 # tzdata 없이 KST(+09:00) 표기 — slim 이미지 호환
 _KST = timezone(timedelta(hours=9))
 
-SCHEMA_KEY = "schemas/lineage_event.avsc"
-
 
 def _env(name: str) -> str:
     value = os.getenv(name)
@@ -34,7 +33,7 @@ def _env(name: str) -> str:
 
 
 def schema_str() -> str:
-    """MinIO 설정 버킷의 lineage_event.avsc 텍스트."""
+    """설정 버킷의 lineage_event.avsc 텍스트 (키 = CDM_OBJSTORE_LINEAGE_EVENT_KEY)."""
     url = urlparse(_env("CDM_OBJSTORE_ENDPOINT"))
     client = Minio(
         url.netloc,
@@ -42,7 +41,7 @@ def schema_str() -> str:
         secret_key=_env("CDM_OBJSTORE_SECRET_KEY"),
         secure=url.scheme == "https",
     )
-    resp = client.get_object(_env("CDM_OBJSTORE_BUCKET"), SCHEMA_KEY)
+    resp = client.get_object(_env("CDM_OBJSTORE_BUCKET"), _env("CDM_OBJSTORE_LINEAGE_EVENT_KEY"))
     try:
         return resp.read().decode("utf-8")
     finally:
