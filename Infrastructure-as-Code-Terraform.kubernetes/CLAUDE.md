@@ -23,7 +23,7 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 - 파이프라인은 300 의 공용 ConfigMap `data-layer-env` 로 붙는데 **접속 주소는 값이 아니라 파생값**이다 — `KAFKA_BOOTSTRAP`(`global.kafka.brokers` × `ports.client` 노드 IP 목록 — 브로커는 Service 가 없다) ·
   `KAFKA_BOOTSTRAP_PLAINTEXT` · `SCHEMA_REGISTRY_URL` · `KAFKA_CONNECT_URL` · `COLLECTOR_DB_HOST`/`PLATFORM_PG_DSN`(`global.postgres.clusterName` → CNPG `-rw` FQDN) · `CDM_OBJSTORE_ENDPOINT/BUCKET`(`objstore.endpoint`·`objstore.buckets.config`) ·
   `ICEBERG_WAREHOUSE`(`hdfs://<nameservice>/warehouse`)·`ICEBERG_CATALOG_URI/DB_NAME` · `PLATFORM_NEO4J_URI` · `KAFKA_UI_URL`·`AIRFLOW_UI_URL`·`GRAFANA_URL`. 주소 문자열을 values 에 복사하지 않는다.
-  주소가 아닌 값 키(토픽 이름·튠 노브 등 45개)는 `global.env` 에 키 이름 그대로 둔다 — 300 템플릿에 값을 적지 않는다(아래 'Helm 차트 규약').
+  주소가 아닌 값 키(토픽 이름·튠 노브·버킷 안 오브젝트 경로 등 52개)는 `global.env` 에 키 이름 그대로 둔다 — 300 템플릿에 값을 적지 않는다(아래 'Helm 차트 규약').
 - **설정 ConfigMap 은 그것을 읽는 차트가 소유한다** — 301-hadoop `hadoop-config`·`hadoop-zookeeper-config`, 301-kafka `kafka-config`·`kafka-jmx-exporter`, 302 `alloy-config`·`prometheus-config`·`grafana-datasource`, 304 `airflow-pod-template`, 304-airflow-rsync `airflow-rsync-script`,
   307 `hdfs-client-config`, 308 `spark-defaults`·`spark-hadoop-config`. 300 은 공용 `data-layer-env`·Secret 만 소유한다. **301-elasticsearch·308-spark 는 공용 ConfigMap/Secret 을 아예 읽지 않는다.**
 
@@ -57,8 +57,8 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 
 ### 워크로드 — Helm 차트 (300 이후, 릴리스 네임스페이스 `data-layer`)
 
-- `300-data-layer-base` — **ns `data-layer` + ConfigMap `data-layer-env`(63키) + Secret `data-layer-secrets`(Opaque 9키 — Discord 웹훅 `DISCORD_WEBHOOK_URL` 포함) + Secret `<clusterName>-app-user`(basic-auth, `cnpg.io/reload`) + ClusterRoleBinding `data-layer-default-admin` 의 소유자.**
-  워크로드·이미지·values.yaml 없음(전부 `global`). ConfigMap 63키 = `global.env` 45키(`range` 로 키 이름 그대로) + global 원본에서 조립·참조하는 18키, Secret 은 `global.secrets`. `_helpers.tpl` 6종(`svcSuffix` · `kafkaBootstrap` · `kafkaBootstrapPlaintext` · `postgresHost` · `postgresDsn` · `icebergCatalogUri`).
+- `300-data-layer-base` — **ns `data-layer` + ConfigMap `data-layer-env`(70키) + Secret `data-layer-secrets`(Opaque 9키 — Discord 웹훅 `DISCORD_WEBHOOK_URL` 포함) + Secret `<clusterName>-app-user`(basic-auth, `cnpg.io/reload`) + ClusterRoleBinding `data-layer-default-admin` 의 소유자.**
+  워크로드·이미지·values.yaml 없음(전부 `global`). ConfigMap 70키 = `global.env` 52키(`range` 로 키 이름 그대로) + global 원본에서 조립·참조하는 18키, Secret 은 `global.secrets`. `_helpers.tpl` 6종(`svcSuffix` · `kafkaBootstrap` · `kafkaBootstrapPlaintext` · `postgresHost` · `postgresDsn` · `icebergCatalogUri`).
   ⚠ release 는 **`-n default`**(`data-layer` 는 이 차트가 만든다 — `--create-namespace` 는 "already exists" 충돌). ⚠ `helm uninstall` = **네임스페이스째 삭제**. 값 변경 후 소비 워크로드 재기동은 사람이(다른 릴리스라 checksum 없음).
 - `301-hadoop` — **Argo CD 로 배포**(Application `hadoop` — helm 으로 install/upgrade 하지 않는다). HDFS HA: ZooKeeper ×3 · JournalNode ×3 · NameNode ×2(+ZKFC) · DataNode ×3 = STS 4종이 `templates/hadoop-statefulset.yaml` 한 파일. hostNetwork(Service 없음) + 정적 local PV `hadoop-local` 11개(`claimRef` 로 ordinal ↔ `global.hadoop.<구성요소>.nodeNames[N]` 고정, NameNode 는 ap·s1).
   `Parallel` + **`RollingUpdate`** + Argo sync-wave ZooKeeper(0) → JournalNode(1) → NameNode(2) → DataNode(3) = 클러스터 전체에서 한 번에 1파드. **readiness 가 롤링 게이트**(JN·NN·DN 은 첫 Ready 뒤 `/tmp/seen-ready` 로 포트만): ZK = `srvr` Mode leader/follower · JN = 자기 `TxnsWritten` > 0(0 이면 `dfsadmin -rollEdits` 강제 — 재기동한 JN 은 새 segment 전까지 쓰기를 거부하는데 NameNode 쪽 상태만 보면 한가할 때 바로 통과해 다음 JN 에서 과반이 깨진다) · NN = HA 상태 + 세이프모드 off(preStop: Active 면 `haadmin -failover`, ZKFC preStop 이 넘어갈 때까지 대기) · DN = NameNode 전부 RUNNING + 블록 보고 + Missing/UnderReplicated 0.
@@ -420,6 +420,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 | `global.objstore.endpoint` · `global.neo4jBoltUri` | 301-rustfs Service 이름/`ports.api`(어긋나면 301-rustfs 렌더가 fail) · 301-neo4j Service 이름/`ports.bolt`(저장소 안 커플링) |
 | `global.objstore.buckets` 의 키 | 301-rustfs `expireDays` 의 키(없는 키면 렌더 fail — 저장소 안 커플링) |
 | `global.objstore.buckets.harborBackup` · `global.harborRegistry` | `data_pipeline/scripts/harbor_backup.sh` 의 `BUCKET` · `REGISTRY` |
+| `global.env` 의 `CDM_OBJSTORE_*_PREFIX`·`*_KEY` 7키(버킷 안 오브젝트 경로 — 코드에 경로 상수가 없다, `AVRO_SCHEMA_PREFIX`·`CONNECTOR_JSON_PREFIX` 는 305 오브젝트 화면 분류용) | RustFS `config` 버킷 안 실제 경로(시드 `mc pipe` 는 레포 `data_pipeline/config`·`schemas` 상대경로 그대로 올린다 → 바꾸면 새 경로로 다시 시드) · `data_pipeline/tests` 2개(`test_sourcemap`·`test_rdb_generic_coverage`)의 env 기본값 |
 | `global.env` 토픽 이름 8키 · `DATA_QUALITY_MAPPER_PREFIX` | 301-kafka `topics`(hook Job 이 만드는 목록) · 307 매퍼 라벨 `app: cdm-mapper`(저장소 안 커플링) |
 | `global.imageTag` | `build_and_push.sh <TAG>` |
 | 303-postgres Dockerfile 의 `FROM postgres:<X.Y>-…` 형식 | `.gitlab/scripts/postgres-tag.sh` 의 sed(형식이 바뀌면 태그 계산이 멈춘다) · 303 스키마의 `imageTag` 패턴(저장소 안 커플링) |

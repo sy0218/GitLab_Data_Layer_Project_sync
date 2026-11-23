@@ -465,7 +465,7 @@ cd /data_layer_project/Infrastructure-as-Code-Terraform.kubernetes
 ### 🔹1. 300-data-layer-base
 - **data-layer 워크로드 공용 오브젝트 프로비저닝**
   (`Namespace` 1 / `ConfigMap` 1 / `Secret` 2 / `ClusterRoleBinding` 1)
-- **값의 원본은 전부 `values.common.yaml`** → ConfigMap `data-layer-env` 63키 = `global.env` 45키(키 이름 그대로) + 접속 주소 18키(템플릿이 `global` 원본에서 조립), Secret = `global.secrets`
+- **값의 원본은 전부 `values.common.yaml`** → ConfigMap `data-layer-env` 70키 = `global.env` 52키(키 이름 그대로) + 접속 주소 18키(템플릿이 `global` 원본에서 조립), Secret = `global.secrets`
 - **값 변경 = `values.common.yaml` 수정 → `helm upgrade` → 읽는 워크로드 재기동(사람이)** → 다른 릴리스라 `checksum` 자동 롤아웃이 없다 (아래 '값 변경')
 
 ```bash
