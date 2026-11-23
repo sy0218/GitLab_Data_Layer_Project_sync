@@ -237,6 +237,13 @@
             "LINEAGE_TOPIC",
             "LINEAGE_DLQ_TOPIC",
             "PLATFORM_NEO4J_DATABASE",
+            "CDM_OBJSTORE_CONFIG_PREFIX",
+            "CDM_OBJSTORE_COMMON_KEY",
+            "CDM_OBJSTORE_RAW_SCHEMA_PREFIX",
+            "CDM_OBJSTORE_CDM_ENVELOPE_KEY",
+            "CDM_OBJSTORE_LINEAGE_EVENT_KEY",
+            "CDM_OBJSTORE_AVRO_SCHEMA_PREFIX",
+            "CDM_OBJSTORE_CONNECTOR_JSON_PREFIX",
             "DATA_QUALITY_MAPPER_PREFIX",
             "DATA_QUALITY_RESTART_DRAIN_TIMEOUT",
             "CDM_MAPPER_LOG_LEVEL",
@@ -274,6 +281,41 @@
             "AIRFLOW_UID"
           ],
           "properties": {
+            "CDM_OBJSTORE_CONFIG_PREFIX": {
+              "type": "string",
+              "pattern": "^[^/].*/$",
+              "description": "버킷 안 prefix → 코드가 뒤에 이름을 바로 붙이므로 / 로 끝난다 (config/ + qm_chemical.yaml)"
+            },
+            "CDM_OBJSTORE_RAW_SCHEMA_PREFIX": {
+              "type": "string",
+              "pattern": "^[^/].*/$",
+              "description": "버킷 안 prefix → 코드가 뒤에 이름을 바로 붙이므로 / 로 끝난다"
+            },
+            "CDM_OBJSTORE_COMMON_KEY": {
+              "type": "string",
+              "pattern": "^[^/].*[^/]$",
+              "description": "버킷 안 오브젝트 키 → 앞뒤에 / 없음"
+            },
+            "CDM_OBJSTORE_CDM_ENVELOPE_KEY": {
+              "type": "string",
+              "pattern": "^[^/].*[^/]$",
+              "description": "버킷 안 오브젝트 키 → 앞뒤에 / 없음"
+            },
+            "CDM_OBJSTORE_LINEAGE_EVENT_KEY": {
+              "type": "string",
+              "pattern": "^[^/].*[^/]$",
+              "description": "버킷 안 오브젝트 키 → 앞뒤에 / 없음"
+            },
+            "CDM_OBJSTORE_AVRO_SCHEMA_PREFIX": {
+              "type": "string",
+              "pattern": "^[^/].*/$",
+              "description": "api 오브젝트 화면의 Avro 탭 분류 prefix → / 로 끝난다"
+            },
+            "CDM_OBJSTORE_CONNECTOR_JSON_PREFIX": {
+              "type": "string",
+              "pattern": "^[^/].*/$",
+              "description": "api 오브젝트 화면의 CDC 커넥터 탭 분류 prefix → / 로 끝난다"
+            },
             "KAFKA_BOOTSTRAP": false,
             "KAFKA_BOOTSTRAP_PLAINTEXT": false,
             "SCHEMA_REGISTRY_URL": false,

@@ -243,6 +243,19 @@ global:
     # [Neo4j]
     PLATFORM_NEO4J_DATABASE: "neo4j"
 
+    # [Object Storage Keys]
+    # config 버킷 안의 오브젝트 경로 → 매퍼 / 컨슈머 / api / tcp / Airflow 태스크가 이 값으로 읽고 쓴다 (코드에 경로를 두지 않는다)
+    # → 시드(mc pipe)는 레포 data_pipeline 의 config/ 와 schemas/ 를 같은 경로로 올린다 → 바꾸면 새 경로로 다시 시드 + 읽는 워크로드 재기동
+    # → *_PREFIX 는 / 로 끝난다 (스키마가 막는다), COMMON_KEY 를 CONFIG_PREFIX 아래 두면 파일 이름은 _ 로 시작 (아니면 도메인 문서로 읽힌다)
+    CDM_OBJSTORE_CONFIG_PREFIX: "config/"
+    CDM_OBJSTORE_COMMON_KEY: "config/_common.yaml"
+    CDM_OBJSTORE_RAW_SCHEMA_PREFIX: "schemas/raw/"
+    CDM_OBJSTORE_CDM_ENVELOPE_KEY: "schemas/cdm_envelope.avsc"
+    CDM_OBJSTORE_LINEAGE_EVENT_KEY: "schemas/lineage_event.avsc"
+    # api 오브젝트 화면의 탭 분류용 (파이프라인은 안 읽는다) → 위 두 .avsc 키는 AVRO_SCHEMA_PREFIX 아래여야 Avro 탭에 보인다
+    CDM_OBJSTORE_AVRO_SCHEMA_PREFIX: "schemas/"
+    CDM_OBJSTORE_CONNECTOR_JSON_PREFIX: "debezium/connect_json/"
+
     # [Data Quality]
     # 305 DQ 적용이 app=<PREFIX> 라벨로 307 매퍼 파드를 찾는다 → 307 매퍼 라벨(app: cdm-mapper)과 같은 이름
     DATA_QUALITY_MAPPER_PREFIX: "cdm-mapper"
