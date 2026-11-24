@@ -2,51 +2,32 @@
 
 매퍼/컨슈머 공용 lineage 발행 모듈(core/lineage, pip 설치 없이 이미지에 COPY). 프로듀서를 내장하고,
 Avro 스키마(lineage_event.avsc)는 RustFS 설정 버킷에서 받는다 → 파이프라인의 다른 설정/스키마와
-같은 자리에서 관리하기 위해서다(이미지 재빌드 없이 교체 가능).
+같은 자리에서 관리하기 위해서다(이미지 재빌드 없이 교체 가능). 버킷 조회는 core/objstore 를 쓴다.
 
-env (LineageEvent 생성 시점에 필요):
-- CDM_OBJSTORE_ENDPOINT / CDM_OBJSTORE_ACCESS_KEY / CDM_OBJSTORE_SECRET_KEY
-- CDM_OBJSTORE_BUCKET
-- CDM_OBJSTORE_LINEAGE_EVENT_KEY → 버킷 안 lineage_event.avsc 키 (300 ConfigMap, 원본 values.common.yaml global.env)
+env:
+- CDM_OBJSTORE_LINEAGE_EVENT_KEY → 버킷 안 lineage_event.avsc 키, LineageEvent 생성 시점에 읽는다
+  (300 ConfigMap, 원본 values.common.yaml global.env)
+- 나머지 CDM_OBJSTORE_* 는 core/objstore 를 따른다 → 키 경로 4개는 import 시점, 접속 / 버킷 4개는 첫 조회 시점
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlparse
 
 from confluent_kafka import Producer
 from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroSerializer
 from confluent_kafka.serialization import MessageField, SerializationContext
-from minio import Minio
+
+from .. import objstore
+from ..env import _env
 
 # tzdata 없이 KST(+09:00) 표기 — slim 이미지 호환
 _KST = timezone(timedelta(hours=9))
 
 
-def _env(name: str) -> str:
-    value = os.getenv(name)
-    if not value:
-        raise RuntimeError(f"missing env: {name}")
-    return value
-
-
 def schema_str() -> str:
     """설정 버킷의 lineage_event.avsc 텍스트 (키 = CDM_OBJSTORE_LINEAGE_EVENT_KEY)."""
-    url = urlparse(_env("CDM_OBJSTORE_ENDPOINT"))
-    client = Minio(
-        url.netloc,
-        access_key=_env("CDM_OBJSTORE_ACCESS_KEY"),
-        secret_key=_env("CDM_OBJSTORE_SECRET_KEY"),
-        secure=url.scheme == "https",
-    )
-    resp = client.get_object(_env("CDM_OBJSTORE_BUCKET"), _env("CDM_OBJSTORE_LINEAGE_EVENT_KEY"))
-    try:
-        return resp.read().decode("utf-8")
-    finally:
-        resp.close()
-        resp.release_conn()
+    return objstore.get_text(_env("CDM_OBJSTORE_LINEAGE_EVENT_KEY"))
 
 
 class LineageEvent:

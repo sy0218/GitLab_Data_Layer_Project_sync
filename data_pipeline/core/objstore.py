@@ -125,7 +125,7 @@ def list_keys(prefix: str) -> list[str]:
 # -----------------------
 # 도메인 설정 전체 로드
 # -----------------------
-def _is_domain_config(key: str) -> bool:
+def is_domain_config(key: str) -> bool:
     """도메인 설정 YAML인지 판별한다. `_`로 시작하는 파일(_common.yaml)은 공용 설정이라 제외한다."""
     file_name = key.removeprefix(CONFIG_PREFIX)
     return key.startswith(CONFIG_PREFIX) and file_name.endswith(".yaml") and not file_name.startswith("_")
@@ -133,7 +133,7 @@ def _is_domain_config(key: str) -> bool:
 
 def config_docs() -> dict[str, dict]:
     """config/*.yaml 로드. 공용 설정(_*.yaml)은 제외한다."""
-    docs = {key: get_yaml(key) for key in list_keys(CONFIG_PREFIX) if _is_domain_config(key)}
+    docs = {key: get_yaml(key) for key in list_keys(CONFIG_PREFIX) if is_domain_config(key)}
     if not docs:
         raise RuntimeError(f"도메인 설정 비어있음: {CONFIG_PREFIX} (config 버킷 시드 여부 확인 → 301-rustfs README '버킷')")
     return docs
