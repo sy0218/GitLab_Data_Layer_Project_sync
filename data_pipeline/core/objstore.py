@@ -23,6 +23,7 @@ from __future__ import annotations
 import functools
 import io
 import json
+from typing import NamedTuple
 from urllib.parse import urlparse
 
 import yaml
@@ -47,27 +48,25 @@ CDM_ENVELOPE_KEY = _env("CDM_OBJSTORE_CDM_ENVELOPE_KEY")      # CDM Envelope Avr
 # Object Storage 클라이언트
 # -----------------------
 @functools.cache
-def _client() -> tuple[Minio, str]:
+def _client() -> Minio:
     url = urlparse(_env("CDM_OBJSTORE_ENDPOINT"))
-    client = Minio(
+    return Minio(
         url.netloc,
         access_key=_env("CDM_OBJSTORE_ACCESS_KEY"),
         secret_key=_env("CDM_OBJSTORE_SECRET_KEY"),
         secure=url.scheme == "https",
     )
-    return client, _env("CDM_OBJSTORE_BUCKET")
 
 
 def bucket_name() -> str:
-    return _client()[1]
+    return _env("CDM_OBJSTORE_BUCKET")
 
 
 # -----------------------
 # Object 조회
 # -----------------------
 def get_text(key: str) -> str:
-    client, bucket = _client()
-    resp = client.get_object(bucket, key)
+    resp = _client().get_object(bucket_name(), key)
     try:
         return resp.read().decode("utf-8")
     finally:
@@ -88,9 +87,8 @@ def get_yaml(key: str) -> dict:
 # -----------------------
 def put_text(key: str, text: str, content_type: str = "text/plain") -> None:
     """동일 키에 PUT하여 기존 Object를 교체한다."""
-    client, bucket = _client()
     body = text.encode("utf-8")
-    client.put_object(bucket, key, io.BytesIO(body), len(body), content_type=content_type)
+    _client().put_object(bucket_name(), key, io.BytesIO(body), len(body), content_type=content_type)
 
 
 def put_json(key: str, obj: dict) -> None:
@@ -100,31 +98,42 @@ def put_json(key: str, obj: dict) -> None:
 # -----------------------
 # Object 목록 조회
 # -----------------------
+class ObjectInfo(NamedTuple):
+    """Object 목록의 한 항목. 튜플이라 `key, size, modified = info` 로도 풀린다."""
+    key: str
+    size: int
+    modified: str    # 최종 수정 시각 (ISO 8601, 없으면 빈 문자열)
+
+
+def list_objects(prefix: str = "") -> list[ObjectInfo]:
+    """Object 키, 크기, 최종 수정 시각을 반환한다. 본문은 조회하지 않는다."""
+    return sorted(
+        ObjectInfo(
+            key=obj.object_name,
+            size=obj.size or 0,
+            modified=obj.last_modified.isoformat() if obj.last_modified else "",
+        )
+        for obj in _client().list_objects(bucket_name(), prefix=prefix, recursive=True)
+    )
+
+
 def list_keys(prefix: str) -> list[str]:
     """지정 Prefix의 Object 키 목록을 반환한다."""
-    client, bucket = _client()
-    return sorted(o.object_name for o in client.list_objects(bucket, prefix=prefix, recursive=True))
-
-
-def list_objects(prefix: str = "") -> list[tuple[str, int, str]]:
-    """Object 키, 크기, 최종 수정 시각을 반환한다. 본문은 조회하지 않는다."""
-    client, bucket = _client()
-    return sorted(
-        (o.object_name, o.size or 0, o.last_modified.isoformat() if o.last_modified else "")
-        for o in client.list_objects(bucket, prefix=prefix, recursive=True)
-    )
+    return [info.key for info in list_objects(prefix)]
 
 
 # -----------------------
 # 도메인 설정 전체 로드
 # -----------------------
+def _is_domain_config(key: str) -> bool:
+    """도메인 설정 YAML인지 판별한다. `_`로 시작하는 파일(_common.yaml)은 공용 설정이라 제외한다."""
+    file_name = key.removeprefix(CONFIG_PREFIX)
+    return key.startswith(CONFIG_PREFIX) and file_name.endswith(".yaml") and not file_name.startswith("_")
+
+
 def config_docs() -> dict[str, dict]:
     """config/*.yaml 로드. 공용 설정(_*.yaml)은 제외한다."""
-    docs = {
-        k: get_yaml(k)
-        for k in list_keys(CONFIG_PREFIX)
-        if k.endswith(".yaml") and not k.removeprefix(CONFIG_PREFIX).startswith("_")
-    }
+    docs = {key: get_yaml(key) for key in list_keys(CONFIG_PREFIX) if _is_domain_config(key)}
     if not docs:
         raise RuntimeError(f"도메인 설정 비어있음: {CONFIG_PREFIX} (config 버킷 시드 여부 확인 → 301-rustfs README '버킷')")
     return docs
@@ -163,8 +172,8 @@ def raw_id_columns(spec: dict) -> list[str]:
 def topic_raw_id_columns() -> dict[str, list[str]]:
     """{Raw Topic: Raw ID 컬럼 목록}을 생성한다."""
     topics: dict[str, list[str]] = {}
-    for raw in config_docs().values():
-        for spec in (raw.get("entities") or {}).values():
+    for doc in config_docs().values():
+        for spec in (doc.get("entities") or {}).values():
             topic = (spec or {}).get("topic")
             if topic:
                 topics[topic] = raw_id_columns(spec)
