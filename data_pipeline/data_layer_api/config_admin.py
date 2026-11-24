@@ -89,12 +89,12 @@ _KINDS = (
 
 def _kind_of(key: str) -> tuple[str, bool] | None:
     # `_` 접두 config YAML(_common.yaml 등)은 도메인 설정이 아니다 — 별도 분류 + 읽기전용.
-    # objstore.config_docs() 의 도메인 필터와 같은 규칙(비대칭이면 화면에선 편집 가능해
-    # 보이는데 파이프라인은 무시하는 유령 문서가 생긴다).
+    # 판별은 objstore.is_domain_config 를 그대로 쓴다 → config_docs() 와 같은 함수라 어긋날 수 없다
+    # (어긋나면 화면에선 편집 가능해 보이는데 파이프라인은 무시하는 유령 문서가 생긴다).
     # 편집을 막는 이유: 저장 검증(SourceMap)이 도메인 문서 기준이라 공용 문서를 통과시킬 수
     # 없고, 공용 사전 수정은 전 도메인 매퍼 재기동을 전제하므로 레포 + 시드(mc pipe) 경로로만 간다.
     if (key.startswith(objstore.CONFIG_PREFIX) and key.endswith(".yaml")
-            and key.removeprefix(objstore.CONFIG_PREFIX).startswith("_")):
+            and not objstore.is_domain_config(key)):
         return "common_config", False
     for kind, prefix, suffix, editable in _KINDS:
         if key.startswith(prefix) and key.endswith(suffix):
