@@ -1,3 +1,9 @@
+# =============================================================================
+# [CDM Mapper 실행 엔진]
+#   - raw.* 토픽 1개 → cdm-topic (워커 스텁 qm_chemical_*.py 가 run() 호출)
+#   - 메시지 1건: JSON → 표준화 → CDM 봉투 → lineage → DQ 게이트 → cdm-topic
+#   - 실패는 DLQ 로 격리, 배치 끝에 flush → lineage flush → commit (at-least-once)
+# =============================================================================
 from __future__ import annotations
 
 import json
@@ -10,7 +16,7 @@ from ..core.env import LOG_FORMAT, _env
 from ..core.kafka_hook import KafkaConsumerHook, KafkaProducerHook
 from ..core.lineage import LineageEvent
 from .data_quality import DataQualityGate
-from .mapper import load_source_map, CanonicalizeError, TransformError
+from .mapper import CanonicalizeError, TransformError, load_source_map
 
 log = logging.getLogger("cdm.mapper")
 
@@ -73,6 +79,105 @@ def _emit_lineage(lineage, *args, **kwargs) -> None:
     except Exception as le:
         log.exception("[lineage emit failed → STOP]: %s", le)
         raise SystemExit(1)
+
+
+# =====================================
+# [lineage 출처] origin 헤더(어디서 왔는지 출처) → (source_type, source_detail)
+#   예) origin=airflow.sftp → ("airflow", "airflow.sftp") / 헤더 없으면 ("producing", "producing")
+# =====================================
+def _lineage_source(msg) -> tuple[str, str]:
+    raw_origin = dict(msg.headers() or []).get("origin")
+    if not raw_origin:
+        return "producing", "producing"
+    origin = raw_origin.decode("utf-8")
+    return origin.split(".")[0], origin
+
+
+# =====================================
+# [raw 진입 시각] raw 토픽 적재 시각(브로커 LogAppendTime) → KST ISO 문자열
+# =====================================
+def _ingest_ts(msg) -> str:
+    _, timestamp_ms = msg.timestamp()
+    return datetime.fromtimestamp(timestamp_ms / 1000, _KST).isoformat()
+
+
+# =====================================
+# [메시지 1건 처리] raw JSON → 표준화 → CDM 봉투 → DQ 게이트 → cdm-topic
+#   - 실패는 DLQ 로 보내고 다음 메시지로 넘어간다 (배치는 계속)
+#   - DLQ / lineage 전송 실패만 멈춘다 (헬퍼가 SystemExit → commit 전이라 배치 재처리)
+# =====================================
+def _map_message(msg, cdm_rules, quality_gate, kafka_producer, lineage,
+                 cdm_topic: str, cdm_dlq_topic: str, quality_dlq_topic: str) -> None:
+    # -------------------------------------
+    # 1) 봉투 만들기
+    #    → 여기서 실패하면 entity_key 가 아직 없다: DLQ 헤더는 빈 값, lineage 도 생략
+    # -------------------------------------
+    try:
+        row = json.loads(msg.value())
+        source_type, source_detail = _lineage_source(msg)
+        ingest_ts = _ingest_ts(msg)
+
+        # 표준화 (이름/타입/날짜/코드값 — config fields 선언) → 새 dict.
+        # canonicalize 앞에 와야 한다: id_columns 가 CDM 표준 이름이라
+        # entity_key 조립이 표준화 결과를 전제한다. row(원본)는 불변 —
+        # 아래 DQ 게이트가 raw 원본을 계속 검증한다.
+        std_row = cdm_rules.standardize(msg.topic(), row)
+
+        # 표준화된 행 → CDM 봉투
+        envelope = cdm_rules.canonicalize(msg.topic(), std_row, ingest_ts)
+
+    except TransformError as exc:
+        # 표준화 실패는 데이터 내용 문제(파싱 불가·미등록 코드값)이므로 DQ DLQ 로
+        # 보내되 reason_kind 로 스키마 위반과 구분한다.
+        _send_dlq(kafka_producer, quality_dlq_topic, msg, str(exc), kind="transform_failed")
+        return
+    except Exception as exc:
+        _send_dlq(kafka_producer, cdm_dlq_topic, msg, str(exc))
+        return
+
+    # -------------------------------------
+    # 2) 봉투 이후
+    #    → entity_key(4-Tier 키)가 생겼으니 시작점 + 결과(cdm-topic 또는 DLQ)를 lineage 로 남긴다
+    # -------------------------------------
+    entity_key = envelope["entity_key"]
+    raw_detail = f"kafka.{msg.topic()}"  # raw 토픽
+    try:
+        # 모든 데이터의 시작점(Raw → Kafka Raw 토픽)을 Data Lineage에 기록
+        _emit_lineage(lineage, entity_key, ingest_ts, source_type, source_detail,
+                      "kafka", raw_detail, event_ts=ingest_ts)
+
+        # Data Quality 검사 — 표준화 '이전'의 raw 원본을 검증한다
+        # (규칙 subject 는 raw 토픽 기준, required 도 raw 컬럼명).
+        # → 규칙 위반 시 DLQ("quality_dlq_topic") 로 보내고 다음 메시지 처리
+        violations = quality_gate.violations(row)
+        if violations:
+            _send_dlq(kafka_producer, quality_dlq_topic, msg, "; ".join(violations), entity_key,
+                      kind="schema_violation")
+            _emit_lineage(lineage, entity_key, ingest_ts, "kafka", raw_detail,
+                          "dlq", quality_dlq_topic)
+            return  # 다음 메시지
+
+        # CDM Envelope를 → Kafka CDM 토픽으로 전송
+        # key=entity_key 필수 — 같은 엔티티의 이벤트를 항상 같은 파티션에 몰아
+        # 순서를 보장한다(hash(key) % partitions). 키가 없으면 라운드로빈으로
+        # 흩어져, 컨슈머(cdm_consumer_*)를 N replica 로 띄웠을 때 같은 row 의 UPDATE 가
+        # 역순 적용될 수 있다(CDC 도입 시 치명적). 파티션 수를 늘리면 해싱이 재배치되므로
+        # 파티션 수는 운영 중 변경하지 않는다 — scripts/kafka/kafka.conf 의 PARTITIONS 참조.
+        kafka_producer.produce_avro(
+            cdm_topic,
+            envelope,
+            key=entity_key
+        )
+
+    except Exception as exc:
+        _send_dlq(kafka_producer, cdm_dlq_topic, msg, str(exc), entity_key)
+        _emit_lineage(lineage, entity_key, ingest_ts, "kafka", raw_detail,
+                      "dlq", cdm_dlq_topic)
+        return
+
+    # produce 성공 후 기록 (raw.kafka → cdm.mapper)
+    _emit_lineage(lineage, entity_key, ingest_ts, "kafka", raw_detail,
+                  "kafka", f"kafka.{cdm_topic}")
 
 
 # =====================================
@@ -160,7 +265,7 @@ def run(raw_topic: str, group_id: str, domain: str):
     # [Data Quality Gate] → SR JSON Schema 규칙
     # 기동 시 1회 로드 → 규칙 변경 반영은 mapper restart. 미등록 subject = 기동 실패.
     # =====================================
-    quality = DataQualityGate(schema_registry_url, raw_topic)
+    quality_gate = DataQualityGate(schema_registry_url, raw_topic)
 
 
     # =====================================
@@ -187,7 +292,7 @@ def run(raw_topic: str, group_id: str, domain: str):
 
             # =====================================
             # message processing
-            # 모든 Raw 데이터를 → 공통 데이터 모델로 표준화
+            # 모든 Raw 데이터를 → 공통 데이터 모델로 표준화 (1건 처리 = _map_message)
             # =====================================
             for msg in msgs:
 
@@ -198,84 +303,8 @@ def run(raw_topic: str, group_id: str, domain: str):
                     log.error("consume 오류: %s", msg.error() if msg else "Message is None")
                     continue
 
-                envelope = None  # Canonicalization 성공 여부 확인용
-                try:
-                    row = json.loads(msg.value())
-
-                    # origin 헤더(어디서 왔는지 출처) → lineage 엣지의 source 표기용. / 없으면 None
-                    headers = dict(msg.headers() or [])
-                    raw_origin = headers.get("origin")
-                    origin = raw_origin.decode("utf-8") if raw_origin else None
-
-                    # raw 진입 시각 = raw 토픽 적재 시각(브로커 LogAppendTime).
-                    ingest_ts = datetime.fromtimestamp(
-                        msg.timestamp()[1] / 1000, _KST
-                    ).isoformat()
-
-                    # 표준화 (이름/타입/날짜/코드값 — config fields 선언) → 새 dict.
-                    # canonicalize 앞에 와야 한다: id_columns 가 CDM 표준 이름이라
-                    # entity_key 조립이 표준화 결과를 전제한다. row(원본)는 불변 —
-                    # 아래 DQ 게이트가 raw 원본을 계속 검증한다.
-                    # 실패는 데이터 내용 문제(파싱 불가·미등록 코드값)이므로 DQ DLQ 로
-                    # 보내되 reason_kind 로 스키마 위반과 구분한다. entity_key 는 아직
-                    # 없으므로 헤더는 빈 값(json 파싱 실패와 같은 취급 — lineage 도 생략).
-                    try:
-                        std = cdm_rules.standardize(msg.topic(), row)
-                    except TransformError as te:
-                        _send_dlq(kafka_producer, quality_dlq_topic, msg, str(te),
-                                  kind="transform_failed")
-                        continue
-
-                    # 표준화된 행 → CDM 봉투
-                    envelope = cdm_rules.canonicalize(
-                        msg.topic(),
-                        std,
-                        ingest_ts
-                    )
-
-                    key = envelope["entity_key"] # 4-Tier 키 확보
-                    raw_detail = f"kafka.{msg.topic()}" # raw 토픽
-                    src_type = origin.split(".")[0] if origin else "producing"
-                    src_detail = origin or "producing"
-
-                    # 모든 데이터의 시작점(Raw → Kafka Raw 토픽)을 Data Lineage에 기록
-                    _emit_lineage(lineage, key, ingest_ts, src_type, src_detail,
-                                  "kafka", raw_detail, event_ts=ingest_ts)
-
-                    # Data Quality 검사 — 표준화 '이전'의 raw 원본을 검증한다
-                    # (규칙 subject 는 raw 토픽 기준, required 도 raw 컬럼명).
-                    # → 규칙 위반 시 DLQ("quality_dlq_topic") 로 보내고 다음 메시지 처리
-                    violations = quality.violations(row)
-                    if violations:
-                        _send_dlq(kafka_producer, quality_dlq_topic, msg, "; ".join(violations), key,
-                                  kind="schema_violation")
-                        _emit_lineage(lineage, key, ingest_ts, "kafka", raw_detail,
-                                      "dlq", quality_dlq_topic)
-                        continue  # 다음 메시지
-
-                    # CDM Envelope를 → Kafka CDM 토픽으로 전송
-                    # key=entity_key 필수 — 같은 엔티티의 이벤트를 항상 같은 파티션에 몰아
-                    # 순서를 보장한다(hash(key) % partitions). 키가 없으면 라운드로빈으로
-                    # 흩어져, 컨슈머(cdm_consumer_*)를 N replica 로 띄웠을 때 같은 row 의 UPDATE 가
-                    # 역순 적용될 수 있다(CDC 도입 시 치명적). 파티션 수를 늘리면 해싱이 재배치되므로
-                    # 파티션 수는 운영 중 변경하지 않는다 — scripts/kafka/kafka.conf 의 PARTITIONS 참조.
-                    kafka_producer.produce_avro(
-                        cdm_topic,
-                        envelope,
-                        key=key
-                    )
-
-                except Exception as e:
-                    _send_dlq(kafka_producer, cdm_dlq_topic, msg, str(e),
-                              envelope["entity_key"] if envelope else None)
-
-                    if envelope is not None:
-                        _emit_lineage(lineage, envelope["entity_key"], ingest_ts,
-                                      "kafka", f"kafka.{msg.topic()}", "dlq", cdm_dlq_topic)
-                else:
-                    # produce 성공 후 기록 (raw.kafka → cdm.mapper)
-                    _emit_lineage(lineage, key, ingest_ts, "kafka", raw_detail,
-                                  "kafka", f"kafka.{cdm_topic}")
+                _map_message(msg, cdm_rules, quality_gate, kafka_producer, lineage,
+                             cdm_topic, cdm_dlq_topic, quality_dlq_topic)
 
             # =====================================
             # flush + commit (batch atomic)
