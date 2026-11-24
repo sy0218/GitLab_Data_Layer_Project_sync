@@ -27,38 +27,60 @@ from jsonschema import Draft202012Validator, FormatChecker
 log = logging.getLogger("cdm.data_quality")
 
 
+# =====================================
+# SR 에서 subject 의 최신 규칙 조회 → 미등록이면 기동 실패
+# =====================================
+def _fetch_latest_rule(schema_registry_url: str, subject: str):
+    sr_client = SchemaRegistryClient({"url": schema_registry_url})
+    try:
+        return sr_client.get_latest_version(subject)
+    except Exception as exc:
+        raise RuntimeError(
+            f"DQ 규칙 조회 실패 — subject={subject}. "
+            f"api 파드에서 python -m data_layer_api.register_data_quality_schemas 로 먼저 등록할 것: {exc}"
+        ) from exc
+
+
+# =====================================
+# fastjsonschema 컴파일 (스키마 → 파이썬 코드)
+#   컴파일 불가한 스키마는 None → jsonschema 단독 폴백 (그 토픽만 원래 속도로)
+#   use_default=False: 게이트는 검증 전용 → 행에 default 주입(mutate) 금지
+# =====================================
+def _compile_fast(schema: dict, subject: str):
+    try:
+        return fastjsonschema.compile(schema, use_default=False)
+    except Exception as exc:  # noqa: BLE001 — 폴백이 목적, 원인은 로그로만 남긴다
+        log.warning(
+            "fastjsonschema 컴파일 실패 subject=%s → jsonschema 단독: %s",
+            subject, exc,
+        )
+        return None
+
+
+# =====================================
+# jsonschema 위반 1건 → 'path: message' (루트 위반은 '$')
+# =====================================
+def _violation_message(err) -> str:
+    path = ".".join(map(str, err.path)) or "$"
+    return f"{path}: {err.message}"
+
+
 class DataQualityGate:
     """raw 토픽 1개 = 게이트 1개 (mapper 워커당 1 인스턴스, subject 1:1)."""
 
     def __init__(self, schema_registry_url: str, raw_topic: str) -> None:
         self._subject = f"{raw_topic}-value"
-        sr = SchemaRegistryClient({"url": schema_registry_url})
-        try:
-            latest = sr.get_latest_version(self._subject)
-        except Exception as exc:
-            raise RuntimeError(
-                f"DQ 규칙 조회 실패 — subject={self._subject}. "
-                f"api 파드에서 python -m data_layer_api.register_data_quality_schemas 로 먼저 등록할 것: {exc}"
-            ) from exc
-
+        latest = _fetch_latest_rule(schema_registry_url, self._subject)
         schema = json.loads(latest.schema.schema_str)
         Draft202012Validator.check_schema(schema)  # 규칙 자체가 불량이면 기동 실패
+
         # jsonschema — 위반 시 전건 상세 수집(DLQ reason) + format 검증 권위자
-        self._validator = Draft202012Validator(schema, format_checker=FormatChecker())
-        # fastjsonschema — 정상 행 핫패스(스키마→파이썬 코드 컴파일). 컴파일 불가한
-        #   스키마는 None 으로 두고 jsonschema 단독 폴백(그 토픽만 원래 속도로).
-        #   use_default=False: 게이트는 검증 전용 — 행에 default 주입(mutate) 금지.
-        try:
-            self._fast = fastjsonschema.compile(schema, use_default=False)
-        except Exception as exc:  # noqa: BLE001 — 폴백이 목적, 원인은 로그로만 남긴다
-            self._fast = None
-            log.warning(
-                "fastjsonschema 컴파일 실패 subject=%s → jsonschema 단독: %s",
-                self._subject, exc,
-            )
+        self._detail_validator = Draft202012Validator(schema, format_checker=FormatChecker())
+        # fastjsonschema — 정상 행 핫패스. 컴파일 불가면 None (jsonschema 단독)
+        self._fast_validate = _compile_fast(schema, self._subject)
         log.info(
             "DQ 규칙 로드 subject=%s v%s (fast=%s)",
-            self._subject, latest.version, self._fast is not None,
+            self._subject, latest.version, self._fast_validate is not None,
         )
 
     # =====================================
@@ -67,13 +89,10 @@ class DataQualityGate:
     # =====================================
     def violations(self, row: dict) -> list[str]:
         # 정상 행(대다수)은 fastjsonschema 핫패스로 즉시 통과 → 위반 없으면 [].
-        if self._fast is not None:
+        if self._fast_validate is not None:
             try:
-                self._fast(row)
+                self._fast_validate(row)
                 return []
             except fastjsonschema.JsonSchemaException:
                 pass  # 위반 → 아래 jsonschema 로 전건 상세 수집(DLQ reason)
-        return [
-            f"{'.'.join(map(str, err.path)) or '$'}: {err.message}"
-            for err in self._validator.iter_errors(row)
-        ]
+        return [_violation_message(err) for err in self._detail_validator.iter_errors(row)]
