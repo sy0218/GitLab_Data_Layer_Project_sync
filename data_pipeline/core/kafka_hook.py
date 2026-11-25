@@ -5,13 +5,12 @@ from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroSerializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 
+
 # =====================================================
-# 파이프라인 전 confluent 프로듀서 공통 설정
-#   (mapper / consumer / dlq_replay / lineage_consumer / core.lineage 가 이 훅을 공유한다)
-#   - partitioner: librdkafka 기본 consistent_random(CRC32) → Java/kafka-python 호환 murmur2
-#   - enable.idempotence: 재시도로 인한 파티션 내부 순서 역전 방지 (acks 는 all 로 강제됨)
-#   → 값이 갈리면 같은 키가 다른 파티션에 떨어져 엔티티 순서가 깨진다
-#     (tcp 수집기는 이 상수를 가져다 쓰고, Airflow publisher 는 같은 값을 따로 둔다)
+# [Producer 공통 설정]
+# - 모든 Producer에서 동일한 파티션 분배 및 전송 순서를 사용한다.
+# - murmur2_random: 메시지 Key를 기준으로 파티션을 일관되게 분배한다.
+# - enable.idempotence: 재시도 시 중복 및 메시지 순서 문제를 방지한다.
 # =====================================================
 _PRODUCER_BASE_CONF = {
     "partitioner": "murmur2_random",
@@ -20,22 +19,21 @@ _PRODUCER_BASE_CONF = {
 
 
 # =====================================================
-# [준비 신호]
-#   - readinessProbe가 파일 존재 여부로 애플리케이션 준비 상태 확인
-#   - 컨슈머: 파티션 할당 완료 시
-#   - TCP 수집기: DB 재조회 성공 시
+# [준비 상태 관리]
+# - readinessProbe가 파일 존재 여부로 애플리케이션 준비 상태를 확인한다.
+# - 컨슈머: Kafka 파티션 할당 완료 시
+# - TCP 수집기: DB 조회 성공 시
 # =====================================================
 READY_FILE = Path("/tmp/ready")
 
 
 def mark_ready() -> None:
+    # 준비 완료 상태를 파일로 표시한다.
     READY_FILE.touch()
 
 
 class KafkaProducerHook:
-    """Kafka 프로듀서 공유 래퍼
-    (mapper: Avro / consumer: raw bytes forward).
-    """
+    """Kafka Producer 공통 래퍼 (일반 메시지 및 Avro 전송)."""
 
     def __init__(self, brokers: str):
         self.brokers = brokers
@@ -43,7 +41,8 @@ class KafkaProducerHook:
         self._avro_serializer: AvroSerializer | None = None
 
     # =====================================================
-    # 일반 Producer (raw bytes → consumer DLQ forward / JSON)
+    # [일반 Producer]
+    # - JSON 또는 원본 bytes 메시지를 Kafka로 전송한다.
     # =====================================================
     def producer_connect(self):
         self.producer = Producer({
@@ -51,8 +50,9 @@ class KafkaProducerHook:
         })
 
     # =====================================================
-    # Avro Producer (Schema Registry, fastavro 기반)
-    #   → 일반 Producer 에 Avro 직렬화기만 더한다
+    # [Avro Producer]
+    # - Schema Registry에서 사용할 Avro 직렬화기를 초기화한다.
+    # - 일반 Producer 설정도 함께 초기화한다.
     # =====================================================
     def avro_producer_connect(self, schema_registry_url: str, schema_str: str):
         sr_client = SchemaRegistryClient({"url": schema_registry_url})
@@ -60,7 +60,8 @@ class KafkaProducerHook:
         self.producer_connect()
 
     # =====================================================
-    # Avro produce (value = dict → SR 와이어포맷 직렬화 → Raw produce)
+    # [Avro 메시지 전송]
+    # - Python dict를 Avro 형식으로 직렬화한 후 Kafka로 전송한다.
     # =====================================================
     def produce_avro(self, topic: str, value: dict, key: str | bytes | None = None,
                      headers=None):
@@ -73,7 +74,8 @@ class KafkaProducerHook:
         self.produce(topic, payload, key=key, headers=headers)
 
     # =====================================================
-    # Raw produce (value = bytes/str → 원본 forward / JSON DLQ)
+    # [일반 메시지 전송]
+    # - bytes 또는 str 데이터를 Kafka로 전송한다.
     # =====================================================
     def produce(self, topic: str, value, key: str | bytes | None = None, headers=None):
         if self.producer is None:
@@ -84,7 +86,8 @@ class KafkaProducerHook:
         )
 
     # =====================================================
-    # Flush (shutdown 핵심)
+    # [전송 완료 대기]
+    # - Producer 내부에 대기 중인 메시지의 전송을 완료한다.
     # =====================================================
     def flush(self, timeout: float = 60.0):
         if self.producer is not None:
@@ -92,8 +95,7 @@ class KafkaProducerHook:
 
 
 class KafkaConsumerHook:
-    """Kafka 컨슈머 공유 래퍼 (mapper/consumer 공용).
-    earliest + 수동 커밋 default."""
+    """Kafka Consumer 공통 래퍼 (수동 커밋 및 배치 소비)."""
 
     def __init__(self, brokers: str, group_id: str,
                  auto_offset_reset: str = "earliest", enable_auto_commit: bool = False):
@@ -106,15 +108,18 @@ class KafkaConsumerHook:
         self.consumer: Consumer | None = None
 
     # =====================================================
-    # 구독 시작 (설정은 생성자 인자로만 → 프로듀서/컨슈머 정책을 한 곳에 고정)
+    # [토픽 구독]
+    # - Consumer를 생성하고 지정한 토픽을 구독한다.
+    # - 파티션 할당 완료 시 준비 상태를 표시한다.
     # =====================================================
     def subscribe(self, topics: list[str]):
         self.consumer = Consumer(self.conf)
-        # 파티션 배정 = 그룹 합류 → 준비 신호 (리밸런스마다 다시 불려도 같은 파일)
         self.consumer.subscribe(topics, on_assign=lambda *_: mark_ready())
 
     # =====================================================
-    # 벌크 소비 (raw bytes → 역직렬화는 호출측 책임)
+    # [메시지 배치 수신]
+    # - 지정한 개수만큼 메시지를 가져온다.
+    # - 역직렬화는 호출하는 쪽에서 처리한다.
     # =====================================================
     def consume(self, num_messages: int, timeout: float):
         if self.consumer is None:
@@ -122,14 +127,16 @@ class KafkaConsumerHook:
         return self.consumer.consume(num_messages=num_messages, timeout=timeout)
 
     # =====================================================
-    # 오프셋 커밋 (batch atomic)
+    # [오프셋 커밋]
+    # - 처리 완료한 메시지의 소비 위치를 Kafka에 저장한다.
     # =====================================================
     def commit(self):
         if self.consumer is not None:
             self.consumer.commit()
 
     # =====================================================
-    # 종료 (shutdown 핵심)
+    # [Consumer 종료]
+    # - Consumer 연결을 종료하고 리소스를 해제한다.
     # =====================================================
     def close(self):
         if self.consumer is not None:
