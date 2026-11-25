@@ -27,23 +27,24 @@ _KST = timezone(timedelta(hours=9))
 # =====================================
 # [DLQ 공용 헬퍼 → DQ 위반 / 표준화 실패 / 일반 처리 실패 공통]
 # 재투입(dlq_replay)을 위해 value 는 원본 바이트 그대로 두고, 실패 정보는 헤더로만 싣는다.
-# kind = 실패 분류(reason_kind 헤더). 재투입 정책을 종류별로 다르게 걸기 위한 구분이다:
-#   schema_violation  → DQ 규칙 위반 (원천 데이터/규칙 수정 후 재투입)
-#   transform_failed  → 표준화 실패 — 날짜 파싱 불가·코드사전 미등록 값 (사전 보강 후 재투입)
+# kind = 실패 분류(reason_kind 헤더). → 재투입 정책을 종류별로 다르게 걸기 위한 구분입니다.
+#   schema_violation  → DQ 규칙 위반 (원천 데이터 / 규칙 수정 후 재투입)
+#   transform_failed  → 표준화 실패 → 날짜 파싱 불가 / 코드사전 미등록 값 (사전 보강 후 재투입)
 #   error             → 그 외 처리 예외
 # =====================================
-def _send_dlq(kafka_producer, dlq_topic, msg, reason: str, entity_key: str | None = None,
-              kind: str = "error"):
+def _send_dlq(
+    kafka_producer, 
+    dlq_topic, 
+    msg, 
+    reason: str, 
+    entity_key: str | None = None,
+    kind: str = "error"
+):
     try:
         kafka_producer.produce(
             dlq_topic,
             value=msg.value(),  # 원본 바이트 그대로
-            # ⚠ '원본 raw 메시지의 키' 를 승계한다. entity_key(4-Tier) 를 쓰면 안 된다 —
-            #    이 DLQ(dlq.raw / dlq-cdm-topic)의 value 는 raw JSON 이라 재투입 목적지가
-            #    raw.* 토픽이고, 그 토픽의 키 공간은 Airflow publisher 가 정하는 업무키다.
-            #    두 키 체계를 섞으면 같은 레코드가 라이브와 재투입에서 다른 파티션으로 갈린다.
-            #    entity_key 는 지금처럼 관측용 헤더로만 싣는다.
-            key=msg.key(),
+            key=msg.key(), # DLQ 전송 시 원본 메시지의 Key를 그대로 유지한다.
             headers=[
                 ("origin_topic", msg.topic().encode("utf-8")),
                 ("entity_key", (entity_key or "").encode("utf-8")),
@@ -57,8 +58,9 @@ def _send_dlq(kafka_producer, dlq_topic, msg, reason: str, entity_key: str | Non
 
 
 # =====================================
-# [토픽 매핑 검증 헬퍼] 기동 시 1회
-# → 소비할 raw_topic 이 config/<domain>.yaml 에 미등록이면 즉시 종료
+# [토픽 매핑 검증 헬퍼]
+#   - 기동 시 1회
+#   → 소비할 raw_topic 이 config/<domain>.yaml 에 미등록이면 즉시 종료
 # =====================================
 def _validate_topic_mapping(cdm_rules, raw_topic: str) -> None:
     try:
@@ -68,10 +70,11 @@ def _validate_topic_mapping(cdm_rules, raw_topic: str) -> None:
 
 
 # =====================================
-# [lineage emit 헬퍼] emit 실패 = STOP
-# → lineage 도 본 데이터급 at-least-once 대상. emit 실패 시 멈춰야 commit 이 안 되고,
-#   재기동 시 배치 통째 재처리된다(멱등이라 안전). SystemExit 은 BaseException 계열이라
-#   메시지 루프의 except Exception 에 안 잡히고 그대로 프로세스를 종료시킨다.
+# [lineage emit 헬퍼] 이력 기록 실패 시 프로세스 종료
+# - Lineage 기록도 데이터 처리만큼 중요하므로 실패 시 처리를 중단한다.
+# - Kafka commit을 막아 재기동 시 배치를 다시 처리한다.
+# - 멱등 처리가 가능하므로 재처리해도 안전하다.
+# - SystemExit은 except Exception에 잡히지 않아 프로세스를 종료한다.
 # =====================================
 def _emit_lineage(lineage, *args, **kwargs) -> None:
     try:
@@ -82,8 +85,9 @@ def _emit_lineage(lineage, *args, **kwargs) -> None:
 
 
 # =====================================
-# [lineage 출처] origin 헤더(어디서 왔는지 출처) → (source_type, source_detail)
-#   예) origin=airflow.sftp → ("airflow", "airflow.sftp") / 헤더 없으면 ("producing", "producing")
+# [lineage 출처] origin 헤더를 기준으로 데이터 출처를 구분한다.
+# - origin 헤더가 있으면 source_type과 source_detail로 분리한다.
+# - 헤더가 없으면 기본값 ("producing", "producing")을 사용한다. → 추후 변경 고민..
 # =====================================
 def _lineage_source(msg) -> tuple[str, str]:
     raw_origin = dict(msg.headers() or []).get("origin")
@@ -94,7 +98,8 @@ def _lineage_source(msg) -> tuple[str, str]:
 
 
 # =====================================
-# [raw 진입 시각] raw 토픽 적재 시각(브로커 LogAppendTime) → KST ISO 문자열
+# [raw 진입 시각]
+#   - Kafka 메시지 적재 시각을 KST(한국 시간) ISO 형식으로 변환한다.
 # =====================================
 def _ingest_ts(msg) -> str:
     _, timestamp_ms = msg.timestamp()
@@ -102,67 +107,70 @@ def _ingest_ts(msg) -> str:
 
 
 # =====================================
-# [메시지 1건 처리] raw JSON → 표준화 → CDM 봉투 → DQ 게이트 → cdm-topic
-#   - 실패는 DLQ 로 보내고 다음 메시지로 넘어간다 (배치는 계속)
-#   - DLQ / lineage 전송 실패만 멈춘다 (헬퍼가 SystemExit → commit 전이라 배치 재처리)
+# [메시지 1건 처리] Raw JSON → 표준화 → CDM 변환 → DQ 검사 → CDM 토픽 전송
+# - 일반 처리 실패는 DLQ로 격리하고 다음 메시지를 처리한다.
+# - DLQ 또는 Lineage 전송 실패 시 프로세스를 종료하고 배치를 재처리한다.
 # =====================================
-def _map_message(msg, cdm_rules, quality_gate, kafka_producer, lineage,
-                 cdm_topic: str, cdm_dlq_topic: str, quality_dlq_topic: str) -> None:
+def _map_message(
+    msg, 
+    cdm_rules, 
+    quality_gate, 
+    kafka_producer, 
+    lineage,
+    cdm_topic: str, 
+    cdm_dlq_topic: str, 
+    quality_dlq_topic: str
+) -> None:
     # -------------------------------------
-    # 1) 봉투 만들기
-    #    → 여기서 실패하면 entity_key 가 아직 없다: DLQ 헤더는 빈 값, lineage 도 생략
+    # 1) 데이터 표준화 및 CDM 봉투 생성
+    # - 원본 JSON을 파싱하고 출처와 적재 시각을 조회한다.
+    # - 표준화 후 CDM 봉투를 생성한다.
+    # - 실패 시 유형별 DLQ로 전송하고 처리를 종료한다.
     # -------------------------------------
     try:
         row = json.loads(msg.value())
         source_type, source_detail = _lineage_source(msg)
         ingest_ts = _ingest_ts(msg)
 
-        # 표준화 (이름/타입/날짜/코드값 — config fields 선언) → 새 dict.
-        # canonicalize 앞에 와야 한다: id_columns 가 CDM 표준 이름이라
-        # entity_key 조립이 표준화 결과를 전제한다. row(원본)는 불변 —
-        # 아래 DQ 게이트가 raw 원본을 계속 검증한다.
+        # 원본 데이터는 유지하고 필드명, 타입, 날짜, 코드값을 표준화한다.
         std_row = cdm_rules.standardize(msg.topic(), row)
 
-        # 표준화된 행 → CDM 봉투
+        # 표준화된 데이터를 CDM 봉투로 변환한다.
         envelope = cdm_rules.canonicalize(msg.topic(), std_row, ingest_ts)
 
     except TransformError as exc:
-        # 표준화 실패는 데이터 내용 문제(파싱 불가·미등록 코드값)이므로 DQ DLQ 로
-        # 보내되 reason_kind 로 스키마 위반과 구분한다.
+        # 표준화 실패 → DQ DLQ로 전송한다.
         _send_dlq(kafka_producer, quality_dlq_topic, msg, str(exc), kind="transform_failed")
         return
     except Exception as exc:
+        # 그 외 처리 실패 → CDM DLQ로 전송한다.
         _send_dlq(kafka_producer, cdm_dlq_topic, msg, str(exc))
         return
 
     # -------------------------------------
-    # 2) 봉투 이후
-    #    → entity_key(4-Tier 키)가 생겼으니 시작점 + 결과(cdm-topic 또는 DLQ)를 lineage 로 남긴다
+    # 2) CDM 봉투 생성 이후 처리
+    # - entity_key를 기준으로 데이터 처리 이력을 기록한다.
+    # - DQ 검사 통과 시 CDM 토픽으로 전송한다.
     # -------------------------------------
     entity_key = envelope["entity_key"]
-    raw_detail = f"kafka.{msg.topic()}"  # raw 토픽
+    raw_detail = f"kafka.{msg.topic()}"  # 원본 Raw 토픽
+
     try:
-        # 모든 데이터의 시작점(Raw → Kafka Raw 토픽)을 Data Lineage에 기록
+        # 데이터의 최초 유입 경로를 Lineage에 기록한다.
         _emit_lineage(lineage, entity_key, ingest_ts, source_type, source_detail,
                       "kafka", raw_detail, event_ts=ingest_ts)
 
-        # Data Quality 검사 — 표준화 '이전'의 raw 원본을 검증한다
-        # (규칙 subject 는 raw 토픽 기준, required 도 raw 컬럼명).
-        # → 규칙 위반 시 DLQ("quality_dlq_topic") 로 보내고 다음 메시지 처리
+        # 표준화 이전의 원본 데이터로 DQ 검사를 수행한다.
         violations = quality_gate.violations(row)
         if violations:
+            # DQ 위반 → DQ DLQ로 격리하고 실패 이력을 기록한다.
             _send_dlq(kafka_producer, quality_dlq_topic, msg, "; ".join(violations), entity_key,
                       kind="schema_violation")
             _emit_lineage(lineage, entity_key, ingest_ts, "kafka", raw_detail,
                           "dlq", quality_dlq_topic)
-            return  # 다음 메시지
+            return
 
-        # CDM Envelope를 → Kafka CDM 토픽으로 전송
-        # key=entity_key 필수 — 같은 엔티티의 이벤트를 항상 같은 파티션에 몰아
-        # 순서를 보장한다(hash(key) % partitions). 키가 없으면 라운드로빈으로
-        # 흩어져, 컨슈머(cdm_consumer_*)를 N replica 로 띄웠을 때 같은 row 의 UPDATE 가
-        # 역순 적용될 수 있다(CDC 도입 시 치명적). 파티션 수를 늘리면 해싱이 재배치되므로
-        # 파티션 수는 운영 중 변경하지 않는다 — scripts/kafka/kafka.conf 의 PARTITIONS 참조.
+        # 같은 엔티티의 메시지가 동일한 파티션으로 전달되도록 entity_key를 사용한다.
         kafka_producer.produce_avro(
             cdm_topic,
             envelope,
@@ -170,12 +178,13 @@ def _map_message(msg, cdm_rules, quality_gate, kafka_producer, lineage,
         )
 
     except Exception as exc:
+        # CDM 처리 실패 → CDM DLQ로 격리하고 실패 이력을 기록한다.
         _send_dlq(kafka_producer, cdm_dlq_topic, msg, str(exc), entity_key)
         _emit_lineage(lineage, entity_key, ingest_ts, "kafka", raw_detail,
                       "dlq", cdm_dlq_topic)
         return
 
-    # produce 성공 후 기록 (raw.kafka → cdm.mapper)
+    # CDM 토픽 전송 성공 이력을 Lineage에 기록한다.
     _emit_lineage(lineage, entity_key, ingest_ts, "kafka", raw_detail,
                   "kafka", f"kafka.{cdm_topic}")
 
@@ -210,7 +219,7 @@ def run(raw_topic: str, group_id: str, domain: str):
     # 카프카 부트스트랩
     kafka_bootstrap = _env("KAFKA_BOOTSTRAP")
 
-    # avro 스키마 관련 (봉투 스키마는 MinIO 설정 버킷 — cdm.core.objstore)
+    # avro 스키마 관련 (봉투 스키마는 오브젝트 스토리지 설정 버킷 → cdm.core.objstore)
     schema_registry_url = _env("SCHEMA_REGISTRY_URL")
 
     # kafka 토픽 관련
@@ -240,8 +249,11 @@ def run(raw_topic: str, group_id: str, domain: str):
     # Kafka Consumer Hook (kafka raw.* 토픽 구독)
     # =====================================
     kafka_consumer = KafkaConsumerHook(
-        kafka_bootstrap, group_id,
-        auto_offset_reset="earliest", enable_auto_commit=False)
+        kafka_bootstrap, 
+        group_id,
+        auto_offset_reset="earliest", 
+        enable_auto_commit=False
+    )
     kafka_consumer.subscribe([raw_topic])
 
 
@@ -303,8 +315,12 @@ def run(raw_topic: str, group_id: str, domain: str):
                     log.error("consume 오류: %s", msg.error() if msg else "Message is None")
                     continue
 
-                _map_message(msg, cdm_rules, quality_gate, kafka_producer, lineage,
-                             cdm_topic, cdm_dlq_topic, quality_dlq_topic)
+                _map_message(
+                    msg, cdm_rules, 
+                    quality_gate, kafka_producer, 
+                    lineage, cdm_topic, 
+                    cdm_dlq_topic, quality_dlq_topic
+                )
 
             # =====================================
             # flush + commit (batch atomic)
