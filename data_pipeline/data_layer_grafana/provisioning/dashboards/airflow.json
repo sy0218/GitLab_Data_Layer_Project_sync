@@ -1482,7 +1482,7 @@
     {
       "id": 25,
       "type": "row",
-      "title": "🧮 태스크별 리소스 → 태스크 1개 = 워커 파드 1개, 1분보다 짧은 태스크는 안 보인다",
+      "title": "🧮 태스크별 리소스 → 태스크가 직접 보낸 값(OTLP), 실행 중 5초마다 + 끝날 때 한 번",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -1496,7 +1496,7 @@
       "id": 26,
       "type": "timeseries",
       "title": "태스크 메모리",
-      "description": "워커 파드(컨테이너 base)의 메모리(working set)를 DAG / 태스크 이름으로 묶은 값. 이름표(dag_id / task_id)는 파드의 pause 컨테이너에만 실려 파드 이름으로 붙인다. 워커에 limit 이 없어 이 값으로 requests / limits 를 정한다.",
+      "description": "태스크 프로세스가 직접 보낸 지금 메모리(RSS, utils/task_metrics.py → OTLP push). 실행 중 5초마다 + 끝날 때 한 번이라 몇 초짜리 태스크도 점으로 보이고, OOM 같은 강제 종료는 죽기 직전 5초 안까지 남는다. 끝난 뒤 가로줄이 남지 않게 max_over_time(…[$__interval]) 로 실제 점만 그린다. 워커에 limit 이 없어 이 값으로 requests / limits 를 정한다.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1513,8 +1513,8 @@
             "drawStyle": "line",
             "lineWidth": 1,
             "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
+            "showPoints": "always",
+            "spanNulls": false
           },
           "color": {
             "mode": "palette-classic"
@@ -1546,9 +1546,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max by (container_label_dag_id, container_label_task_id) (container_memory_working_set_bytes{job=\"alloy-cadvisor\", container_label_io_kubernetes_container_name=\"base\"} * on (container_label_io_kubernetes_pod_name) group_left (container_label_dag_id, container_label_task_id) (max by (container_label_io_kubernetes_pod_name, container_label_dag_id, container_label_task_id) (container_start_time_seconds{job=\"alloy-cadvisor\", container_label_dag_id!=\"\"}) * 0 + 1))",
+          "expr": "max by (dag_id, task_id) (max_over_time(airflow_task_memory_rss_bytes[$__interval]))",
           "refId": "A",
-          "legendFormat": "{{container_label_dag_id}} / {{container_label_task_id}}",
+          "legendFormat": "{{dag_id}} / {{task_id}}",
           "range": true,
           "instant": false
         }
@@ -1558,7 +1558,7 @@
       "id": 27,
       "type": "timeseries",
       "title": "태스크 CPU (코어)",
-      "description": "워커 파드(컨테이너 base)의 CPU 사용량(5분 평균)을 DAG / 태스크 이름으로 묶은 값. 수집이 60초 간격이라 2분은 넘게 도는 태스크부터 값이 나온다.",
+      "description": "태스크 프로세스가 직접 보낸 CPU 사용(직전 보고 이후의 평균 코어, 실행 중 5초마다 + 끝날 때 한 번). 순간 최고점은 이 평균에 깎인다. 실행마다 CPU 시간 / 평균 코어는 아래 표.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1575,8 +1575,8 @@
             "drawStyle": "line",
             "lineWidth": 1,
             "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true
+            "showPoints": "always",
+            "spanNulls": false
           },
           "color": {
             "mode": "palette-classic"
@@ -1608,9 +1608,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max by (container_label_dag_id, container_label_task_id) (rate(container_cpu_usage_seconds_total{job=\"alloy-cadvisor\", container_label_io_kubernetes_container_name=\"base\"}[5m]) * on (container_label_io_kubernetes_pod_name) group_left (container_label_dag_id, container_label_task_id) (max by (container_label_io_kubernetes_pod_name, container_label_dag_id, container_label_task_id) (container_start_time_seconds{job=\"alloy-cadvisor\", container_label_dag_id!=\"\"}) * 0 + 1))",
+          "expr": "max by (dag_id, task_id) (max_over_time(airflow_task_cpu_cores[$__interval]))",
           "refId": "A",
-          "legendFormat": "{{container_label_dag_id}} / {{container_label_task_id}}",
+          "legendFormat": "{{dag_id}} / {{task_id}}",
           "range": true,
           "instant": false
         }
@@ -1680,6 +1680,214 @@
       ]
     },
     {
+      "id": 34,
+      "type": "table",
+      "title": "태스크 실행마다 리소스 (최대 / 평균)",
+      "description": "실행(run_id)과 맵 인덱스마다 태스크 프로세스의 최대 메모리(커널 기록) / 평균 메모리(5초 샘플 평균) / CPU 시간(누적) / 평균 코어 / 최대 코어(5초 평균 기준). 정상 종료는 끝날 때 보낸 정확한 값이고, OOM 같은 강제 종료는 마지막 보고까지다. 대시보드 시간 범위 안의 실행만 나온다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 51
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "최대 메모리"
+              },
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "평균 메모리"
+              },
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "CPU 시간"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "평균 코어"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #E"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "최대 코어"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "desc": true,
+            "displayName": "최대 메모리"
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "dag_id": 0,
+              "task_id": 1,
+              "map_index": 2,
+              "run_id": 3,
+              "Value #A": 4,
+              "Value #B": 5,
+              "Value #C": 6,
+              "Value #D": 7,
+              "Value #E": 8
+            },
+            "renameByName": {
+              "dag_id": "DAG",
+              "task_id": "태스크",
+              "map_index": "맵 인덱스",
+              "run_id": "실행"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "max by (dag_id, task_id, map_index, run_id) (max_over_time(airflow_task_memory_peak_bytes[$__range]))",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "max by (dag_id, task_id, map_index, run_id) (avg_over_time(airflow_task_memory_rss_bytes[$__range]))",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "max by (dag_id, task_id, map_index, run_id) (max_over_time(airflow_task_cpu_time_seconds_total[$__range]))",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "max by (dag_id, task_id, map_index, run_id) (avg_over_time(airflow_task_cpu_cores[$__range]))",
+          "refId": "D",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "max by (dag_id, task_id, map_index, run_id) (max_over_time(airflow_task_cpu_cores[$__range]))",
+          "refId": "E",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ]
+    },
+    {
       "id": 29,
       "type": "row",
       "title": "🔁 앱 상태 / 📦 리소스 → Argo CD 가 보는 Healthy, Airflow 코어 / rsync / statsd-exporter",
@@ -1687,7 +1895,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 51
+        "y": 59
       },
       "collapsed": false,
       "panels": []
@@ -1705,7 +1913,7 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 52
+        "y": 60
       },
       "fieldConfig": {
         "defaults": {
@@ -1801,7 +2009,7 @@
         "h": 7,
         "w": 8,
         "x": 0,
-        "y": 57
+        "y": 65
       },
       "fieldConfig": {
         "defaults": {
@@ -1863,7 +2071,7 @@
         "h": 7,
         "w": 8,
         "x": 8,
-        "y": 57
+        "y": 65
       },
       "fieldConfig": {
         "defaults": {
@@ -1925,7 +2133,7 @@
         "h": 7,
         "w": 8,
         "x": 16,
-        "y": 57
+        "y": 65
       },
       "fieldConfig": {
         "defaults": {
