@@ -1,12 +1,13 @@
 # 302-monitoring
 
 모니터링 3종 — 수집(Alloy) → 저장·질의(Prometheus) → 화면(Grafana). 여기에 Airflow 가 보내는 StatsD 를 받는 statsd-exporter 하나.
+Airflow 태스크가 보내는 리소스(OTLP push)는 Prometheus 가 직접 받는다(`--web.enable-otlp-receiver`, 2026-12-02).
 **Argo CD 앱 `monitoring`** — develop merge 후 GitLab CD 가 배포한다(`helm install/upgrade` 를 쓰지 않는다). 처음부터 Argo 로 설치해(2026-10-27) helm 릴리스 기록이 없다.
 
 | 구성 | 오브젝트 (sync-wave) | 역할 |
 |---|---|---|
 | Alloy | DaemonSet `alloy` (2) | 노드마다 1개(hostNetwork :12345, privileged), 서버(node)·컨테이너(cadvisor) 메트릭 노출. 설정 `alloy-config` |
-| Prometheus | PVC `prometheus-data` (0) · Deployment `prometheus` + Service + Ingress (1) | 스크랩·저장·질의. `nodeNames` s1, UI `http://data-layer-prometheus`(무인증). 설정 `prometheus-config` |
+| Prometheus | PVC `prometheus-data` (0) · Deployment `prometheus` + Service + Ingress (1) | 스크랩·저장·질의 + OTLP 수신(`/api/v1/otlp/v1/metrics` — Airflow 태스크 리소스). `nodeNames` s1, UI `http://data-layer-prometheus`(무인증). 설정 `prometheus-config` |
 | Grafana | PVC `grafana-data` (0) · Deployment `grafana` + Service + Ingress (2) | 대시보드 + 알림(→ Discord, 아래 '알림'). `nodeNames` s2, `http://data-layer-grafana`. 데이터소스 `grafana-datasource` |
 | statsd-exporter | Deployment `statsd-exporter` + Service (2) | Airflow 가 UDP 로 보내는 StatsD 를 받아 Prometheus 형식으로 노출(:9102). 받는 주소 = `global.statsd`(UDP 9125). 공식 `prom/statsd-exporter` 미러, 설정은 실행 인자뿐 |
 
@@ -378,8 +379,10 @@ ap 의 Alloy 만 `inotify_init: too many open files` 로 CrashLoopBackOff 였다
 - 스크랩 잡 10개(alloy-node · alloy-cadvisor · kafka-exporter · kafka-jmx · postgres · cnpg-operator · metallb · postgres-svc · statsd-exporter · argocd) 전부 kubernetes_sd 다.
   statsd-exporter 잡은 kafka-exporter 와 같은 모양(`role: endpoints`, Service `statsd-exporter` 의 `metrics` 포트만 — 같은 Service 의 UDP `statsd` 포트는 제외).
   argocd 잡은 `argocd` 네임스페이스의 application-controller 파드 `metrics` 포트(8082 — metrics Service 가 없다)를 긁고 `metric_relabel` 로 `argocd_app_info` 하나만 남긴다(나머지 약 700줄은 버림).
-  Alloy cAdvisor 는 `allowlisted_container_labels` 에 `dag_id`·`task_id` 를 더했다 — KubernetesExecutor 워커 파드 라벨인데 containerd 가 파드 라벨을 pause 컨테이너에만 실어서,
-  태스크 컨테이너(`base`)의 값은 대시보드에서 파드 이름(`container_label_io_kubernetes_pod_name`)으로 이어 붙인다(시계열 수는 안 늘어난다 — 이미 있는 pause 시계열에 라벨만).
+  Airflow 태스크 리소스는 스크랩이 아니라 push 다 — 태스크 프로세스(`data_layer_airflow/utils/task_metrics.py`)가 실행 중 `AIRFLOW_TASK_METRICS_INTERVAL`(5초)마다 + 끝날 때
+  Prometheus 의 OTLP 수신(`--web.enable-otlp-receiver`, `/api/v1/otlp/v1/metrics` — 주소 = 300 `AIRFLOW_TASK_METRICS_ENDPOINT`)으로 보낸다(`job="airflow-task"`).
+  OTLP 로 받은 값엔 staleness 표식이 없어 마지막 값이 lookback 5분 동안 이어진다 → 패널은 `max_over_time(…[$__interval])` 로 실제 점만 그린다.
+  2026-11-16 의 Alloy `allowlisted_container_labels` `dag_id`·`task_id`(pause 컨테이너 라벨을 파드 이름으로 잇기)는 60초 수집이라 몇 초짜리 워커 파드를 못 봐서 2026-12-02 에 걷어 냈다.
   postgres-svc 잡은 `role: endpointslice` 로 303 의 `-rw`·`-external` Service 의 Ready 엔드포인트만 골라 그 파드의 9187 을 긁고 샘플은 전부 버린다
   → `up{service, pod}` 만 남아 'Service 가 지금 이 파드로 보낸다' 가 된다(알림 P6 · 대시보드 'Service → 파드'). EndpointSlice 는 Service 쪽에서 갱신돼 파드 라벨 지연이 없다.
   kafka-jmx 잡은 파드 라벨 `app=kafka` + 포트 이름 `metrics` 로 301-kafka 브로커 파드(:9404)를 발견한다 — static 타깃도, 복사본 값도 없다(instance = 파드 이름 kafka-N).
@@ -415,6 +418,15 @@ done
 ```bash
 kubectl -n data-layer exec deploy/airflow-scheduler -- python -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"statsd_smoke_test,dag_id=smoke:1|c", ("statsd-exporter.data-layer.svc.cluster.local", 9125))'
 kubectl -n data-layer exec deploy/statsd-exporter -- wget -qO- localhost:9102/metrics | grep smoke   # statsd_smoke_test{dag_id="smoke"} 1 (exporter 재시작 전까지 남는다, 무해)
+```
+
+2026-12-02 OTLP 수신을 켰다 — push 라 수집 대상(잡) 수는 21개 그대로다. 받는 쪽과 태스크가 보낸 지표:
+
+```bash
+curl -s http://data-layer-prometheus/api/v1/status/flags | grep -o '"web.enable-otlp-receiver":"[a-z]*"'   # "true"
+# 태스크가 한 번 돈 뒤 → airflow_task_memory_rss_bytes · _memory_peak_bytes · _cpu_time_seconds_total · _cpu_cores + target_info
+# (count_over_time 은 이름을 떼어 라벨셋이 겹쳐 에러 → last_over_time)
+curl -s http://data-layer-prometheus/api/v1/query --data-urlencode 'query=count by (__name__) (last_over_time({job="airflow-task"}[1h]))'
 ```
 
 ## 주의
