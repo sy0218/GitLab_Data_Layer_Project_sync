@@ -314,6 +314,11 @@ global:
     # [Airflow]
     AIRFLOW_UID: "50000"
 
+    # 태스크 리소스 push 주기(초) / 받는 주소
+    # [사용] → data_layer_airflow/utils/task_metrics.py
+    AIRFLOW_TASK_METRICS_INTERVAL: "5"
+    AIRFLOW_TASK_METRICS_ENDPOINT: "http://prometheus.data-layer.svc.cluster.local:9090/api/v1/otlp/v1/metrics"
+
 
   # ---------------------------------------------------
   # Shared Secrets
