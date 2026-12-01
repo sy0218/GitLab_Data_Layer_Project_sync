@@ -4,8 +4,8 @@
 > DAG 코드를 각 노드에 맞추는 `rsync` 동기화를 관측하여 ↷  
 > "배치가 제때 도는지와 장애 원인을 파악" 합니다.**
 
-- 기준: `Airflow` `3.1.5` (`KubernetesExecutor`, `cncf-kubernetes` 프로바이더 `10.11.0`) / `statsd_exporter` `v0.31.0` / `Argo CD` `v3.5.4` / 소스 + `dev` 클러스터 실측
-- 검증일: `2026-11-17`
+- 기준: `Airflow` `3.1.5` (`KubernetesExecutor`, `cncf-kubernetes` 프로바이더 `10.11.0`) / `statsd_exporter` `v0.31.0` / `Argo CD` `v3.5.4` / `Prometheus` `3.5.0` (OTLP 수신) / `OpenTelemetry` SDK `1.27` / 소스 + `dev` 클러스터 실측
+- 검증일: `2026-11-17` (태스크 리소스 push `2026-12-02`)
 
 ---
 
@@ -44,10 +44,10 @@ scheduler ── 실행할 태스크 ──▶ 워커 파드 (태스크 1개 = �
 ```text
 Airflow (scheduler / dag-processor / 워커) ─UDP─▶ statsd-exporter ─┐  :9102   스케줄러 / 파싱 / 실행 결과 / 실행 시간
 Argo CD 컨트롤러 ──────────────────────────────────────────────────┤  :8082   앱 상태 (airflow / airflow-rsync 가 Healthy 인가)
-Alloy (cAdvisor) ──────────────────────────────────────────────────┘  :12345  `Airflow` 컴포넌트 파드 / 워커 파드(태스크) 리소스
+Alloy (cAdvisor) ──────────────────────────────────────────────────┘  :12345  `Airflow` 코어 파드 리소스
         │
         ▼
-   Prometheus
+   Prometheus ◀── OTLP push ── 워커 파드(태스크 프로세스)   :9090   태스크 리소스 (실행 중 5초마다 + 끝날 때)
    60초마다 수집 / 시계열 저장
         │
         ▼
@@ -63,7 +63,8 @@ Alloy (cAdvisor) ─────────────────────
   **받아서 `Prometheus` 형식으로 바꿔 주는 `statsd-exporter`(Prometheus 공식, `Airflow` 공식 Helm 차트와 같은 도구 / 버전)** 를 `302-monitoring` 에 하나 둡니다.
 - `rsync` 는 메트릭을 내지 않습니다 → readiness 가 "모든 노드 동기화 성공" 이라 실패하면 `Argo CD` 앱이 `Progressing` 이 됩니다.
   **`Argo CD` 의 `argocd_app_info` 하나로, 스크립트를 고치지 않고 봅니다.**
-- 태스크별 리소스 → 워커 파드의 `dag_id` / `task_id` 라벨은 `pause` 컨테이너에만 실려서, `Alloy` 에 라벨 키 2개를 더하고 파드 이름으로 이어 붙입니다.
+- 태스크별 리소스 → **태스크 프로세스가 스스로 보냅니다** ( `OTLP` push → `Prometheus` ).  
+  실행 중 5초마다 + 끝날 때 한 번이라 몇 초짜리 태스크도 남고, OOM 처럼 강제로 죽어도 직전 5초 값까지 남습니다.
 - 알림 규칙 / 대시보드는 파일로 `Grafana` 이미지에 포함하여 코드로 관리합니다.
 
 ---
@@ -77,7 +78,7 @@ Alloy (cAdvisor) ─────────────────────
 | **DAG 실행** | 실패하면 그 시간의 수집 데이터가 빠짐 | `airflow_dagrun_duration_failed_count{dag_id}` |
 | **코어 파드** | API 서버가 죽으면 워커가 태스크를 시작하지 못함 | `argocd_app_info{name="airflow"}` |
 | **코드 동기화** | 실패한 노드에 뜬 워커가 옛 코드로 돎 (조용함) | `argocd_app_info{name="airflow-rsync"}` |
-| **태스크 리소스** | 워커에 limit 이 없어 무거운 태스크가 노드를 압박 | `container_memory_working_set_bytes` + `pause` 컨테이너의 `dag_id` / `task_id` |
+| **태스크 리소스** | 워커에 limit 이 없어 무거운 태스크가 노드를 압박 | `airflow_task_memory_peak_bytes` / `_rss_bytes` / `_cpu_time_seconds_total` / `_cpu_cores` (`dag_id` / `task_id` / `run_id`) |
 
 ### 🤔 왜? 이렇게 관측하지?
 
@@ -86,7 +87,7 @@ Alloy (cAdvisor) ─────────────────────
 | **DAG 실패 감지** | `ti_failures`는 일반적인 태스크 예외 실패를 모두 수집하지 못하므로 DAG 최종 실패 기준으로 감지 |
 | **첫 실패 집계** | `statsd-exporter` 재시작 후 새로 생성되는 시계열도 실패 건수에 포함하도록 처리 |
 | **파드 상태 확인** | `kube-state-metrics` 없이 Argo CD의 Application `Healthy` 상태를 활용. `rsync`는 Readiness 상태로 동기화 여부 확인 |
-| **태스크 리소스 매핑** | `dag_id`, `task_id` 라벨이 `pause` 컨테이너에만 있어 파드 이름을 기준으로 실제 Worker 컨테이너 메트릭과 연결 |
+| **태스크 리소스 push** | 60초 수집으로는 몇 초짜리 워커 파드를 놓침 → 태스크가 끝날 때 커널이 기록한 최대 메모리(`ru_maxrss`) / CPU 시간을 직접 보냄. 강제 종료에 대비해 실행 중 5초마다도 보냄 |
 | **큐 적체 감시** | 별도 알림은 구성하지 않고 대시보드에서 Pool 슬롯과 큐 상태를 확인. 장시간 대기 후 실패하는 경우 DAG 실패 알림으로 감지 
 
 > **핵심: 스케줄러 → DAG 파일 → DAG 실행 ( `Airflow` 가 하는 일 ) 과 `Airflow` 컴포넌트 파드 → 코드 동기화 까지 연결해서 관측해야  
@@ -108,11 +109,21 @@ Alloy (cAdvisor) ─────────────────────
 5. Prometheus 가 60초마다 긁는다
 ```
 
+> 태스크 리소스는 `StatsD` 를 거치지 않고 태스크가 `Prometheus` 로 바로 보냅니다 (`OTLP`, 2026-12-02).
+
+```text
+1. 태스크 시작 → on_execute_callback 이 OpenTelemetry 를 켠다     utils/task_metrics.py
+2. 실행 중 5초마다 지금 메모리 / CPU 를 보낸다                   AIRFLOW_TASK_METRICS_INTERVAL (ConfigMap)
+3. 끝날 때(atexit) 최대 메모리 / 총 CPU 시간을 한 번 더           정상 종료 = 커널 기록의 정확한 값
+4. Prometheus 가 바로 저장 (--web.enable-otlp-receiver)           airflow_task_*{dag_id, task_id, run_id}
+       └── OOM 같은 강제 종료 → 3번이 없다 → 2번의 마지막 값까지 남는다
+```
+
 | 주의 항목 | 핵심 내용 |
 |---|---|
 | **StatsD 설정 유지** | `STATSD_INFLUXDB_ENABLED` 를 제거하면 `dag_id`가 메트릭 이름에 포함되어 DAG별 실패 알림이 정상 동작하지 않을 수 있음 |
 | **실행 시간 집계** | 실행 시간은 Summary의 `quantile` 값으로 확인. 값이 사라지는 구간은 `NaN` 처리와 계단선 표시로 보완 |
-| **태스크 리소스 수집** | Prometheus 수집 주기가 60초이므로 1분 미만의 짧은 태스크는 리소스 사용량을 놓칠 수 있음 |
+| **태스크 리소스 수집** | `OTLP` 로 받은 값에는 '끝났다' 표식이 없어 마지막 값이 5분 동안 이어짐 → 패널은 `max_over_time(…[$__interval])` 로 실제 점만 표시. 강제 종료는 마지막 5초 값까지 |
 | **Exporter 재시작** | `statsd-exporter`는 메트릭을 메모리에 저장하므로 재시작 시 카운터가 초기화됨. 알림 규칙에서 카운터 초기화와 신규 시계열을 고려해야 함 |
 
 ---
@@ -127,7 +138,7 @@ Alloy (cAdvisor) ─────────────────────
 | **⏱ 스케줄러 / 실행기** | `heartbeat` / 실행기 슬롯 / 풀 슬롯(`queued` 가 오래 남으면 워커 파드가 못 뜨는 중) / 스케줄러 한 바퀴 시간 / 슬롯 부족 태스크 |
 | **📄 DAG 파싱** | `import` 에러와 DAG 개수 / 전체 파싱 시간 / 파일별 마지막 파싱 후 경과 |
 | **▶️ DAG 실행** | DAG 성공 / 실패(5분 막대) / DAG 실행 시간(실행마다) |
-| **🧮 태스크별 리소스** | 태스크 메모리 / `CPU` / 태스크 실행 시간(실행마다) |
+| **🧮 태스크별 리소스** | 태스크 메모리 / `CPU` (5초마다 + 끝날 때) / 태스크 실행 시간(실행마다) / 실행마다 최대·평균 메모리, `CPU` 시간, 평균·최대 코어 표 |
 | **🔁 앱 상태 / 📦 리소스** | `Argo CD` 앱 상태 이력(`Healthy` / `Progressing` / `Degraded`) / 코어 `CPU` / 메모리 / 가동 시간 |
 
 ### 🚨 장애 알림 규칙
@@ -207,12 +218,43 @@ Alloy (cAdvisor) ─────────────────────
 ```
 
 - `AF3` / `AF2` / `R1` / `AF1`: 장애 감지 및 `Discord FIRING` / `RESOLVED` 전달 확인
-- `AF3` 시험에서 대시보드 `DAG 실패 (5분)` = 1, 태스크 메모리 / `CPU` 패널이 시험 태스크 이름(`zz_alert_test_fail / hold_memory_then_fail`)으로 값을 냈습니다.
+- `AF3` 시험에서 대시보드 `DAG 실패 (5분)` = 1, 태스크 메모리 / `CPU` 패널이 시험 태스크 이름(`zz_alert_test_fail / hold_memory_then_fail`)으로 값을 냈습니다.  
+  (이때는 `Alloy` 라벨 방식이었고, 2026-12-02 에 태스크 push 로 바꿨습니다 → 아래 7️⃣)
 - 첫 `AF2` 시도는 `airflow` / `dag` 글자가 없는 파일이라 읽히지 않았습니다 → DAG 파일 모양으로 바꿔 다시 확인했습니다.
 - 시험 중 대시보드 실행 시간 패널(`increase` 평균)이 첫 실행을 못 보는 문제를 찾아 요약값(`quantile`) 식으로 고쳤습니다(2026-11-18).
 - 끝 상태: 규칙 5개 정상 / 시험 DAG 와 파일과 워커 파드 없음 / `s2` 잠금 해제 / `Argo` `airflow` 와 `airflow-rsync` `Synced` / `Healthy`
 
 > **`AF4`: `R1` 과 같은 식(`argocd_app_info`)이라 `R1` 시험으로 경로를 확인했고,  
 > 코어 파드를 일부러 10분 넘게 NotReady 로 만드는 시험은 하지 않았습니다.**
+
+---
+
+## 7️⃣ 태스크 리소스 push 검증 결과
+
+> **검증 기준: 2026-12-02 (KST) / `dev` 클러스터**
+
+- 바꾼 이유: `Prometheus` 가 60초마다 긁는 방식으로는 몇 초 만에 끝나는 워커 파드가 한 번도 안 잡혔습니다 (최근 6시간 태스크 파드 시계열 0개).
+
+### ① 실제 DAG (`Batch_Data_Collector`, 정상 종료)
+
+```text
+00:42:51  수동 실행 (logical date 12-01 22:30 → 22시 잡이 잡힘)
+00:42:59  fetch_active_jobs 0.37초 → 끝날 때 1점      최대 162.2MiB / CPU 0.31초
+00:43:06  execute_collection_job 1.2초 → 끝날 때 1점  최대 193.7MiB / CPU 0.41초
+01:00:00  정시 실행에서도 fetch_active_jobs 가 들어옴   최대 161.3MiB
+```
+
+### ② 5초 주기 (임시 DAG — 24초 동안 2초마다 20MB 를 늘림)
+
+```text
+00:44:07  지금 204MiB / 최대 204MiB
+00:44:12  244 / 244          ← 실행 중 5초마다
+00:44:17  304 / 304
+00:44:22  344 / 344          ← 여기서 강제 종료됐다면 이 값까지 남는다
+00:44:26  144 / 384          ← 끝날 때: 메모리를 다 풀어도 최대는 그대로
+```
+
+- 같은 작업에서 DAG 파싱도 가볍게 했습니다 → postgres provider / minio import 를 쓰는 함수 안으로 옮겨 `collector_dag.py` 파싱 0.17 → 0.10초 (새로 읽는 모듈 210 → 92).
+- 끝 상태: 임시 DAG 과 시험 CSV 는 지움 / 예전 `Alloy` `dag_id` / `task_id` 라벨 수집은 걷어 냄 / 대시보드 🧮 줄을 새 지표로 바꿈
 
 ---
