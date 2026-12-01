@@ -73,6 +73,8 @@ spec:
             - --storage.tsdb.retention.time={{ .Values.prometheus.retention }}
             # 재기동 없이 설정을 다시 읽는 스위치
             - --web.enable-lifecycle
+            # 태스크가 직접 보내는 리소스 (OTLP Push) → /api/v1/otlp/v1/metrics
+            - --web.enable-otlp-receiver
           ports:
             - name: http
               containerPort: {{ .Values.prometheus.port }}
