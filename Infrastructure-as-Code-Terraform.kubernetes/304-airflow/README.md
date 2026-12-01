@@ -165,11 +165,19 @@ curl -s 'http://data-layer-prometheus/api/v1/query?query=rate(airflow_scheduler_
 - **실패 알림은 `ti_failures` 가 아니라 DAG 실행 결과로 건다** — 3.1.5 의 `ti_failures` 는 스케줄러가 처리한 비정상 종료(워커 파드가 죽는 등)에서만 올라가고,
   태스크가 예외로 끝나는 흔한 실패는 워커 → API 서버 경로라 메트릭이 없다. 태스크 단위 결과는 `task.duration`(워커가 성공·실패 모두 보냄)과 대시보드로 본다.
 - **AF2 는 Airflow 가 DAG 파일로 인정한 파일만 본다** — `dag_discovery_safe_mode`(기본 True)라 `airflow` 와 `dag` 글자가 없는 파이썬 파일은 읽지도 않는다.
-- 태스크별 CPU·메모리는 워커 파드 라벨 `dag_id`·`task_id`(KubernetesExecutor 가 붙임)를 302 Alloy 가 pause 컨테이너에서 읽어 이어 붙인다 — 수집이 60초라 1분 넘게 도는 태스크부터 보인다.
+- **태스크별 CPU·메모리는 StatsD 가 아니라 태스크가 직접 OTLP 로 보낸다**(2026-12-02) — DAG `default_args` 의 `on_execute_callback`(`utils/task_metrics.py`)이 실행 중
+  `AIRFLOW_TASK_METRICS_INTERVAL`(5초)마다 + 끝날 때 302 Prometheus 로 push(주소 `AIRFLOW_TASK_METRICS_ENDPOINT` — 둘 다 300 `global.env` → 워커 파드 envFrom, `job="airflow-task"`).
+  정상 종료는 끝날 때의 정확한 최대 메모리·총 CPU 시간, OOM 같은 강제 종료는 마지막 5초 값까지 남는다. 그 전엔 302 Alloy 가 pause 컨테이너의 `dag_id`·`task_id` 라벨로 이어 붙였는데
+  수집이 60초라 1분 넘게 도는 태스크만 보였다.
+
+```bash
+curl -s http://data-layer-prometheus/api/v1/query --data-urlencode 'query=count by (__name__) (last_over_time({job="airflow-task"}[1h]))'   # airflow_task_* 4개 (태스크가 돈 뒤)
+```
 
 ## 일상 운영
 
 - **DAG 반영에 배포는 없다** — 코드 수정 → 3노드 rsync → `dagRefreshInterval`(30초) 안에 재스캔이다(아래 '코드 반영').
+  `dags`·`collector`·`publisher`·`utils` 는 2026-12-02 부터 git 추적이라 **체크아웃에서 브랜치를 바꾸는 것도 반영이다**(304-airflow-rsync README '주의') — 고친 뒤엔 커밋까지 해야 merge 때 code-sync 가 막히지 않는다.
 - **`requirements.txt`·Dockerfile 변경 = MR → merge** — MR CI 가 새 태그로 빌드하고, merge CD 가 sync 하면 초기화 Job 이 새 이미지로 먼저 migrate 한 뒤 코어가 롤링된다.
   Airflow 를 올릴 때도 `FROM` 한 줄이면 된다(pip 고정은 베이스 ENV `AIRFLOW_VERSION` 을 따라간다) — 프로바이더 버전은 그 버전의 공식 constraints 에 맞춘다.
 - values(예: `parallelism`)·템플릿 변경 = merge → CD sync → `checksum/*` 어노테이션이 바뀐 파드만 롤아웃(`rollout restart` 불필요).

@@ -198,9 +198,11 @@ rm $R/rsync-probe.txt; ssh root@s2 "lsattr -d $R"                       # 속성
 
 - **원본은 지금 작업하는 모노레포 체크아웃이다** — 저장하면 5초 뒤 3노드에 퍼지고 Airflow 가 30초 안에 다시 읽는다(저장 = 배포).
   merge 때 code-sync 가 이 체크아웃을 develop 으로 맞추면(`git checkout develop` + pull) 그 결과도 그대로 퍼진다.
-  지금은 DAG 코드가 git 미추적이라 브랜치를 바꿔도 영향이 없지만, DAG 을 커밋하기 시작하면 이 체크아웃에서 다른 브랜치를 checkout 하는 것만으로 그 브랜치의 DAG 이 운영에 나간다.
+  `dags`·`collector`·`publisher`·`utils` 는 2026-12-02 부터 git 추적이라 **이 체크아웃에서 다른 브랜치를 checkout 하는 것만으로 그 브랜치의 코드가 운영에 나간다** —
+  이 파일들이 없는 옛 브랜치(2026-12-02 이전 커밋)로 가면 작업 트리에서 지워져 3노드의 DAG 이 깨진다. 추적을 시작한 merge 때도 code-sync 의 `git checkout develop`(옛 develop) → pull 사이
+  2초 동안 파일이 없었다(rsync 가 pull 뒤에 한 번만 돌아 s1·s2 까지는 안 퍼졌고 import 에러 0 — 막으려면 merge 직후 `git fetch origin develop && git switch -C develop origin/develop`).
 - `--delete` 라 **원본 노드의 디렉토리가 비면 대상 노드의 코드도 지워진다.** 스크립트는 `<repoPath>/dags` 가 없으면 SKIP 하지만
-  `dags/` 만 남기고 나머지를 지운 상태까지는 막지 못한다. DAG 코드는 아직 git 미추적이라 `git checkout` 으로 되살릴 수 없다 — 지우기 전에 사본을 둔다.
+  `dags/` 만 남기고 나머지를 지운 상태까지는 막지 못한다. 커밋된 코드는 `git checkout -- <경로>` 로 되살릴 수 있지만 커밋 안 한 수정은 안 된다 — 지우기 전에 사본을 둔다.
 - 옛 경로(`/project/data_pipeline/data_layer_airflow`)의 사본이 s1·s2 에 남아 있다(2026-11-01 이전 위치, 아무도 읽지 않음) — 되돌릴 일이 없으면 지워도 된다.
 - Ansible `sync` 태그를 같이 돌려도 충돌하지 않는다(같은 옵션·같은 결과) — 다만 이제 필요 없다.
 - **Argo 앱이라 `helm install/upgrade/uninstall` 대상이 아니다** — 앱을 지워도(`argocd app delete`) 노드의 코드는 hostPath 라 그대로 남고 동기화만 멈춘다(304 워커는 계속 돈다). 훅이 없어 남는 것도 없다.

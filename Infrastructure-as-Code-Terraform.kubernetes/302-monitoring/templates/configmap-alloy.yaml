@@ -2,7 +2,7 @@
 # [Alloy 수집 설정 ConfigMap]
 #   - Alloy가 어떤 메트릭을 수집할지 설정한다.
 #   - 이 설정은 ConfigMap으로 관리한다.
-#   - 설정을 바꾸면 이미지를 다시 만들 필요 없이 Helm upgrade로 적용할 수 있다.
+#   - 설정을 바꾸면 이미지를 다시 만들 필요 없이 merge 후 Argo sync 로 적용된다(checksum/config 로 Alloy DaemonSet 롤링).
 #
 # [수집 흐름]
 #
@@ -66,13 +66,11 @@ data:
       enabled_metrics = ["cpu", "memory", "diskIO", "network"]
 
       // Kubernetes에서 컨테이너를 구분하기 위해 필요한
-      // Pod 이름 / Namespace / Container 이름 + Airflow 워커의 dag_id / task_id 만 사용한다.
+      // Pod 이름 / Namespace / Container 이름만 사용한다.
       store_container_labels       = false
       allowlisted_container_labels = [
         "io.kubernetes.pod.name",
         "io.kubernetes.pod.namespace",
         "io.kubernetes.container.name",
-        "dag_id",
-        "task_id",
       ]
     }
