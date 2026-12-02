@@ -22,6 +22,9 @@
   - `Data` `Contract` 기반 데이터 표준화 및 파이프라인 관리
 - 🧠 **계약 및 데이터 허브 기반 개발 가이드 에이전트 → [`📘 정리 문서`](./docs/insights/data_guide_agent.md)**
   - `Data` `Contract` 및 `Data` `Hub` 메타데이터를 활용한 개발 가이드 에이전트 구축
+- 🌀 **`Airflow` 태스크 모니터링 개선과 DAG 작성 규칙 자동화 (`Scrape` → `Push`) → [`📘 정리 문서`](./docs/insights/airflow_task_resource_push.md)**
+  - 태스크 실행 / 종료 시 리소스를 직접 전송하는 `OTLP Push` 수집 체계 구축 
+  - `DAG` 파싱 최적화 및 리소스 모니터링 적용을 위한 `Claude Skill` 구축 
 
 ---
 
