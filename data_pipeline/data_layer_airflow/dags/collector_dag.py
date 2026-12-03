@@ -130,7 +130,7 @@ def collector_pipeline():
         # 5. 가공 결과를 Kafka 토픽으로 발행 (출처 = airflow.<수집방식>, 예: airflow.sftp)
         if refined_json:
             origin = f"airflow.{job['collector_type'].lower()}"
-            # 메시지 키 컬럼의 단일 원본은 config/*.yaml 이다 (job.config 쪽 override 는 없앴다 —
+            # 메시지 키 컬럼의 단일 원본은 config/topics/<토픽>.yaml 이다 (job.config 쪽 override 는 없앴다 →
             # 같은 값을 두 곳에 두면 조용히 어긋난다).
             # 키가 없으면 파티션에 랜덤 분산되어 같은 엔티티의 순서 보장이 사라지고
             # consumer 가 이벤트를 순서 어긋난 채 병합하게 된다.
@@ -138,7 +138,7 @@ def collector_pipeline():
             if not key_columns:
                 raise ValueError(
                     f"[KEY] {job['topic']}: id_columns 를 찾지 못했습니다 "
-                    "— config/*.yaml 에 이 토픽의 엔티티를 등록할 것"
+                    "— config/topics/<토픽>.yaml 을 등록할 것"
                 )
             publisher.publish(job["topic"], refined_json, origin, key_columns=key_columns)
 
