@@ -16,7 +16,7 @@ from ..core.env import LOG_FORMAT, _env
 from ..core.kafka_hook import KafkaConsumerHook, KafkaProducerHook
 from ..core.lineage import LineageEvent
 from .data_quality import DataQualityGate
-from .mapper import CanonicalizeError, TransformError, load_source_map
+from .mapper import TransformError, load_source_map
 
 log = logging.getLogger("cdm.mapper")
 
@@ -55,18 +55,6 @@ def _send_dlq(
     except Exception as e:
         log.exception("[DLQ produce failed → STOP]: %s", e)
         raise SystemExit(1)
-
-
-# =====================================
-# [토픽 매핑 검증 헬퍼]
-#   - 기동 시 1회
-#   → 소비할 raw_topic 이 config/<domain>.yaml 에 미등록이면 즉시 종료
-# =====================================
-def _validate_topic_mapping(cdm_rules, raw_topic: str) -> None:
-    try:
-        cdm_rules.canonicalize(raw_topic, {}, "")  # 기동 검증용
-    except CanonicalizeError as e:
-        raise SystemExit(f"기동 중단 → {e}")
 
 
 # =====================================
@@ -133,10 +121,10 @@ def _map_message(
         ingest_ts = _ingest_ts(msg)
 
         # 원본 데이터는 유지하고 필드명, 타입, 날짜, 코드값을 표준화한다.
-        std_row = cdm_rules.standardize(msg.topic(), row)
+        std_row = cdm_rules.standardize(row)
 
         # 표준화된 데이터를 CDM 봉투로 변환한다.
-        envelope = cdm_rules.canonicalize(msg.topic(), std_row, ingest_ts)
+        envelope = cdm_rules.canonicalize(std_row, ingest_ts)
 
     except TransformError as exc:
         # 표준화 실패 → DQ DLQ로 전송한다.
@@ -192,7 +180,7 @@ def _map_message(
 # =====================================
 # mappers 본체 (kafka-raw → cdm-topic)
 # =====================================
-def run(raw_topic: str, group_id: str, domain: str):
+def run(raw_topic: str, group_id: str):
     # =====================================
     # logging 표준화
     # =====================================
@@ -235,14 +223,9 @@ def run(raw_topic: str, group_id: str, domain: str):
 
     # =====================================
     # raw topic → CDM 변환 규칙 로드
+    # config/topics/<raw_topic>.yaml 이 없으면(미등록 토픽) 여기서 기동 실패
     # =====================================
-    cdm_rules = load_source_map(domain)
-
-
-    # =====================================
-    # 토픽 매핑 검증 (미등록이면 즉시 종료)
-    # =====================================
-    _validate_topic_mapping(cdm_rules, raw_topic)
+    cdm_rules = load_source_map(raw_topic)
 
 
     # =====================================

@@ -12,10 +12,9 @@ from .runner import run
 # ------------------------------------------
 RAW_TOPIC = "raw.qm.qm-chemical.claims"
 GROUP_ID = "cdm-mapper-qm-chemical-claims"
-DOMAIN = "qm_chemical"
 
 # ------------------------------------------
 # [워커 실행]
 # ------------------------------------------
 if __name__ == "__main__":
-    run(RAW_TOPIC, GROUP_ID, DOMAIN)
+    run(RAW_TOPIC, GROUP_ID)

@@ -89,7 +89,7 @@ def _id_columns(index: dict[str, list[str]], topic: str) -> list[str]:
     columns = index.get(topic)
     if not columns:
         raise ValueError(
-            "id_columns 를 찾지 못했습니다 — config/*.yaml 에 이 토픽의 엔티티를 등록할 것"
+            "id_columns 를 찾지 못했습니다 — config/topics/<토픽>.yaml 을 등록할 것"
         )
     return columns
 
@@ -434,7 +434,7 @@ def run() -> None:
     # 빈 값이 유효 = DLQ 비활성 → _env 가 아니라 os.getenv
     dlq_topic = os.getenv("TCP_SOCKET_DLQ_TOPIC", "").strip()
 
-    # 메시지 키 컬럼의 단일 원본은 MinIO 설정 버킷의 config/<domain>.yaml (mapper/consumer 와 같은
+    # 메시지 키 컬럼의 단일 원본은 MinIO 설정 버킷의 config/topics/<토픽>.yaml (mapper/consumer 와 같은
     # 오브젝트). raw 행에 키를 싣는 쪽이므로 raw 컬럼명이다 — CDM 이름(id_columns)을 fields
     # 역매핑으로 되돌린 objstore 인덱스를 그대로 쓴다(register_data_quality_schemas 와 공용).
     # ⚠ 같은 역매핑의 사본이 data_layer_airflow/utils/cdm_config.py 에 하나 더 있다(그 이미지엔

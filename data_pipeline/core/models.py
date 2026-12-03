@@ -27,7 +27,7 @@ class StoreTarget:
 # =====================================
 # CDMEnvelope → 데이터 표준화 (데이터 + 출처 + 적재 목적지)
 # 전부 '와이어 값'이다 — mapper 가 raw 에서 만들어 cdm-topic 으로 흘려보낸다.
-# metadata(적재 목적지)도 mapper 가 config/<domain>.yaml 의 targets 를 봉투에 stamp 한다
+# metadata(적재 목적지)도 mapper 가 config/topics/<토픽>.yaml 의 targets 를 봉투에 stamp 한다
 # (→ 이제 Kafka 에 실린다. '자기기술적 봉투'). consumer 는 registry 조회 대신 이 값으로 라우팅.
 # 와이어에선 ingest_ts + targets 가 중첩 metadata 안에 있고, 여기서 평탄하게 풀어 쓴다.
 # =====================================

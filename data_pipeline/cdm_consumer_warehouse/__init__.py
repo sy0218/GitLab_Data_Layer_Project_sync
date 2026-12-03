@@ -8,7 +8,7 @@ iceberg.py  : IcebergWriter — Row bulk upsert/append (pyiceberg SqlCatalog)
 preprocess/ : 엔티티별 웨어하우스 변환 칸 (현재 config 에 Iceberg 타겟이 없어 비어 있음)
 
 엔티티를 웨어하우스로 보내려면:
-  1. config/<domain>.yaml 타겟 추가 — { name: WAREHOUSE, store: Iceberg,
+  1. config/topics/<토픽>.yaml 타겟 추가 → { name: WAREHOUSE, store: Iceberg,
      table_or_label: <namespace.table>, conflict_cols: [<멱등 키>] }
   2. preprocess/qm_<entity>.py 에 @prep("<entity_type>", "WAREHOUSE") 칸 작성 + __init__ import
 

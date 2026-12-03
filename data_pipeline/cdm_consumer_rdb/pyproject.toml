@@ -15,7 +15,7 @@ dependencies = [
     "confluent-kafka[avro]==2.14.2",
     # RDB bulk UPSERT (PostgresWriter)
     "psycopg[binary]==3.3.4",
-    # config/<domain>.yaml 로드(check_coverage) — mapper 와 동일 핀
+    # config/topics/*.yaml 로드(check_coverage) → mapper 와 동일 핀
     "pyyaml==6.0.3",
     # 설정·스키마 오브젝트 저장소(cdm.core.objstore) — MinIO 설정 버킷에서 config/schemas 로드
     "minio==7.2.20",

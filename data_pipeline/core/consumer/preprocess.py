@@ -53,27 +53,24 @@ def check_coverage(stores: tuple[str, ...]) -> None:
     YAML↔칸 어긋남(drift)을 런타임 DLQ 가 아니라 기동 시점에 잡는다. 라우팅 자체는
     봉투(env.metadata)가 담당하므로 YAML 은 여기서 검증에만 쓴다 — mapper 가 봉투에 실을
     목적지와 같은 설정(MinIO 설정 버킷)이라 검증이 유효하다.
+    토픽 파일끼리의 규칙(entity 중복 / 같은 이름은 같은 type / code)도 여기서 같이 본다.
     """
+    docs = objstore.topic_configs()
+    for topic, doc in docs.items():
+        if not isinstance(doc, dict) or not {"entity", "targets"} <= doc.keys():
+            raise ValueError(f"'entity'/'targets' 키가 필요함: {topic}")
+    objstore.check_cross_topic_rules(docs)
+
     declared: set[tuple[str, str]] = set()
-    seen_entity: dict[str, str] = {}
-    for key, raw in objstore.config_docs().items():
-        entities = raw.get("entities")
-        if not isinstance(entities, dict) or not entities:
-            raise ValueError(f"'entities' 매핑이 필요함: {key}")
-        for entity_type, body in entities.items():
-            if entity_type in seen_entity:
-                raise ValueError(
-                    f"entity_type 중복(도메인 간): {entity_type!r} @ {seen_entity[entity_type]}, {key}")
-            seen_entity[entity_type] = key
-            if not isinstance(body, dict) or "targets" not in body:
-                raise ValueError(f"{entity_type!r}: 'targets' 키가 필요함 ({key})")
-            for t in body["targets"]:
-                target = StoreTarget(**t)
-                if target.store not in stores:
-                    continue
-                if (entity_type, target.name) in declared:
-                    raise RuntimeError(f"중복 타겟 name: ({entity_type!r}, {target.name!r})")
-                declared.add((entity_type, target.name))
+    for doc in docs.values():
+        entity_type = doc["entity"]
+        for t in doc["targets"]:
+            target = StoreTarget(**t)
+            if target.store not in stores:
+                continue
+            if (entity_type, target.name) in declared:
+                raise RuntimeError(f"중복 타겟 name: ({entity_type!r}, {target.name!r})")
+            declared.add((entity_type, target.name))
 
     registered = set(_REG)
     if declared != registered:

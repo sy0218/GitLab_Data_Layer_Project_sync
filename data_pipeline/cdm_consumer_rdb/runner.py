@@ -14,7 +14,7 @@ STORES = ("Postgres",)
 
 
 def run() -> None:
-    # 제네릭 칸 등록 — config/*.yaml 의 Postgres 타겟 전부. import 부수효과가 아니라
+    # 제네릭 칸 등록 → config/topics/*.yaml 의 Postgres 타겟 전부. import 부수효과가 아니라
     # 명시 호출이다(objstore I/O). 직후 consumer.run 안의 check_coverage 가
     # YAML ↔ 등록 칸 1:1 을 재검증한다.
     preprocess.register_from_config(STORES)

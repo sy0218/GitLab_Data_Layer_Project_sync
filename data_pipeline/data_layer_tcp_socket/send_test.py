@@ -17,7 +17,7 @@
       --bootstrap-server $KAFKA_BOOTSTRAP \\
       --topic raw.qm.qm-chemical.sensor-timeseries --max-messages 5
 
-컬럼은 config/qm_chemical.yaml 의 qm.sensor_reading + equipment.sensor_timeseries DDL 기준이다.
+컬럼은 config/topics/raw.qm.qm-chemical.sensor-timeseries.yaml + equipment.sensor_timeseries DDL 기준이다.
 --bad N 을 주면 N줄마다 불량 줄을 섞는다 → DLQ 경로(dlq.raw) 검증용.
 """
 from __future__ import annotations
