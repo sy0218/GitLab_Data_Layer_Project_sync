@@ -20,7 +20,7 @@ dependencies = [
     # raw DQ 규칙 검증 (quality_admin 재사용) — mapper/consumer 와 동일 핀
     "pyyaml==6.0.3",
     "jsonschema==4.26.0",
-    # 설정·스키마 오브젝트 저장소(cdm.core.objstore) — 규칙 rw + 교차검증 기준 도메인 설정
+    # 설정 / 스키마 오브젝트 저장소(cdm.core.objstore) → 규칙 rw + 교차검증 기준 토픽 설정
     "minio==7.2.20",
     # ⚠ kubernetes 클라이언트는 일부러 넣지 않는다 — 매퍼 재기동/수집기 상태에 쓰는 건
     #   pods list/delete 두 호출뿐이고 인증도 인클러스터 토큰+CA 파일이 전부라,

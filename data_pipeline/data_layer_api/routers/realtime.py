@@ -91,7 +91,7 @@ def get_options() -> RealtimeOptions:
     """
     return RealtimeOptions(
         source_types=[RealtimeTypeOption(**t) for t in REALTIME_TYPES],
-        topics=job_options.topics(),  # 배치와 같은 출처(config/*.yaml)
+        topics=job_options.topics(),  # 배치와 같은 출처(config/topics/*.yaml)
     )
 
 

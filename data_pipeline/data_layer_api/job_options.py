@@ -5,7 +5,7 @@
 
     collector_type : JobIn 의 Literal — API 가 실제로 허용하는 값이 곧 목록
     processor      : data_layer_airflow/processor/*.py 의 Processor.processor_name
-    topic          : config/<domain>.yaml 의 entities[].topic (매퍼가 소비하는 토픽)
+    topic          : config/topics/<토픽>.yaml 의 파일 이름 (매퍼가 소비하는 토픽)
 
 프로세서는 import 하지 않고 AST 로 읽는다 — import 하려면 airflow 런타임(processor.base
 패키지)이 필요한데 이 컨테이너에는 없다. 파일만 있으면 목록에 뜬다.
@@ -68,11 +68,11 @@ def processors() -> list[str]:
 
 
 def topics() -> list[str]:
-    """config/<domain>.yaml 이 선언한 raw 토픽 — DQ 규칙 검증과 같은 로더를 쓴다."""
+    """config/topics/*.yaml 로 등록된 raw 토픽 → DQ 규칙 검증과 같은 로더를 쓴다."""
     try:
         from cdm.core.objstore import topic_raw_id_columns
 
         return sorted(topic_raw_id_columns())
     except (Exception, SystemExit) as exc:  # 설정 미마운트/비어있음 → SystemExit 도 난다
-        logger.warning("도메인 설정에서 토픽을 읽지 못했습니다: %s", exc)
+        logger.warning("토픽 설정에서 토픽을 읽지 못했습니다: %s", exc)
         return []
