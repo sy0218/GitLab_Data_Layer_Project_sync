@@ -65,7 +65,7 @@
     "transforms.drop.exclude": "created_at,updated_at",
     "transforms.drop.predicate": "onlyQmEvent",
 
-    "_comment_13_key": "메시지 키를 {event_id:...} 구조체에서 스칼라로 꺼낸다. event_id 는 임의 선택이 아니라 config/qm_chemical.yaml 의 qm.event.id_columns 값이다 — publisher(_row_key)와 mapper(id_part)가 같은 규칙으로 키/entity_key 를 만들기 때문에 어긋나면 같은 엔티티가 다른 파티션·다른 entity_key 로 갈린다. 복합키 엔티티(qm.sensor_reading 은 5 개)는 이 SMT 로 불가하다.",
+    "_comment_13_key": "메시지 키를 {event_id:...} 구조체에서 스칼라로 꺼낸다. event_id 는 임의 선택이 아니라 config/topics/raw.qm.qm-chemical.event-logs.yaml 의 id_columns 값이다 → publisher(_row_key)와 mapper(id_part)가 같은 규칙으로 키/entity_key 를 만들기 때문에 어긋나면 같은 엔티티가 다른 파티션 / 다른 entity_key 로 갈린다. 복합키 엔티티(qm.sensor_reading 은 5 개)는 이 SMT 로 불가하다.",
     "transforms.key.type": "org.apache.kafka.connect.transforms.ExtractField$Key",
     "transforms.key.field": "event_id",
     "transforms.key.predicate": "onlyQmEvent",

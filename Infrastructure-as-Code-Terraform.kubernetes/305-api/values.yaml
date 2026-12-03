@@ -10,7 +10,7 @@ replicas: 1
 port: 8090
 
 ingress:
-  # DQ 규칙/도메인 설정 업로드 용량
+  # DQ 규칙/토픽 설정 업로드 용량
   proxyBodySize: "50m"
 
   # DQ 적용 작업의 최대 처리 시간 확보
