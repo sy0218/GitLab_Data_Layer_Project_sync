@@ -17,7 +17,7 @@ requires-python = ">=3.11"
 dependencies = [
     # Kafka 클라이언트 + AvroSerializer + SchemaRegistryClient (fastavro 포함)
     "confluent-kafka[avro]==2.14.2",
-    # config/<domain>.yaml 로드
+    # config/topics/<토픽>.yaml 로드
     "pyyaml==6.0.3",
     # 설정·스키마 오브젝트 저장소(cdm.core.objstore) — MinIO 설정 버킷에서 config/schemas 로드
     "minio==7.2.20",

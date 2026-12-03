@@ -3,7 +3,7 @@
 #
 # - 모듈별로 Deployment 생성
 # - 같은 이미지에서 실행 모듈만 command로 구분
-# - 변환 규칙은 RustFS config 버킷의 config/*.yaml에서 조회
+# - 변환 규칙은 RustFS config 버킷의 config/topics/<토픽>.yaml에서 조회
 # - readiness: 그룹 합류 후 워커가 만드는 /tmp/ready 확인 (포트가 없어 exec)
 # ===============================================
 

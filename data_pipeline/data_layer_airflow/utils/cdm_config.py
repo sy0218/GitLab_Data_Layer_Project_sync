@@ -1,8 +1,8 @@
-"""CDM 도메인 설정에서 {raw 토픽: id_columns} 인덱스를 만든다.
+"""CDM 토픽 설정에서 {raw 토픽: id_columns} 인덱스를 만든다.
 
-메시지 키 컬럼의 단일 원본은 MinIO 설정 버킷의 config/*.yaml 이다 (mapper/consumer 와
-같은 오브젝트). register_data_quality_schemas.py 가 만드는 인덱스와 같은 규칙이며, 같은
-설정이 `required ⊇ id_columns` 를 강제하므로 DQ 게이트와 키 컬럼이 자동으로 정합한다.
+메시지 키 컬럼의 단일 원본은 MinIO 설정 버킷의 config/topics/<토픽>.yaml 이다 (mapper/consumer 와
+같은 오브젝트, 파일 이름 = 토픽 이름). register_data_quality_schemas.py 가 만드는 인덱스와 같은
+규칙이며, 같은 설정이 `required ⊇ id_columns` 를 강제하므로 DQ 게이트와 키 컬럼이 자동으로 정합한다.
 규칙이 바뀌면 세 곳(여기 · objstore.raw_id_columns — register_data_quality_schemas.py 와
 data_layer_tcp_socket/runner.py 는 objstore.topic_raw_id_columns 를 호출만 한다 ·
 data_layer_mappers/mapper.py 의 id_columns 규칙)을 같이 고칠 것.
@@ -13,7 +13,7 @@ data_layer_mappers/mapper.py 의 id_columns 규칙)을 같이 고칠 것.
 env (300 ConfigMap data-layer-env / Secret data-layer-secrets → 태스크 파드 envFrom, 누락 시 topic_id_columns() 호출에서 죽는다):
 - CDM_OBJSTORE_ENDPOINT / CDM_OBJSTORE_ACCESS_KEY / CDM_OBJSTORE_SECRET_KEY
 - CDM_OBJSTORE_BUCKET
-- CDM_OBJSTORE_CONFIG_PREFIX → objstore.CONFIG_PREFIX 와 같은 키 (원본 values.common.yaml global.env)
+- CDM_OBJSTORE_TOPIC_CONFIG_PREFIX → objstore.TOPIC_CONFIG_PREFIX 와 같은 키 (원본 values.common.yaml global.env)
   import 가 아니라 호출 시점에 읽는다 → DAG 파싱(dag-processor)은 이 키 없이도 되고, 태스크 파드는 기동마다 새로 받는다
 """
 from __future__ import annotations  # 반환 타입의 Minio 를 함수 정의 때 찾지 않게 (minio import 가 _client() 안이라)
@@ -53,14 +53,14 @@ def _client() -> tuple[Minio, str]:
 def _raw_id_columns(spec: dict) -> list[str]:
     """id_columns(CDM 표준 이름) → raw 컬럼명.
 
-    publisher 는 표준화 '이전'의 raw 행에서 키를 뽑으므로, fields 의 cdm_field 선언을
+    publisher 는 표준화 '이전'의 raw 행에서 키를 뽑으므로, fields 의 to 선언을
     역으로 타서 raw 이름으로 되돌린다. fields 가 없으면 id_columns 가 곧 raw 이름.
     ⚠ objstore.raw_id_columns 와 같은 규칙의 사본이다(airflow 이미지엔 cdm 패키지 없음) —
       규칙을 바꾸면 그쪽과 같이 고칠 것.
     """
     to_raw: dict[str, str] = {}
     for raw_name, fspec in (spec.get("fields") or {}).items():
-        out = (fspec or {}).get("cdm_field") or raw_name
+        out = (fspec or {}).get("to") or raw_name
         to_raw.setdefault(out, raw_name)
     return [to_raw.get(col, col) for col in (spec.get("id_columns") or [])]
 
@@ -68,24 +68,22 @@ def _raw_id_columns(spec: dict) -> list[str]:
 def topic_id_columns() -> dict[str, list[str]]:
     """{raw 토픽명: raw id_columns}. 캐시하지 않는다 — 설정 수정이 다음 태스크에 바로 반영된다."""
     client, bucket = _client()
-    config_prefix = _env("CDM_OBJSTORE_CONFIG_PREFIX")
+    topic_prefix = _env("CDM_OBJSTORE_TOPIC_CONFIG_PREFIX")
     topics: dict[str, list[str]] = {}
-    for obj in client.list_objects(bucket, prefix=config_prefix, recursive=True):
+    for obj in client.list_objects(bucket, prefix=topic_prefix, recursive=True):
         name = obj.object_name
-        # `_` 접두 키(_common.yaml)는 도메인 문서가 아니라 공용 사전 — 건너뜀
-        if not name.endswith(".yaml") or name.removeprefix(config_prefix).startswith("_"):
+        if not name.endswith(".yaml"):
             continue
         resp = client.get_object(bucket, name)
         try:
-            raw = yaml.safe_load(resp.read().decode("utf-8")) or {}
+            doc = yaml.safe_load(resp.read().decode("utf-8")) or {}
         finally:
             resp.close()
             resp.release_conn()
-        for spec in (raw.get("entities") or {}).values():
-            topic = (spec or {}).get("topic")
-            if topic:
-                topics[topic] = _raw_id_columns(spec)
+        # 파일 이름 = 토픽 이름 (config/topics/<토픽>.yaml)
+        topic = name.removeprefix(topic_prefix).removesuffix(".yaml")
+        topics[topic] = _raw_id_columns(doc)
     if not topics:
         # 설정 누락을 '조용한 무키 발행'으로 흘려보내지 않는다 (시끄러운 실패가 의도).
-        raise RuntimeError(f"CDM 도메인 설정이 비어있음: {bucket}/{config_prefix} (config 버킷 시드 여부 확인 → 301-rustfs README '버킷')")
+        raise RuntimeError(f"CDM 토픽 설정이 비어있음: {bucket}/{topic_prefix} (config 버킷 시드 여부 확인 → 301-rustfs README '버킷')")
     return topics

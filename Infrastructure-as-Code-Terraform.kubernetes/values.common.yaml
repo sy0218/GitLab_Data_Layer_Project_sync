@@ -246,9 +246,10 @@ global:
     # [Object Storage Keys]
     # config 버킷 안의 오브젝트 경로 → 매퍼 / 컨슈머 / api / tcp / Airflow 태스크가 이 값으로 읽고 쓴다 (코드에 경로를 두지 않는다)
     # → 시드(mc pipe)는 레포 data_pipeline 의 config/ 와 schemas/ 를 같은 경로로 올린다 → 바꾸면 새 경로로 다시 시드 + 읽는 워크로드 재기동
-    # → *_PREFIX 는 / 로 끝난다 (스키마가 막는다), COMMON_KEY 를 CONFIG_PREFIX 아래 두면 파일 이름은 _ 로 시작 (아니면 도메인 문서로 읽힌다)
-    CDM_OBJSTORE_CONFIG_PREFIX: "config/"
-    CDM_OBJSTORE_COMMON_KEY: "config/_common.yaml"
+    # → *_PREFIX 는 / 로 끝난다 (스키마가 막는다), CODES_KEY 는 TOPIC_CONFIG_PREFIX 밖에 둔다 (안이면 토픽 설정으로 읽힌다)
+    # → 토픽 설정은 파일 1개 = 토픽 1개 (파일 이름 = 토픽 이름)
+    CDM_OBJSTORE_TOPIC_CONFIG_PREFIX: "config/topics/"
+    CDM_OBJSTORE_CODES_KEY: "config/_codes.yaml"
     CDM_OBJSTORE_RAW_SCHEMA_PREFIX: "schemas/raw/"
     CDM_OBJSTORE_CDM_ENVELOPE_KEY: "schemas/cdm_envelope.avsc"
     CDM_OBJSTORE_LINEAGE_EVENT_KEY: "schemas/lineage_event.avsc"

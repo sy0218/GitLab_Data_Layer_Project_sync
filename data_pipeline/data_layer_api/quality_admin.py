@@ -5,7 +5,7 @@ register_data_quality_schemas 의 검증·등록 로직을 그대로 재사용�
 매퍼 Pod 을 Kubernetes API 로 재기동한다 (게이트는 기동 시 1회 로드 → 재기동 = 반영).
 
 전제 (Kubernetes data-layer-api Deployment):
-    - CDM_OBJSTORE_* env (규칙·도메인 설정의 단일 원본 — 바인드 마운트 없음)
+    - CDM_OBJSTORE_* env (규칙 / 토픽 설정의 단일 원본 → 바인드 마운트 없음)
     - 인클러스터 ServiceAccount + Role(pods: get/list/delete) 자동 마운트 (매퍼 재기동)
     - SCHEMA_REGISTRY_URL env
 

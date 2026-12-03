@@ -5,7 +5,7 @@
 # CDM 표준형으로 도착한다. RDB 적재는 전 엔티티가 '표준형을 컬럼으로 1:1 투영'뿐이라
 # (구조 변환 0 — 있던 8개 칸 전부 평면 매핑이었다) 엔티티별 파일 대신 등록 루프 하나로 접는다.
 #
-# 등록 목록의 단일 출처 = config/*.yaml (Postgres 타겟이 있는 엔티티 전부):
+# 등록 목록의 단일 출처 = config/topics/*.yaml (Postgres 타겟이 있는 엔티티 전부):
 #   - check_coverage(YAML 타겟 ↔ 등록 칸 1:1, 기동 검증)와 구성상 자동 정합.
 #   - 투영 컬럼 = fields 의 출력 이름(선언 순서). fields 없는 엔티티는 등록하지 않는다
 #     → 그 엔티티에 Postgres 타겟이 있으면 check_coverage 가 기동을 막는다(설정 누락 = 실패).
@@ -44,19 +44,19 @@ def _make(columns: list[str]):
 
 
 def register_from_config(stores: tuple[str, ...] = ("Postgres",)) -> int:
-    """config/*.yaml 의 Postgres 타겟 전부에 제네릭 칸을 등록한다. 반환 = 등록 수."""
+    """config/topics/*.yaml 의 Postgres 타겟 전부에 제네릭 칸을 등록한다. 반환 = 등록 수."""
     count = 0
-    for doc in objstore.config_docs().values():
-        for entity_type, spec in (doc.get("entities") or {}).items():
-            fields = (spec or {}).get("fields") or {}
-            if not fields:
-                continue  # 표준화 미선언 엔티티 — 제네릭 투영 불가(컬럼 목록을 모름)
-            columns = [(fspec or {}).get("cdm_field") or raw for raw, fspec in fields.items()]
-            for target in spec.get("targets") or []:
-                if (target or {}).get("store") not in stores:
-                    continue
-                if registry.has(entity_type, target["name"]):
-                    continue  # 손으로 쓴 칸이 먼저 등록됨 — 그쪽 우선
-                registry.prep(entity_type, target["name"])(_make(columns))
-                count += 1
+    for doc in objstore.topic_configs().values():
+        entity_type = doc.get("entity")
+        fields = doc.get("fields") or {}
+        if not fields:
+            continue  # 표준화 미선언 엔티티 → 제네릭 투영 불가(컬럼 목록을 모름)
+        columns = [(fspec or {}).get("to") or raw for raw, fspec in fields.items()]
+        for target in doc.get("targets") or []:
+            if (target or {}).get("store") not in stores:
+                continue
+            if registry.has(entity_type, target["name"]):
+                continue  # 손으로 쓴 칸이 먼저 등록됨 → 그쪽 우선
+            registry.prep(entity_type, target["name"])(_make(columns))
+            count += 1
     return count

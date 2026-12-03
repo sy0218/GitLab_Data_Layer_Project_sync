@@ -45,7 +45,7 @@ api = APIRouter(
 # migration  = 평문 비밀번호 암호화(encrypt-passwords)
 # kafak      = 토픽 목록/상세 조회. 읽기 전용
 # quality    = Raw DQ 규칙(JSON Schema) 조회/편집 + apply(SR 등록 후 해당 매퍼 파드 재시작)
-# objects    = MinIO config 버킷 브라우저 + 도메인 YAML 생성/수정
+# objects    = MinIO config 버킷 브라우저 + 토픽 YAML 생성/수정
 # monitoring = Grafana 대시보드 목록. UI 임베드용
 # ---------------------------------------------------------
 api.include_router(jobs.router)

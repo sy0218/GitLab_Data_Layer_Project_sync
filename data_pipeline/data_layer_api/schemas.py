@@ -56,7 +56,7 @@ class JobOut(BaseModel):
 class JobOptions(BaseModel):
     """배치 등록 화면이 필요로 하는 부수 정보 — 선택지 + 바로가기.
 
-    목록이 비어 있으면 그 출처(도메인 설정 / 프로세서 디렉토리 마운트)를 확인해야 한다.
+    목록이 비어 있으면 그 출처(토픽 설정 / 프로세서 디렉토리 마운트)를 확인해야 한다.
     """
 
     collector_types: list[str]
@@ -327,19 +327,19 @@ class TopicDetail(TopicSummary):
 
 
 # =====================================
-# 데이터레이어 객체 (설정 버킷 브라우저 + 도메인 설정 편집)
-#   kind 는 config_admin._KINDS(+common_config 특례)와 1:1 — 한쪽만 늘리면
+# 데이터레이어 객체 (설정 버킷 브라우저 + 토픽 설정 YAML 편집)
+#   kind 는 config_admin._KINDS(+codes_config 특례)와 1:1 → 한쪽만 늘리면
 #   화면에서 'other' 로 떨어진다.
 # =====================================
 ObjectKind = Literal[
-    "domain_config", "common_config", "raw_rule", "avro_schema", "connector_json", "other"
+    "topic_config", "codes_config", "raw_rule", "avro_schema", "connector_json", "other"
 ]
 
 
 class ObjectSummary(BaseModel):
-    key: str            # 버킷 안 전체 키 (예: config/qm_chemical.yaml)
+    key: str            # 버킷 안 전체 키 (예: config/topics/raw.qm.qm-chemical.batches.yaml)
     kind: ObjectKind
-    editable: bool      # 화면에서 저장 가능한가 (domain_config 만 true)
+    editable: bool      # 화면에서 저장 가능한가 (topic_config 만 true)
     size: int
     modified: str       # ISO8601. 조회 실패 시 빈 문자열
 
@@ -355,19 +355,20 @@ class ObjectContent(ObjectSummary):
     text: str
 
 
-class DomainConfigIn(BaseModel):
-    # YAML 원문 그대로 받는다 — 주석/순서를 보존해야 편집기가 왕복해도 파일이 안 뭉개진다
+class TopicConfigIn(BaseModel):
+    # 토픽 설정 YAML 원문 그대로 받는다 → 주석/순서를 보존해야 편집기가 왕복해도 파일이 안 뭉개진다
     text: Annotated[str, Field(min_length=1)]
 
 
-class DomainCreateIn(BaseModel):
-    # 오브젝트 키의 파일명이자 매퍼 워커 인자 — 실제 판정은 config_admin._DOMAIN_RE 가 한다
-    domain: Annotated[str, Field(min_length=1, max_length=64)]
+class TopicCreateIn(BaseModel):
+    # 오브젝트 키의 파일명이자 매퍼 워커의 RAW_TOPIC → 실제 판정은 config_admin._TOPIC_RE 가 한다
+    # 249 = Kafka 토픽 이름 최대 길이
+    topic: Annotated[str, Field(min_length=1, max_length=249)]
 
 
 class SaveResult(BaseModel):
     ok: bool
-    domain: str | None = None
+    topic: str | None = None
     key: str | None = None  # 생성 시에만 채워진다 (화면이 바로 그 객체를 연다)
     errors: list[str] = []
 

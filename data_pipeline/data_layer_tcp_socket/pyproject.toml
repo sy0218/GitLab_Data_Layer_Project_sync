@@ -17,7 +17,7 @@ description = "DSAI CDM TCP Socket Collector — TCP 스트림 → raw.* 토픽"
 requires-python = ">=3.11"
 dependencies = [
     "confluent-kafka[avro]==2.14.2",
-    # config/<domain>.yaml 로드 → 메시지 키 컬럼(id_columns)
+    # config/topics/*.yaml 로드 → 메시지 키 컬럼(id_columns)
     "pyyaml==6.0.3",
     # 설정·스키마 오브젝트 저장소(cdm.core.objstore) — MinIO 설정 버킷에서 config/schemas 로드
     "minio==7.2.20",

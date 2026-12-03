@@ -1,11 +1,11 @@
 # ==========================================================
 # [CDM 표준화 변환 엔진]
-# - 도메인 YAML의 fields 선언을 기동 시 컴파일해 필드별 변환 함수 생성
+# - 토픽 YAML의 fields 선언을 기동 시 컴파일해 필드별 변환 함수 생성
 # - 행 처리 시 YAML 해석 없이 사전 컴파일된 함수만 실행 (고처리량 대응)
-# - 허용 연산자: cdm_field / type / code
-#   cdm_field : _common.yaml의 공통 필드 규칙 참조 (단독 선언)
-#   type      : string / int / float / bool / datetime / csv 캐스팅
-#   code      : 공통 코드사전 기반 값 표준화
+# - 허용 연산자: to / type / code (type 과 code 는 둘 중 하나를 꼭 적는다)
+#   to   : 출력 이름 변경 (생략하면 Raw 이름 그대로)
+#   type : string / int / float / bool / datetime / csv 캐스팅
+#   code : _codes.yaml 코드사전 기반 값 표준화
 # - 미선언 필드는 원본 그대로 유지
 # - 설정 오류는 기동 시 검출, 데이터 변환 오류는 TransformError로 처리
 # - 결측값은 None으로 변환하며 필수 여부 검증은 DQ 게이트에서 수행
@@ -32,8 +32,7 @@ class TransformError(ValueError):
 Converter = Callable[[str, Any], Any]
 
 # 허용 연산자 (허용 타입은 아래 _CASTERS)
-_FIELD_KEYS = {"cdm_field", "type", "code"}  # fields.<필드> 선언에 쓰는 키
-_RULE_KEYS = {"type", "code"}                # 값 변환 규칙 키 (common_fields 도 이 키만)
+_FIELD_KEYS = {"to", "type", "code"}  # fields.<필드> 선언에 쓰는 키
 
 # bool 입력 별칭
 _BOOL_TRUE = {"true", "t", "1", "yes", "y"}
@@ -253,12 +252,10 @@ class EntityTransform:
 def compile_entity(
     entity_type: str,
     fields: dict,
-    common_fields: dict | None,
     codesets: dict[str, CodeSet],
     tz_name: str,
 ) -> EntityTransform:
     """YAML 필드 선언을 검증하고 실행 가능한 변환 단계로 컴파일한다."""
-    common_fields = common_fields or {}
     # 허용 타입별 변환 함수 (datetime 은 이 엔티티의 시간대로 생성)
     casters = {**_CASTERS, "datetime": _make_datetime_caster(ZoneInfo(tz_name))}
 
@@ -266,7 +263,7 @@ def compile_entity(
     seen_out: dict[str, str] = {}
 
     for raw_name, field_spec in (fields or {}).items():
-        out_name, convert = _compile_field(entity_type, raw_name, field_spec, common_fields, codesets, casters)
+        out_name, convert = _compile_field(entity_type, raw_name, field_spec, codesets, casters)
 
         # 여러 raw 필드가 동일한 CDM 필드로 매핑되는 것 방지
         if out_name in seen_out:
@@ -290,7 +287,6 @@ def _compile_field(
     entity_type: str,
     raw_name: str,
     field_spec: dict | None,
-    common_fields: dict,
     codesets: dict[str, CodeSet],
     casters: dict[str, Converter],
 ) -> tuple[str, Converter]:
@@ -303,44 +299,28 @@ def _compile_field(
     if unknown:
         raise ValueError(f"{where}: 알 수 없는 키 {sorted(unknown)} — 허용: {sorted(_FIELD_KEYS)}")
 
-    # cdm_field는 공통 필드 규칙을 참조하며 단독으로 선언
-    if "cdm_field" in field_spec:
-        if set(field_spec) != {"cdm_field"}:
-            raise ValueError(
-                f"{where}: cdm_field 는 단독 키여야 함 "
-                f"(규칙은 _common.yaml common_fields 가 단일 출처)")
-        out_name = str(field_spec["cdm_field"])
-        common_rule = common_fields.get(out_name)
-        if common_rule is None:
-            raise ValueError(f"{where}: 미정의 공통필드 참조 '{out_name}' — _common.yaml common_fields 확인")
-        convert = _resolve_converter(f"common_fields.{out_name}", dict(common_rule or {}), codesets, casters)
-    else:
-        out_name = raw_name
-        convert = _resolve_converter(where, field_spec, codesets, casters)
-
-    return out_name, convert
+    # to 는 이름만 바꾼다 → 값 규칙(type / code)은 같은 줄에 직접 적는다
+    out_name = str(field_spec.get("to") or raw_name)
+    return out_name, _resolve_converter(where, field_spec, codesets, casters)
 
 
 def _resolve_converter(
     where: str,
-    rule: dict,
+    field_spec: dict,
     codesets: dict[str, CodeSet],
     casters: dict[str, Converter],
 ) -> Converter:
-    """type/code 선언을 실제 변환 함수로 연결한다."""
-    unknown = set(rule) - _RULE_KEYS
-    if unknown:
-        raise ValueError(f"{where}: 알 수 없는 키 {sorted(unknown)} — 허용: {sorted(_RULE_KEYS)}")
-    if "type" in rule and "code" in rule:
-        raise ValueError(f"{where}: type 과 code 는 동시 사용 불가")
+    """type/code 선언을 실제 변환 함수로 연결한다 (둘 중 하나만)."""
+    if ("type" in field_spec) == ("code" in field_spec):
+        raise ValueError(f"{where}: type 과 code 중 하나만 적어야 함")
 
-    if "code" in rule:
-        codeset = codesets.get(rule["code"])
+    if "code" in field_spec:
+        codeset = codesets.get(field_spec["code"])
         if codeset is None:
-            raise ValueError(f"{where}: 미정의 코드사전 참조 '{rule['code']}' — _common.yaml codes 확인")
+            raise ValueError(f"{where}: 미정의 코드사전 참조 '{field_spec['code']}' — _codes.yaml codes 확인")
         return codeset.apply
 
-    type_name = rule.get("type", "string")
+    type_name = field_spec["type"]
     if type_name not in casters:
         raise ValueError(f"{where}: 알 수 없는 type '{type_name}' — 허용: {sorted(casters)}")
     return casters[type_name]

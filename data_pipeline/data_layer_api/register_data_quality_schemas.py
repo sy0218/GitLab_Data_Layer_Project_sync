@@ -6,7 +6,7 @@
 
 등록 전 전수 교차검증(하나라도 실패 = 아무것도 등록 안 함):
     1. 규칙이 JSON Schema 로 유효한가 (Draft202012Validator.check_schema)
-    2. 토픽이 config/<domain>.yaml 에 등록돼 있는가 (mapper 가 모르는 토픽 방지)
+    2. 토픽 설정 config/topics/<토픽>.yaml 이 있는가 (mapper 가 모르는 토픽 방지)
     3. required ⊇ id_columns 인가 (id 컬럼 빠진 행이 게이트를 통과해 consumer 에서
        깨지는 drift 방지 — consumer check_coverage 와 같은 사상)
 
@@ -58,7 +58,7 @@ def validate_schema(topic: str, schema: dict, source_topics: dict[str, list[str]
     except Exception as exc:  # 스키마 문법 불량
         return [f"{topic}: JSON Schema 불량 — {exc}"]
     if topic not in source_topics:
-        return [f"{topic}: 도메인 설정(config/*.yaml)에 없는 토픽"]
+        return [f"{topic}: 토픽 설정(config/topics/<토픽>.yaml)이 없는 토픽"]
     required = set(schema.get("required") or [])
     missing = set(source_topics[topic]) - required
     if missing:  # required ⊇ raw id_columns 강제 (CDM 이름 아님 — raw 행 검증 규칙이므로)

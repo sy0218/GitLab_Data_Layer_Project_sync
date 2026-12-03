@@ -2,9 +2,10 @@
  * 데이터 저장소 › 데이터레이어 객체 조회 (설정 버킷)
  * =============================================================================
  * 파이프라인이 읽는 설정·스키마는 전부 MinIO 설정 버킷에 있다(컨테이너에 파일 마운트 없음).
- * 이 화면은 버킷 내용을 4종으로 나눠 보여주고, 도메인 설정(yaml)만 편집을 허용한다.
+ * 이 화면은 버킷 내용을 종류별로 나눠 보여주고, 토픽 설정(yaml)만 편집을 허용한다.
  *
  * 읽기 전용인 이유
+ *   _codes.yaml  모든 토픽이 같이 쓰는 코드사전 → 전 매퍼 재기동이 전제라 레포에서 고친다
  *   avsc         와이어 계약 — 바꾸면 mapper/consumer 코드도 같이 바뀌어야 한다
  *   raw 규칙     'raw 스키마' 화면이 검증·SR 등록·매퍼 재기동까지 묶어서 담당한다
  *   connect_json 'CDC 등록' 화면이 붙여넣어 쓰는 예시일 뿐 코드가 읽지 않는다
@@ -18,10 +19,10 @@
 
   var $ = DL.$, html = DL.html, api = DL.api, toast = DL.toast;
 
-  // kind → 화면 그룹. 순서가 곧 탭 순서다 (백엔드 config_admin._KINDS + common_config 특례와 1:1)
+  // kind → 화면 그룹. 순서가 곧 탭 순서다 (백엔드 config_admin._KINDS + codes_config 특례와 1:1)
   var GROUPS = [
-    { kind: 'domain_config',  label: '도메인 설정',    tag: 'YAML' },
-    { kind: 'common_config',  label: '공통 설정',      tag: 'YAML' },  // _common.yaml — 읽기전용(레포에서 수정)
+    { kind: 'topic_config',   label: '토픽 설정',      tag: 'YAML' },
+    { kind: 'codes_config',   label: '공용 코드사전',   tag: 'YAML' },  // _codes.yaml → 읽기전용(레포에서 수정)
     { kind: 'raw_rule',       label: '데이터 품질 규칙', tag: 'JSON' },
     { kind: 'avro_schema',    label: 'Avro 스키마',    tag: 'AVSC' },
     { kind: 'connector_json', label: 'CDC 커넥터',     tag: 'JSON' },
@@ -48,11 +49,11 @@
     return state.items.filter(function (i) { return i.key === key; })[0];
   }
 
-  /** config/qm_chemical.yaml → qm_chemical.yaml (목록에는 파일명만) */
+  /** config/topics/raw.qm.qm-chemical.batches.yaml → raw.qm.qm-chemical.batches.yaml (목록에는 파일명만) */
   function shortName(key) { return key.split('/').pop(); }
 
-  /** config/qm_chemical.yaml → qm_chemical (저장 API 의 path 파라미터) */
-  function domainOf(key) { return shortName(key).replace(/\.yaml$/, ''); }
+  /** config/topics/raw.qm.qm-chemical.batches.yaml → raw.qm.qm-chemical.batches (저장 API 의 path 파라미터 = 토픽 이름) */
+  function topicOf(key) { return shortName(key).replace(/\.yaml$/, ''); }
 
   function kb(size) {
     return size < 1024 ? size + ' B' : (size / 1024).toFixed(1) + ' KB';
@@ -110,8 +111,8 @@
     $('#o-count').textContent = rows.length;
     $('#o-kind-tag').textContent = g.tag;
     $('#o-kind-tag').hidden = !g.tag;
-    // '도메인 추가'는 도메인 설정에만 해당한다 — 다른 탭에서는 숨긴다
-    $('#o-new').hidden = state.kind !== 'domain_config';
+    // '토픽 추가'는 토픽 설정에만 해당한다 → 다른 탭에서는 숨긴다
+    $('#o-new').hidden = state.kind !== 'topic_config';
 
     $('#o-list').innerHTML = rows.map(function (it) {
       // 편집 가능한 것만 배지를 단다 — 나머지는 클릭해도 읽기 전용이라는 걸 목록에서 알린다
@@ -191,11 +192,11 @@
 
   function hideError() { $('#o-error').hidden = true; }
 
-  // ---------------------------------------------------------------- 저장 (도메인 설정만)
+  // ---------------------------------------------------------------- 저장 (토픽 설정만)
   function save() {
     if (!state.editable) return;
     $('#o-save').disabled = true;
-    api('/objects/domain/' + encodeURIComponent(domainOf(state.key)),
+    api('/objects/topic/' + encodeURIComponent(topicOf(state.key)),
         { method: 'PUT', body: { text: $('#o-editor').value } })
       .then(function (res) {
         // 검증 실패는 ok:false + errors 로 온다 (이때 버킷 오브젝트는 안 바뀐다)
@@ -214,22 +215,22 @@
       }));
   }
 
-  // ---------------------------------------------------------------- 도메인 추가
+  // ---------------------------------------------------------------- 토픽 추가
   function openNew() {
-    $('#o-f-domain').value = '';
+    $('#o-f-topic').value = '';
     $('#o-f-error').hidden = true;
     $('#o-modal').hidden = false;
-    $('#o-f-domain').focus();
+    $('#o-f-topic').focus();
   }
 
   function closeNew() { $('#o-modal').hidden = true; }
 
   function create(e) {
     e.preventDefault();
-    var domain = $('#o-f-domain').value.trim();
-    if (!domain) return;
+    var topic = $('#o-f-topic').value.trim();
+    if (!topic) return;
 
-    api('/objects/domain', { method: 'POST', body: { domain: domain } })
+    api('/objects/topic', { method: 'POST', body: { topic: topic } })
       .then(function (res) {
         // 이름 형식 오류 / 중복은 ok:false + errors — 모달을 닫지 않고 그 자리에 보여준다
         if (!res || !res.ok) {
@@ -238,7 +239,7 @@
           return;
         }
         closeNew();
-        toast(domain + ' 도메인을 만들었습니다', 'ok');
+        toast(topic + ' 토픽 설정을 만들었습니다', 'ok');
         return load(res.key);   // 만든 객체를 바로 편집기에 연다
       })
       .catch(DL.onError(function (err) {

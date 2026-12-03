@@ -8,7 +8,7 @@ register_data_quality_schemas(등록 CLI)와 갈라지면 안 되기 때문이�
 HTTP 표면만 담당한다.
 
 전제 (compose data-layer-api 서비스):
-    - CDM_OBJSTORE_*        규칙(rw) + 교차검증 기준 도메인 설정(topic/id_columns)
+    - CDM_OBJSTORE_*        규칙(rw) + 교차검증 기준 토픽 설정(파일 이름 = topic / id_columns)
     - /var/run/docker.sock  변경분 매퍼 재기동
     - SCHEMA_REGISTRY_URL
 """

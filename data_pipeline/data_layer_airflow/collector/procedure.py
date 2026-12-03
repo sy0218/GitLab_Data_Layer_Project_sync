@@ -83,7 +83,7 @@ class ProcedureCollector(Collector):
                     cur.execute(fetch)
                     if names is None:
                         # 컬럼명은 프로시저 결과에서 그대로 가져온다. 이 이름이 곧 Kafka 메시지의
-                        # 키(config/*.yaml 의 id_columns)와 맞물리므로 여기서 리네이밍하지 않는다.
+                        # 키(config/topics/<토픽>.yaml 의 id_columns)와 맞물리므로 여기서 리네이밍하지 않는다.
                         names = [col.name for col in cur.description]
                     batch = cur.fetchall()
                     if not batch:

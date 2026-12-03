@@ -237,8 +237,8 @@
             "LINEAGE_TOPIC",
             "LINEAGE_DLQ_TOPIC",
             "PLATFORM_NEO4J_DATABASE",
-            "CDM_OBJSTORE_CONFIG_PREFIX",
-            "CDM_OBJSTORE_COMMON_KEY",
+            "CDM_OBJSTORE_TOPIC_CONFIG_PREFIX",
+            "CDM_OBJSTORE_CODES_KEY",
             "CDM_OBJSTORE_RAW_SCHEMA_PREFIX",
             "CDM_OBJSTORE_CDM_ENVELOPE_KEY",
             "CDM_OBJSTORE_LINEAGE_EVENT_KEY",
@@ -281,17 +281,17 @@
             "AIRFLOW_UID"
           ],
           "properties": {
-            "CDM_OBJSTORE_CONFIG_PREFIX": {
+            "CDM_OBJSTORE_TOPIC_CONFIG_PREFIX": {
               "type": "string",
               "pattern": "^[^/].*/$",
-              "description": "버킷 안 prefix → 코드가 뒤에 이름을 바로 붙이므로 / 로 끝난다 (config/ + qm_chemical.yaml)"
+              "description": "버킷 안 prefix → 코드가 뒤에 토픽 이름을 바로 붙이므로 / 로 끝난다 (config/topics/ + raw.qm.qm-chemical.batches.yaml)"
             },
             "CDM_OBJSTORE_RAW_SCHEMA_PREFIX": {
               "type": "string",
               "pattern": "^[^/].*/$",
               "description": "버킷 안 prefix → 코드가 뒤에 이름을 바로 붙이므로 / 로 끝난다"
             },
-            "CDM_OBJSTORE_COMMON_KEY": {
+            "CDM_OBJSTORE_CODES_KEY": {
               "type": "string",
               "pattern": "^[^/].*[^/]$",
               "description": "버킷 안 오브젝트 키 → 앞뒤에 / 없음"

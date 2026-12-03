@@ -3,7 +3,7 @@
 RustFS 3노드 클러스터 — 클러스터 내부 전용 S3 오브젝트 스토리지.
 **Argo CD 앱 `rustfs`** — develop merge 후 GitLab CD 가 배포한다(`helm install/upgrade` 를 쓰지 않는다). 처음부터 Argo 로 설치해(2026-10-25) helm 릴리스 기록이 없다.
 
-담는 것은 셋이다 — 버킷 `config`(도메인 설정·스키마, 305·307 이 읽는다) · `airflow-logs`(304 태스크 로그, 30일 만료) · `harbor-backup`(Harbor 이미지 tar — 아래 'Harbor 이미지 백업').
+담는 것은 셋이다 — 버킷 `config`(토픽 설정·코드사전·스키마, 305·307 이 읽는다) · `airflow-logs`(304 태스크 로그, 30일 만료) · `harbor-backup`(Harbor 이미지 tar — 아래 'Harbor 이미지 백업').
 **데이터 레이크가 아니다** — Iceberg 데이터 파일은 301-hadoop HDFS(`ICEBERG_WAREHOUSE`)에 쓴다. 내용물은 Git 에서 다시 시드할 수 있는 설정, 만료되는 로그, Harbor 에서 다시 뜰 수 있는 이미지 백업이라
 재구성 비용이 낮다는 것이 아래 설계(3노드 고정, 풀 단위 증설)의 전제다. 선정 근거는 오브젝트 스토리지 ADR(장애 가용성 우선 — SeaweedFS·Garage 대신).
 
@@ -130,9 +130,9 @@ PostSync 훅 Job `rustfs-buckets` 가 매 sync 마다 그 전부를 `mc mb -p` �
 ILM 은 `ilm import`(통째 교체)라 재실행해도 규칙이 쌓이지 않고, `expireDays` 에서 뺀 버킷은 규칙을 지운다. global 에서 버킷을 빼도 Job 은 버킷을 지우지 않는다.
 버킷 이름을 바꾸면 새 빈 버킷이 생길 뿐 객체는 옮겨지지 않는다(`config` 는 아래 시드를 다시). 대기 예산: Job 스크립트 420s < `activeDeadlineSeconds` 480 < CD `ARGOCD_WAIT_TIMEOUT` 3600.
 
-`config` 의 내용물(도메인 설정 `config/*.yaml` · Avro `schemas/*.avsc` · DQ 규칙 `schemas/raw/*.schema.json`)은 Job 몫이 아니다.
-레포의 `data_pipeline/config/`·`schemas/` 가 시드이고, 버킷 안 키는 레포 상대경로 그대로다(`objstore.py` 의 `CONFIG_PREFIX`·`RAW_SCHEMA_PREFIX`).
-없으면 매퍼는 기동을 거부하고 collector DAG 은 "도메인 설정 비어있음" 으로 죽는다 — 조용한 빈 설정을 두지 않는 설계다.
+`config` 의 내용물(공용 코드사전 `config/_codes.yaml` · 토픽 설정 `config/topics/*.yaml` · Avro `schemas/*.avsc` · DQ 규칙 `schemas/raw/*.schema.json`)은 Job 몫이 아니다.
+레포의 `data_pipeline/config/`·`schemas/` 가 시드이고, 버킷 안 키는 레포 상대경로 그대로다(`objstore.py` 의 `TOPIC_CONFIG_PREFIX`·`CODES_KEY`·`RAW_SCHEMA_PREFIX`).
+없으면 매퍼는 기동을 거부하고 collector DAG 은 "토픽 설정이 비어있음" 으로 죽는다 — 조용한 빈 설정을 두지 않는 설계다.
 
 ```bash
 # mc 설정은 쓰기 가능한 /tmp 에 둔다 (이미지 사용자 uid 10001) — 파드가 다시 뜨면 alias 를 다시 만든다
@@ -140,11 +140,11 @@ kubectl -n data-layer exec rustfs-0 -- sh -c 'MC_CONFIG_DIR=/tmp/.mc mc alias se
 kubectl -n data-layer exec rustfs-0 -- env MC_CONFIG_DIR=/tmp/.mc mc ls local                       # Job 이 만든 airflow-logs/ · config/
 
 # 시드 — 레포 상대경로를 키로 그대로 쓴다. 파드 디스크를 거치지 않고 mc pipe 로 파일마다 버킷에 흘려 넣는다
-cd /project/data_pipeline
-for f in config/*.yaml schemas/*.avsc schemas/raw/*.schema.json; do
+cd /data_layer_project/data_pipeline
+for f in config/*.yaml config/topics/*.yaml schemas/*.avsc schemas/raw/*.schema.json; do
   kubectl -n data-layer exec -i rustfs-0 -- env MC_CONFIG_DIR=/tmp/.mc mc pipe "local/config/$f" < "$f"
 done
-kubectl -n data-layer exec rustfs-0 -- env MC_CONFIG_DIR=/tmp/.mc mc ls -r local/config             # config/… · schemas/… · schemas/raw/… (2026-10-25 기준 12개)
+kubectl -n data-layer exec rustfs-0 -- env MC_CONFIG_DIR=/tmp/.mc mc ls -r local/config             # config/… · config/topics/… · schemas/… · schemas/raw/… (2026-12-03 토픽별 전환 뒤 19개)
 kubectl -n data-layer exec rustfs-0 -- env MC_CONFIG_DIR=/tmp/.mc mc ilm rule ls local/airflow-logs # 만료 30일 규칙 1개
 ```
 

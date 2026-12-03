@@ -56,7 +56,7 @@ data_pipeline
 
 - 같은 인프라 값은 3개 저장소에서 동일하게 유지
 - 특히 `Node` / `VIP` / `Host` / `Harbor` / `Tag` / `Path` / `Kafka` 계약은 불일치하면 배포/실행 오류 발생
-- 도메인 설정과 `DQ Schema`는 `RustFS`가 운영 원천
+- 토픽 설정과 `DQ Schema`는 `RustFS`가 운영 원천
 - `Git`의 `config/`, `schemas/`는 초기 `Seed`
 - 즉, 코드보다 저장소 간 `Configuration Contract`를 맞추는 것이 핵심
 

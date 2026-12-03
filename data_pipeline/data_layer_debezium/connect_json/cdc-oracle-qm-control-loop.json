@@ -69,12 +69,12 @@
     "transforms.drop.exclude": "CREATED_AT,UPDATED_AT",
     "transforms.drop.predicate": "onlyControlLoop",
 
-    "_comment_15_lower": "★ Oracle 전용 단계. Oracle 은 따옴표 없는 식별자를 대문자로 저장하므로 Debezium 이 CONTROL_LOOP_ID 처럼 대문자 필드명을 내보낸다. 그런데 배치 경로(CSV)는 소문자를 보내고, config/qm_chemical.yaml 의 id_columns 도, consumer 의 d.get('control_loop_id') 도 소문자다. 변환하지 않으면 mapper 가 필드를 못 찾아 entity_key 가 비고 DQ required 에 걸려 전건 dlq.raw 로 간다. 컬럼을 추가하면 이 목록에도 반드시 추가할 것.",
+    "_comment_15_lower": "★ Oracle 전용 단계. Oracle 은 따옴표 없는 식별자를 대문자로 저장하므로 Debezium 이 CONTROL_LOOP_ID 처럼 대문자 필드명을 내보낸다. 그런데 배치 경로(CSV)는 소문자를 보내고, config/topics/raw.qm.qm-chemical.control-loop-defs.yaml 의 id_columns 도, consumer 의 d.get('control_loop_id') 도 소문자다. 변환하지 않으면 mapper 가 필드를 못 찾아 entity_key 가 비고 DQ required 에 걸려 전건 dlq.raw 로 간다. 컬럼을 추가하면 이 목록에도 반드시 추가할 것.",
     "transforms.lower.type": "org.apache.kafka.connect.transforms.ReplaceField$Value",
     "transforms.lower.renames": "CONTROL_LOOP_ID:control_loop_id,CONTROL_LOOP_NAME:control_loop_name,STEP_CODE:step_code,CV_TAG:cv_tag,CV_TARGET_TAG:cv_target_tag,CV_MEASUREMENT_EQUIPMENT_ID:cv_measurement_equipment_id,CV_TARGET_SOURCE_EQUIPMENT_ID:cv_target_source_equipment_id,MV_ACTUATOR_EQUIPMENT_IDS:mv_actuator_equipment_ids,RELATED_EVENT_TYPE_CODES:related_event_type_codes,DESCRIPTION:description",
     "transforms.lower.predicate": "onlyControlLoop",
 
-    "_comment_16_key": "메시지 키를 구조체에서 스칼라로 꺼낸다. lower 는 $Value 라 키에는 적용되지 않으므로 여기서는 Oracle 원본 대문자 필드명을 써야 한다. 꺼낸 값 자체(CL_FLAME_TEMP 등)는 원본 데이터가 이미 대문자라 배치 경로 키와 일치한다. control_loop_id 는 config/qm_chemical.yaml 의 qm.control_loop.id_columns 값이다 — publisher(_row_key)와 mapper(id_part)가 같은 규칙으로 키/entity_key 를 만들기 때문에 어긋나면 같은 엔티티가 다른 파티션·다른 entity_key 로 갈린다.",
+    "_comment_16_key": "메시지 키를 구조체에서 스칼라로 꺼낸다. lower 는 $Value 라 키에는 적용되지 않으므로 여기서는 Oracle 원본 대문자 필드명을 써야 한다. 꺼낸 값 자체(CL_FLAME_TEMP 등)는 원본 데이터가 이미 대문자라 배치 경로 키와 일치한다. control_loop_id 는 config/topics/raw.qm.qm-chemical.control-loop-defs.yaml 의 id_columns 값이다 → publisher(_row_key)와 mapper(id_part)가 같은 규칙으로 키/entity_key 를 만들기 때문에 어긋나면 같은 엔티티가 다른 파티션 / 다른 entity_key 로 갈린다.",
     "transforms.key.type": "org.apache.kafka.connect.transforms.ExtractField$Key",
     "transforms.key.field": "CONTROL_LOOP_ID",
     "transforms.key.predicate": "onlyControlLoop",

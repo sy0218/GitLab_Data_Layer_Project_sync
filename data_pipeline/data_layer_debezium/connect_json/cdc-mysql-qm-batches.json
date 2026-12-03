@@ -80,7 +80,7 @@
     "transforms.ts2.format": "yyyy-MM-dd HH:mm:ss",
     "transforms.ts2.predicate": "onlyBatches",
 
-    "_comment_15_key": "메시지 키를 {batch_id:...} 구조체에서 스칼라로 꺼낸다. batch_id 는 임의 선택이 아니라 config/qm_chemical.yaml 의 qm.batch.id_columns 값이다 — publisher(_row_key)와 mapper(id_part)가 같은 규칙으로 키/entity_key 를 만들기 때문에 어긋나면 같은 엔티티가 다른 파티션·다른 entity_key 로 갈린다.",
+    "_comment_15_key": "메시지 키를 {batch_id:...} 구조체에서 스칼라로 꺼낸다. batch_id 는 임의 선택이 아니라 config/topics/raw.qm.qm-chemical.batches.yaml 의 id_columns 값이다 → publisher(_row_key)와 mapper(id_part)가 같은 규칙으로 키/entity_key 를 만들기 때문에 어긋나면 같은 엔티티가 다른 파티션 / 다른 entity_key 로 갈린다.",
     "transforms.key.type": "org.apache.kafka.connect.transforms.ExtractField$Key",
     "transforms.key.field": "batch_id",
     "transforms.key.predicate": "onlyBatches",

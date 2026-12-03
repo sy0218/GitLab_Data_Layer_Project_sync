@@ -425,7 +425,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 | `global.objstore.endpoint` · `global.neo4jBoltUri` | 301-rustfs Service 이름/`ports.api`(어긋나면 301-rustfs 렌더가 fail) · 301-neo4j Service 이름/`ports.bolt`(저장소 안 커플링) |
 | `global.objstore.buckets` 의 키 | 301-rustfs `expireDays` 의 키(없는 키면 렌더 fail — 저장소 안 커플링) |
 | `global.objstore.buckets.harborBackup` · `global.harborRegistry` | `data_pipeline/scripts/harbor_backup.sh` 의 `BUCKET` · `REGISTRY` |
-| `global.env` 의 `CDM_OBJSTORE_*_PREFIX`·`*_KEY` 7키(버킷 안 오브젝트 경로 — 코드에 경로 상수가 없다, `AVRO_SCHEMA_PREFIX`·`CONNECTOR_JSON_PREFIX` 는 305 오브젝트 화면 분류용) | RustFS `config` 버킷 안 실제 경로(시드 `mc pipe` 는 레포 `data_pipeline/config`·`schemas` 상대경로 그대로 올린다 → 바꾸면 새 경로로 다시 시드) · `data_pipeline/tests` 2개(`test_sourcemap`·`test_rdb_generic_coverage`)의 env 기본값 |
+| `global.env` 의 `CDM_OBJSTORE_*_PREFIX`·`*_KEY` 7키(버킷 안 오브젝트 경로 — 코드에 경로 상수가 없다, `AVRO_SCHEMA_PREFIX`·`CONNECTOR_JSON_PREFIX` 는 305 오브젝트 화면 분류용) | RustFS `config` 버킷 안 실제 경로(시드 `mc pipe` 는 레포 `data_pipeline/config`·`schemas` 상대경로 그대로 올린다 → 바꾸면 새 경로로 다시 시드) · `data_pipeline/tests` 3개(`test_sourcemap`·`test_rdb_generic_coverage`·`test_golden_qm_chemical`)의 env 기본값 |
 | `global.env` 토픽 이름 8키 · `DATA_QUALITY_MAPPER_PREFIX` | 301-kafka `topics`(hook Job 이 만드는 목록) · 307 매퍼 라벨 `app: cdm-mapper`(저장소 안 커플링) |
 | `global.imageTag` | `build_and_push.sh <TAG>` |
 | 303-postgres Dockerfile 의 `FROM postgres:<X.Y>-…` 형식 | `.gitlab/scripts/postgres-tag.sh` 의 sed(형식이 바뀌면 태그 계산이 멈춘다) · 303 스키마의 `imageTag` 패턴(저장소 안 커플링) |

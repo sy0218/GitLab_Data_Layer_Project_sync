@@ -35,7 +35,7 @@
 
 - **수집** : `Batch` / `Socket` / `CDC`로 이기종 데이터를 `Kafka` → `raw.*` 토픽에 적재
 - **표준화** : `Mapper`가 `CDMEnvelope`로 변환 `Kafka` → `cdm-topic` 토픽에 적재
-- **확장** : **선언형 데이터 계약** = 새 도메인은 `config/<domain>.yaml` 추가로 처리 → 코드 수정 `X`
+- **확장** : **선언형 데이터 계약** = 새 토픽은 `config/topics/<토픽>.yaml` 추가로 처리 → 코드 수정 `X`
 - **분배** : `Consumer`가 `targets`를 보고 자기 저장소에만 저장
 - **품질** : `DQ` 실패 → `DLQ` / 설정 누락 → `Fail-Fast`
 - **식별키** : **`tenant:domain:entity_type:id`**
