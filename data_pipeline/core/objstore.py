@@ -202,15 +202,20 @@ def topic_raw_id_columns() -> dict[str, list[str]]:
 #   - 같은 출력 이름 = 같은 type / code → 토픽마다 ts 타입이 달라지는 일을 막는다
 # -----------------------
 def check_cross_topic_rules(docs: dict[str, dict]) -> None:
-    """entity 는 토픽끼리 겹치지 않고, 같은 출력 이름은 어느 토픽에서나 같은 규칙이어야 한다 (어기면 ValueError)."""
-    entity_topic: dict[str, str] = {}
+    """entity 는 같은 테넌트 안에서 토픽끼리 겹치지 않고, 같은 출력 이름은 테넌트와 상관없이
+    어느 토픽에서나 같은 규칙이어야 한다 (어기면 ValueError).
+
+    출력 이름 규칙을 전역으로 두는 이유 → 코드사전(_codes.yaml)을 전 테넌트가 같이 쓰고,
+    두 테넌트가 같은 테이블 / 라벨에 쓰면 컬럼 타입이 같아야 한다.
+    """
+    entity_topic: dict[tuple[str, str], str] = {}  # (tenant, entity) → 처음 선언한 토픽
     field_rule: dict[str, tuple[str, str]] = {}  # 출력 이름 → (규칙, 처음 선언한 토픽)
 
     for topic, doc in sorted(docs.items()):
-        entity = doc.get("entity")
-        if entity in entity_topic:
-            raise ValueError(f"entity 중복 {entity!r}: {entity_topic[entity]}, {topic}")
-        entity_topic[entity] = topic
+        key = (doc.get("tenant"), doc.get("entity"))
+        if key in entity_topic:
+            raise ValueError(f"entity 중복 {key[1]!r} (tenant={key[0]!r}): {entity_topic[key]}, {topic}")
+        entity_topic[key] = topic
 
         for raw_name, fspec in (doc.get("fields") or {}).items():
             fspec = fspec or {}

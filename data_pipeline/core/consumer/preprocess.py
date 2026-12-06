@@ -47,22 +47,26 @@ def has(entity_type: str, name: str) -> bool:
     return (entity_type, name) in _REG
 
 
-def check_coverage(stores: tuple[str, ...]) -> None:
-    """부팅 검증 — 이 컨슈머 store 의 YAML 타겟 ↔ 등록된 칸 1:1 강제. 불일치면 기동 실패.
+def check_coverage(stores: tuple[str, ...], tenant: str) -> None:
+    """부팅 검증 → 이 테넌트 / 이 store 의 YAML 타겟이 전부 등록된 칸을 갖는지. 빠지면 기동 실패.
 
     YAML↔칸 어긋남(drift)을 런타임 DLQ 가 아니라 기동 시점에 잡는다. 라우팅 자체는
-    봉투(env.metadata)가 담당하므로 YAML 은 여기서 검증에만 쓴다 — mapper 가 봉투에 실을
-    목적지와 같은 설정(MinIO 설정 버킷)이라 검증이 유효하다.
-    토픽 파일끼리의 규칙(entity 중복 / 같은 이름은 같은 type / code)도 여기서 같이 본다.
+    봉투(env.metadata)가 담당하므로 YAML 은 여기서 검증에만 쓴다 → mapper 가 봉투에 실을
+    목적지와 같은 설정(설정 버킷)이라 검증이 유효하다.
+    비교는 같음이 아니라 포함(⊆) → 다른 테넌트 엔티티의 칸(graph 는 import 로 전부 등록)은 남아도 된다.
+    토픽 파일끼리의 규칙(테넌트 안 entity 중복 / 같은 이름은 같은 type / code)도 여기서 같이 본다.
     """
     docs = objstore.topic_configs()
     for topic, doc in docs.items():
-        if not isinstance(doc, dict) or not {"entity", "targets"} <= doc.keys():
-            raise ValueError(f"'entity'/'targets' 키가 필요함: {topic}")
+        # tenant 도 필수 → .get() 으로 넘기면 tenant 없는 YAML 을 어느 컨슈머도 검사하지 않게 된다
+        if not isinstance(doc, dict) or not {"tenant", "entity", "targets"} <= doc.keys():
+            raise ValueError(f"'tenant'/'entity'/'targets' 키가 필요함: {topic}")
     objstore.check_cross_topic_rules(docs)
 
     declared: set[tuple[str, str]] = set()
     for doc in docs.values():
+        if doc["tenant"] != tenant:
+            continue  # 다른 테넌트 → 그 테넌트 컨슈머가 검사
         entity_type = doc["entity"]
         for t in doc["targets"]:
             target = StoreTarget(**t)
@@ -72,8 +76,6 @@ def check_coverage(stores: tuple[str, ...]) -> None:
                 raise RuntimeError(f"중복 타겟 name: ({entity_type!r}, {target.name!r})")
             declared.add((entity_type, target.name))
 
-    registered = set(_REG)
-    if declared != registered:
-        raise RuntimeError(
-            f"YAML↔칸 불일치(stores={stores}) — YAML만(칸 없음): {sorted(declared - registered)}, "
-            f"칸만(YAML 없음): {sorted(registered - declared)}")
+    missing = declared - set(_REG)
+    if missing:
+        raise RuntimeError(f"칸 없는 YAML 타겟(tenant={tenant}, stores={stores}): {sorted(missing)}")
