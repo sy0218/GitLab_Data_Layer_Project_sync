@@ -1,4 +1,4 @@
-"""CDM Graph Consumer — cdm-topic 을 소비해 그래프 DB 에 멱등 MERGE 하는 독립 워커.
+"""CDM Graph Consumer — <tenant>-cdm-topic 을 소비해 그래프 DB 에 멱등 MERGE 하는 독립 워커.
 
 담당 store: "Neo4j" (봉투 target.store 값). 실행: python -m cdm.cdm_consumer_graph.runner
 

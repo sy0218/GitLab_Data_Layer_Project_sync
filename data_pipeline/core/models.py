@@ -33,17 +33,17 @@ class StoreTarget:
 
 # =====================================
 # CDMEnvelope → 데이터 표준화 (데이터 + 출처 + 적재 목적지)
-# 전부 '와이어 값'이다 — mapper 가 raw 에서 만들어 cdm-topic 으로 흘려보낸다.
+# 전부 '와이어 값'이다 — mapper 가 raw 에서 만들어 <tenant>-cdm-topic 으로 흘려보낸다.
 # metadata(적재 목적지)도 mapper 가 config/topics/<토픽>.yaml 의 targets 를 봉투에 stamp 한다
 # (→ 이제 Kafka 에 실린다. '자기기술적 봉투'). consumer 는 registry 조회 대신 이 값으로 라우팅.
 # 와이어에선 ingest_ts + targets 가 중첩 metadata 안에 있고, 여기서 평탄하게 풀어 쓴다.
 # =====================================
 @dataclass
 class CDMEnvelope:
-    tenant_id: str  # 어느 회사 (4-Tier 키 1번째, 예: wonik)
+    tenant_id: str  # 어느 회사 (4-Tier 키 1번째, 예: samsung)
     domain_id: str  # 어떤 도메인 (4-Tier 키 2번째, 예: qm_chemical)
     entity_type: str  # 데이터 종류 (4-Tier 키 3번째, 예: qm.batch)
-    entity_key: str  # 4-Tier 키 전체 (예: wonik:qm_chemical:qm.batch:B00001)
+    entity_key: str  # 4-Tier 키 전체 (예: samsung:qm_chemical:qm.batch:B00001)
     data: dict[str, Any]  # 실제 데이터 본문
     ingest_ts: str  # raw.* 진입 시각(ISO8601, 계보 앵커). mapper 가 raw 토픽 타임스탬프(LogAppendTime)로 스탬프.
     metadata: list[StoreTarget] = field(default_factory=list)  # 이 봉투가 적재될 목적지 (mapper 가 config 에서 stamp → 와이어로 실려옴)

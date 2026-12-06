@@ -1,7 +1,7 @@
 # =============================================================================
 # [CDM Mapper 실행 엔진]
-#   - raw.* 토픽 1개 → cdm-topic (워커 스텁 qm_chemical_*.py 가 run() 호출)
-#   - 메시지 1건: JSON → 표준화 → CDM 봉투 → lineage → DQ 게이트 → cdm-topic
+#   - raw.* 토픽 1개 → <tenant>-cdm-topic (워커 스텁 qm_chemical_*.py 가 run() 호출 / 테넌트 = 토픽 YAML 의 tenant)
+#   - 메시지 1건: JSON → 표준화 → CDM 봉투 → lineage → DQ 게이트 → <tenant>-cdm-topic (헤더 store_mask)
 #   - 실패는 DLQ 로 격리, 배치 끝에 flush → lineage flush → commit (at-least-once)
 # =============================================================================
 from __future__ import annotations
@@ -180,7 +180,7 @@ def _map_message(
 
 
 # =====================================
-# mappers 본체 (kafka-raw → cdm-topic)
+# mappers 본체 (kafka-raw → <tenant>-cdm-topic)
 # =====================================
 def run(raw_topic: str, group_id: str):
     # =====================================

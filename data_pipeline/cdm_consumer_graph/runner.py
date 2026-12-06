@@ -1,4 +1,4 @@
-"""CDM Graph Consumer 진입점 — cdm-topic → 그래프 DB(멱등 MERGE) 적재.
+"""CDM Graph Consumer 진입점 — <tenant>-cdm-topic → 그래프 DB(멱등 MERGE) 적재.
 
 writer 만 여기서 조립하고 소비 루프는 core.consumer 가 담당한다.
 DB 교체 = 같은 계약(write/close)의 writer 구현 + 아래 한 줄 교체.
