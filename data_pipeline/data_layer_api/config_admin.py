@@ -59,7 +59,7 @@ TOPIC_TEMPLATE = """\
 #   예) - {{ name: RDB, store: Postgres, table_or_label: schema.table, conflict_cols: [id] }}
 #       - {{ name: GRAPH_DB, store: Neo4j, table_or_label: Label }}
 # =============================================================================
-tenant: wonik
+tenant: samsung                         # 테넌트 → RustFS config/<tenant>_bitmapping.yaml 이 있어야 매퍼가 뜬다
 domain: change_me                       # 도메인 (예: qm_chemical)
 entity: {topic}    # 엔티티 이름 → 토픽끼리 겹치지 않게 (예: qm.batch)
 id_columns: [id]                        # 표준화 후 이름

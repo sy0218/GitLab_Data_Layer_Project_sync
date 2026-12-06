@@ -6,10 +6,10 @@
 
 
 # ===============================================
-# [CDM Mapper] raw.* → cdm-topic
+# [CDM Mapper] raw.* → <tenant>-cdm-topic
 # ===============================================
 mapper:
-  # cdm-topic 파티션 수(3) 기준 병렬 처리
+  # raw.* 토픽 파티션 수(3) 기준 병렬 처리
   replicas: 1
 
   # 종료 전 현재 배치를 flush + commit할 최대 시간

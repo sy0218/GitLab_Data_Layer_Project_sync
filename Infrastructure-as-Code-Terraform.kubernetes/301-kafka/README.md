@@ -224,7 +224,7 @@ hostNetwork 라 클러스터 밖에서는 **노드 IP:9092** 로 직접 붙는�
 전부 적는다(한 대 죽어도 붙는다). 클라이언트는 bootstrap 뒤 브로커가 광고한 노드 IP 로 직접 간다.
 
 ```bash
-kafka-console-consumer.sh --bootstrap-server 192.168.56.38:9092,192.168.56.39:9092,192.168.56.40:9092 --topic cdm-topic --from-beginning
+kafka-console-consumer.sh --bootstrap-server 192.168.56.38:9092,192.168.56.39:9092,192.168.56.40:9092 --topic samsung-cdm-topic --from-beginning
 ```
 
 클러스터 안 워크로드도 공용 ConfigMap 의 `KAFKA_BOOTSTRAP` — 노드 IP 목록이라 안팎이 같은 주소다.

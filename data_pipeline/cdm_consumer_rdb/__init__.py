@@ -1,4 +1,4 @@
-"""CDM RDB Consumer — cdm-topic 을 소비해 관계형 DB 에 멱등 UPSERT 하는 독립 워커.
+"""CDM RDB Consumer — <tenant>-cdm-topic 을 소비해 관계형 DB 에 멱등 UPSERT 하는 독립 워커.
 
 담당 store: "Postgres" (봉투 target.store 값). 실행: python -m cdm.cdm_consumer_rdb.runner
 

@@ -1,4 +1,4 @@
-"""CDM Warehouse Consumer — cdm-topic 을 소비해 데이터 웨어하우스에 적재하는 독립 워커.
+"""CDM Warehouse Consumer — <tenant>-cdm-topic 을 소비해 데이터 웨어하우스에 적재하는 독립 워커.
 
 담당 store: "Iceberg" (봉투 target.store 값). 실행: python -m cdm.cdm_consumer_warehouse.runner
 

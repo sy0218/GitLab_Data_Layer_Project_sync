@@ -1,6 +1,6 @@
 # =========================================
 # [CDM Warehouse Consumer]
-# cdm-topic → 전처리 → Iceberg 적재
+# <tenant>-cdm-topic → 전처리 → Iceberg 적재
 #
 # 소비 루프는 core.consumer가 담당하고,
 # → 여기서는 Warehouse Writer만 연결한다.

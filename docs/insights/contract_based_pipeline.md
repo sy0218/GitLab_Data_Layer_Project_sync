@@ -32,7 +32,7 @@
 | Mapper 엔진 | 계약을 읽고 데이터 표준화 및 변환 |
 | DQ (Data Quality) | 데이터 품질 검증 |
 | DLQ | 잘못된 데이터 격리 |
-| Consumer | 목적지에 따라 데이터 저장 |
+| Consumer | 목적지에 따라 데이터 저장 (메시지 헤더로 자기 목적지만 골라 받음) |
 
 - 특히, `YAML`이 또 다른 프로그래밍 언어가 되지 않도록 변환 규칙을 세 가지로 제한했습니다.
 
@@ -57,35 +57,40 @@
 
 ```text
         📜 Data Contract
-        ├── topics/*.yaml
-        │     → 컬럼 매핑 / 타입 / 목적지
+        ├── config/topics/*.yaml
+        │     → 컬럼 매핑 / 타입 / 목적지 (파일 1개 = 토픽 1개)
         │
-        ├── _codes.yaml
+        ├── config/_codes.yaml
         │     → 공용 코드사전
         │
-        ├── raw/*.json
+        ├── config/<tenant>_bitmapping.yaml
+        │     → 저장소별 비트 번호 (컨슈머 라우팅용)
+        │
+        ├── schemas/raw/*.schema.json
         │     → 데이터 품질 규칙
         │
-        └── cdm_envelope.avsc
+        └── schemas/cdm_envelope.avsc
               → 메시지 구조 정의
                     │
                     ▼
-             ┌──────────────┐
-             │ Mapper Engine│
-             ├──────────────┤
-             │ 데이터 표준화 │
-             │ 메시지 봉투 생성│
-             │ 데이터 계보 기록│
-             │ DQ 검증       │
-             └──────┬───────┘
-                    │
-                    ▼
-                 Kafka
-                cdm-topic
-                    │
-           ┌────────┼────────┐
-           ▼        ▼        ▼
-        Postgres   Neo4j   Iceberg
+             ┌────────────────┐
+             │ Mapper Engine  │
+             ├────────────────┤
+             │ 데이터 표준화    │
+             │ 메시지 봉투 생성  │
+             │ 데이터 계보 기록  │
+             │ DQ 검증         │
+             │ 목적지 헤더 생성  │
+             └───────┬────────┘
+                     │
+                     ▼
+                   Kafka
+           <tenant>-cdm-topic          ← 테넌트마다 토픽 분리
+          (헤더 store_mask = 목적지 비트)
+                     │
+           ┌─────────┼─────────┐
+           ▼         ▼         ▼
+       Postgres    Neo4j    Iceberg     ← 헤더 비트가 내 것일 때만 메시지를 역직렬화 합니다.
 ```
 
 ---
@@ -124,16 +129,24 @@ fields:
   set_delta: { type: float }
 
 targets:
-  - name: RDB
-    store: Postgres
-    table_or_label: equipment.test_event_logs
-    conflict_cols: [id]
+  - { name: RDB,      store: Postgres, table_or_label: equipment.test_event_logs, conflict_cols: [id] }
+  - { name: GRAPH_DB, store: Neo4j,    table_or_label: Event }
 ```
 
 ### 3️⃣ Mapper Engine이 자동 변환
 
+> 위 원천 데이터와 계약을 실제 Mapper 에 넣어 나온 결과입니다.
+
+```text
+key     : samsung:qm_chemical:qm.event:E001
+headers : store_mask = 03 00 00 00 00 00 00 00     ← Postgres(0번 비트) | Neo4j(1번 비트)
+```
+
 ```json
 {
+  "tenant_id": "samsung",
+  "domain_id": "qm_chemical",
+  "entity_type": "qm.event",
   "entity_key": "samsung:qm_chemical:qm.event:E001",
   "data": {
     "id": "E001",
@@ -142,10 +155,17 @@ targets:
     "set_delta": 0.5
   },
   "metadata": {
-    "targets": ["Postgres"]
+    "ingest_ts": "2026-11-24T09:00:01+09:00",
+    "targets": [
+      { "name": "RDB",      "store": "Postgres", "table_or_label": "equipment.test_event_logs", "conflict_cols": ["id"] },
+      { "name": "GRAPH_DB", "store": "Neo4j",    "table_or_label": "Event",                     "conflict_cols": [] }
+    ]
   }
 }
 ```
+
+- 봉투(`value`)에는 데이터와 **어디에 어떻게 저장할지**(테이블 이름 / 충돌키)가 담깁니다.
+- 헤더에는 **어느 저장소로 가는지**만 비트로 담깁니다 → 컨슈머가 봉투를 풀기 전에 볼 수 있습니다. (6장)
 
 ## 4️⃣ Kafka를 거쳐 목적지에 적재
 
@@ -159,12 +179,14 @@ YAML Contract 읽기
 컬럼명 / 타입 / 코드값 변환
    │
    ▼
-entity_key 및 메시지 봉투 생성
+entity_key 및 메시지 봉투 생성 + 목적지 헤더(store_mask)
    │
    ▼
 DQ 검증
    │
-   ├── 성공 → cdm-topic → Consumer → 저장소
+   ├── 성공 → <tenant>-cdm-topic → Consumer: 헤더 비트 확인
+   │                                   ├── 내 것    → 봉투를 풀어 저장소에 적재
+   │                                   └── 내 것 아님 → 풀지 않고 건너뜀
    │
    └── 실패 → DLQ → 확인 및 재처리
 ```
@@ -182,6 +204,9 @@ DQ 검증
 | 데이터 품질이 나쁘면? | 해당 행만 `DLQ`로 격리 |
 | 저장소가 추가되면? | 메시지에 `targets`를 포함해 `Consumer` 와 역할 분리 |
 | 동일한 엔티티를 어떻게 식별할까? | `id_columns` 기반으로 `entity_key` 생성 |
+| 컨슈머가 남의 메시지까지 풀어야 할까? | 헤더 비트마스크로 **역직렬화 전에 필터합니다.** |
+| 테넌트가 늘어나면? | 테넌트마다 토픽 / 비트 매핑을 분리 |
+
 
 ---
 </br>
@@ -245,6 +270,7 @@ contracts/
 | `Neo4j` 관계 생성은 별도 코드 필요 | 관계 구조도 계약으로 선언 |
 | `YAML`, `JSON Schema`, `Avro`가 분리됨 | 하나의 계약에서 스키마 생성 고민 |
 | 신규 토픽 추가 작업이 여전히 많음 | `DDL` 및 워커 설정 자동 생성 |
+| 테넌트 추가 시 토픽 / 비트 매핑 / 컨슈머 배포를 손으로 맞춤 | 테넌트 목록 하나에서 자동 생성 고민 |
 | 계약 버전 관리 부족 | 버전 및 호환성 검증 |
 | 데이터 설명 정보 부족 | 소유자, 설명, 갱신 주기 추가 |
 
@@ -254,6 +280,7 @@ contracts/
 # 8. 🤓 작업을 통해 배운 점
 
 - 이번 작업에서 가장 중요했던 것은 **새로운 데이터를 추가하는 방식 자체를 바꿨다는 점**입니다.
+- 그리고 계약에 목적지를 담는 것에서 끝나지 않고, **그 정보를 어디에 두느냐 (봉투 안 / 헤더)** 가 처리 비용을 바꾼다는 것도 배웠습니다.
 
 
 ### 기존에는 새로운 데이터가 들어오면 코드를 작성했습니다.

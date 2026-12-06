@@ -2,7 +2,7 @@
 # [307-pipeline]
 #
 # CDM 파이프라인 워커 → 매퍼 8종 · 컨슈머 3종 · 계보 컨슈머 · TCP 수집기
-#   raw.* ─(cdm-mapper)→ cdm-topic ─(cdm-consumer-rdb/graph/warehouse)→ PG / Neo4j / Iceberg
+#   raw.* ─(cdm-mapper)→ <tenant>-cdm-topic ─(cdm-consumer-{rdb,graph,warehouse}-<tenant>)→ PG / Neo4j / Iceberg
 #   lineage-topic ─(cdm-lineage-consumer)→ PG    장비 push ─(tcp-socket-collector)→ raw.*
 #
 # 설계

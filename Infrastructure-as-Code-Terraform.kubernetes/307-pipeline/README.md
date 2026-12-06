@@ -1,13 +1,13 @@
 # 307-pipeline
 
-**CDM 파이프라인 워커.** `raw.*` → 매퍼 → `cdm-topic` → 컨슈머 3종(PostgreSQL / Neo4j / Iceberg) + 계보 컨슈머 + 장비 TCP 수집기.
+**CDM 파이프라인 워커.** `raw.*` → 매퍼 → `<tenant>-cdm-topic` → 컨슈머 3종 × 테넌트(PostgreSQL / Neo4j / Iceberg) + 계보 컨슈머 + 장비 TCP 수집기.
 전부 PVC 없는 Deployment 이고 리슨 포트가 없어 readiness 는 워커가 직접 만드는 준비 파일(`/tmp/ready`)이다.
 **Argo CD 앱 `pipeline`** — develop merge 후 GitLab CD 가 배포한다(`helm install/upgrade` 를 쓰지 않는다). 처음부터 Argo 로 설치해(2026-11-20) helm 릴리스 기록이 없다.
 
 | 오브젝트 | 이름 | 역할 |
 |---|---|---|
-| Deployment ×8 | `cdm-mapper-<모듈>` | `raw.*` → CDM → `cdm-topic`. 이미지 하나 + 모듈별 `command`. 라벨 `app=cdm-mapper`,`cdm.mapper/module=<모듈>` 은 **305-api DQ 적용과의 계약**. `RollingUpdate` |
-| Deployment ×3 | `cdm-consumer-{rdb,graph,warehouse}` | `cdm-topic` → PostgreSQL / Neo4j / Iceberg. 이름 = 라벨 app = 컨슈머 그룹. `RollingUpdate` |
+| Deployment ×8 | `cdm-mapper-<모듈>` | `raw.*` → CDM → `<tenant>-cdm-topic`(테넌트 = 토픽 YAML 의 `tenant`, 헤더 `store_mask` 를 붙인다). 이미지 하나 + 모듈별 `command`. 라벨 `app=cdm-mapper`,`cdm.mapper/module=<모듈>` 은 **305-api DQ 적용과의 계약**. `RollingUpdate` |
+| Deployment ×3 × 테넌트 | `cdm-consumer-{rdb,graph,warehouse}-<tenant>` | `<tenant>-cdm-topic` → PostgreSQL / Neo4j / Iceberg. 이름 = 라벨 app = 컨슈머 그룹(300 의 `{tenant}` 템플릿을 코드가 env `CDM_TENANT` 로 채운다). 헤더 비트가 자기 저장소가 아니면 역직렬화 없이 건너뛴다. `RollingUpdate` |
 | Deployment | `cdm-lineage-consumer` | `lineage-topic` → PostgreSQL(계보). 본 경로와 분리돼 계보 DB 장애가 파이프라인을 멈추지 않는다. `RollingUpdate` |
 | Deployment | `tcp-socket-collector` | 장비 push → `raw.*`. **hostNetwork + nodeAffinity**(`tcpSocket.nodeNames`) — 리슨 포트가 런타임 DB 값이라 Service 가 없다. `Recreate`(같은 포트를 두 파드가 못 연다) |
 | ConfigMap | `hdfs-client-config` | warehouse 컨슈머가 `/etc/hadoop/conf` 로 마운트하는 `core-site.xml`/`hdfs-site.xml` — `global.hadoop`(nameservice · namenode.nodeNames × nodes 표 · ports.namenodeRpc) 파생. 파드 템플릿의 `checksum/hdfs-client` 로 sync 만으로 롤아웃 |
@@ -142,6 +142,9 @@ kubectl -n data-layer rollout status deploy/cdm-mapper-qm-chemical-batches --tim
 - `mapper.terminationGracePeriodSeconds`(300) 는 배포·노드 drain 때 배치 드레인 상한이다. DQ 적용 재기동은 이 값을 쓰지 않는다 —
   305-api 가 파드 삭제 요청에 300 의 `DATA_QUALITY_RESTART_DRAIN_TIMEOUT`(180)을 직접 실어 보내고, 그 180 + 재기동 대기 60 = 240 이
   305-api `ingress.proxyReadTimeout`(300) 안에 들어야 한다 — 그 둘이 사슬이다.
+- **`consumer.tenants` 는 테넌트 목록**이다 — 한 줄 = 컨슈머 3종(`cdm-consumer-<종류>-<tenant>`, env `CDM_TENANT`). 이름은 Deployment / 토픽 / 버킷 키에 그대로 들어가 소문자·숫자·`-` 40자 이하(스키마).
+  테넌트를 더하면 같은 커밋에 301-kafka `topics`(`<tenant>-cdm-topic` + 컨슈머 DLQ 3개)를 늘리고, 배포 전에 RustFS `config/<tenant>_bitmapping.yaml` 을 시드한다(없으면 매퍼·컨슈머 기동 실패).
+  ⚠ Deployment 이름이 바뀌는 변경(테넌트 이름 변경·제거)은 옛 Deployment 가 prune 대기로 남는다 → CD 의 `argocd app sync` 가 `N resources require pruning` 으로 실패한다(배포 자체는 성공). 확인 뒤 관리자가 `argocd app sync pipeline --prune` → deploy 잡 Retry.
 - `consumer.kinds.<종류>.fromConfigMap / fromSecret` 은 '코드가 읽는 이름 → 공용 오브젝트 키' 번역표다.
   이름이 같은 값은 envFrom 으로 들어오므로 적지 않는다(rdb 는 번역할 것이 없다).
   lineage·tcp-socket 은 종류가 하나라 번역표가 values 가 아니라 템플릿 `env:` 에 있다 — `LINEAGE_PG_DSN`·`TCP_SOCKET_PG_DSN` ← `PLATFORM_PG_DSN`,
