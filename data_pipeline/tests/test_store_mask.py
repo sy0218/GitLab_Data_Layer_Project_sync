@@ -163,8 +163,8 @@ class MapMessageHeaders(unittest.TestCase):
         gate = types.SimpleNamespace(violations=lambda row: [])
         lineage = types.SimpleNamespace(emit=lambda *a, **k: None)
         mapper_runner._map_message(Msg(), _source_map(), gate, Producer(), lineage,
-                                   "samsung_cdm_topic", "dlq-cdm-topic", "dlq.raw", headers)
-        self.assertEqual(sent, [("cdm", "samsung_cdm_topic", headers)])
+                                   "samsung-cdm-topic", "dlq-cdm-topic", "dlq.raw", headers)
+        self.assertEqual(sent, [("cdm", "samsung-cdm-topic", headers)])
 
 
 # =============================================================================
@@ -283,7 +283,7 @@ class ConsumerRunOneBatch(_RepoBucket):
 
         env = {
             "CDM_TENANT": _TENANT, "KAFKA_BOOTSTRAP": "x", "SCHEMA_REGISTRY_URL": "x",
-            "LINEAGE_TOPIC": "lineage-topic", "CDM_TOPIC": "{tenant}_cdm_topic",
+            "LINEAGE_TOPIC": "lineage-topic", "CDM_TOPIC": "{tenant}-cdm-topic",
             "CDM_CONSUMER_RDB_GROUP": "cdm-consumer-rdb-{tenant}",
             "CDM_CONSUMER_RDB_DLQ_TOPIC": "dlq-cdm-consumer-rdb-{tenant}",
             "CDM_CONSUMER_RDB_BATCH_SIZE": "500", "CDM_CONSUMER_RDB_BATCH_TIME": "1",
@@ -299,7 +299,7 @@ class ConsumerRunOneBatch(_RepoBucket):
             with self.assertRaises(_Stop):
                 consumer_mod.run("rdb", ("Postgres",), Writer())
 
-        self.assertEqual(seen["subscribe"], ["samsung_cdm_topic"])
+        self.assertEqual(seen["subscribe"], ["samsung-cdm-topic"])
         self.assertEqual(seen["group"], "cdm-consumer-rdb-samsung")
         self.assertEqual(seen["deser"], ["A"])                        # B 는 비트로, C 는 헤더 없음으로 안 풂
         self.assertEqual(seen["write"], ["mes.test_batches"])          # A 만 적재
