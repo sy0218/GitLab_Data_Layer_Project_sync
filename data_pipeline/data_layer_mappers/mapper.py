@@ -11,6 +11,7 @@ from __future__ import annotations
 import yaml
 
 from .transform import EntityTransform, TransformError, compile_codes, compile_entity
+from ..core.models import STORE_MASK_HEADER
 
 __all__ = ["SourceMap", "TransformError", "load_source_map"]
 
@@ -166,6 +167,26 @@ class SourceMap:
                 "targets": targets,
             },
         }
+    
+    
+    @property
+    def tenant(self) -> str:
+        return self._tenant
+
+    # -------------------------------------------------------------------------
+    # 2-4. Store 비트마스크 헤더 생성
+    # - targets에 등록된 Store의 비트를 활성화하여 바이너리 헤더 생성
+    # - 토픽별 대상 Store는 고정되므로 생성한 헤더를 재사용
+    # → 비트 매핑이 없는 Store는 설정 오류로 기동 실패
+    # -------------------------------------------------------------------------
+    def store_headers(self, bits: dict[str, int], width: int) -> list[tuple[str, bytes]]:
+        mask = 0
+        for target in self._targets:
+            store = target["store"]
+            if store not in bits:
+                raise ValueError(f"{self._tenant}: store {store!r} 가 비트 매핑에 없음")
+            mask |= 1 << bits[store]
+        return [(STORE_MASK_HEADER, mask.to_bytes(width, "little"))]
 
 
 # =============================================================================

@@ -12,6 +12,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+# =====================================
+# CDM 메시지 헤더
+#   - Store 처리 대상을 나타내는 비트마스크
+#   → 비트 번호는 config/{tenant}_bitmapping.yaml 기준
+# =====================================
+STORE_MASK_HEADER = "store_mask"
+
 
 # =====================================
 # StoreTarget → "이 데이터를 어디에 저장할지" 한 곳
