@@ -5,8 +5,8 @@
 # CDM 표준형으로 도착한다. RDB 적재는 전 엔티티가 '표준형을 컬럼으로 1:1 투영'뿐이라
 # (구조 변환 0 — 있던 8개 칸 전부 평면 매핑이었다) 엔티티별 파일 대신 등록 루프 하나로 접는다.
 #
-# 등록 목록의 단일 출처 = config/topics/*.yaml (Postgres 타겟이 있는 엔티티 전부):
-#   - check_coverage(YAML 타겟 ↔ 등록 칸 1:1, 기동 검증)와 구성상 자동 정합.
+# 등록 목록의 단일 출처 = config/topics/*.yaml (이 테넌트의 Postgres 타겟이 있는 엔티티 전부):
+#   - check_coverage(이 테넌트 YAML 타겟 ⊆ 등록 칸, 기동 검증)와 구성상 자동 정합.
 #   - 투영 컬럼 = fields 의 출력 이름(선언 순서). fields 없는 엔티티는 등록하지 않는다
 #     → 그 엔티티에 Postgres 타겟이 있으면 check_coverage 가 기동을 막는다(설정 누락 = 실패).
 #   - 손으로 쓴 칸이 필요하면 qm_<entity>.py 로 만들어 register_from_config() 전에
@@ -43,10 +43,15 @@ def _make(columns: list[str]):
     return _pg
 
 
-def register_from_config(stores: tuple[str, ...] = ("Postgres",)) -> int:
-    """config/topics/*.yaml 의 Postgres 타겟 전부에 제네릭 칸을 등록한다. 반환 = 등록 수."""
+def register_from_config(stores: tuple[str, ...] = ("Postgres",), *, tenant: str) -> int:
+    """config/topics/*.yaml 중 이 테넌트의 Postgres 타겟 전부에 제네릭 칸을 등록한다. 반환 = 등록 수.
+
+    tenant 는 키워드 전용 → 옛 호출 register_from_config(STORES) 가 남아 있으면 TypeError 로 바로 드러난다.
+    """
     count = 0
     for doc in objstore.topic_configs().values():
+        if doc.get("tenant") != tenant:
+            continue  # 다른 테넌트 → 그 테넌트 컨슈머 몫 (같은 entity 라도 fields 가 다를 수 있다)
         entity_type = doc.get("entity")
         fields = doc.get("fields") or {}
         if not fields:

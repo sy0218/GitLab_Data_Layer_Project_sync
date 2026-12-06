@@ -17,6 +17,7 @@
 #     CDM_OBJSTORE_CODES_KEY           : 공용 코드사전 키 (config/_codes.yaml)
 #     CDM_OBJSTORE_RAW_SCHEMA_PREFIX   : Raw DQ 규칙 prefix (schemas/raw/)
 #     CDM_OBJSTORE_CDM_ENVELOPE_KEY    : CDM Envelope Avro Schema 키 (schemas/cdm_envelope.avsc)
+#     CDM_OBJSTORE_STORE_BITS_KEY      : 테넌트 store 비트 매핑 키 템플릿 (config/{tenant}_bitmapping.yaml)
 # =============================================================================
 from __future__ import annotations
 
@@ -159,6 +160,23 @@ def codes_doc() -> dict:
 
 
 # -----------------------
+# 테넌트 store 비트 매핑 로드
+# -----------------------
+def store_bits(tenant: str) -> tuple[dict[str, int], int]:
+    """{tenant}_bitmapping.yaml 로드 / 검증 → ({store: 비트 번호}, width_bytes)."""
+    doc = get_yaml(_env("CDM_OBJSTORE_STORE_BITS_KEY").format(tenant=tenant))
+    bits, width = doc["stores"], doc["width_bytes"]
+    used = list(bits.values())
+    if not used:
+        raise ValueError(f"{tenant}: stores 가 비어 있음")
+    if len(used) != len(set(used)):
+        raise ValueError(f"{tenant}: 비트 번호 중복 {bits}")
+    if min(used) < 0 or max(used) >= width * 8:
+        raise ValueError(f"{tenant}: 비트 번호는 0 ~ {width * 8 - 1} (width_bytes={width})")
+    return bits, width
+
+
+# -----------------------
 # Raw ID 컬럼 매핑
 # -----------------------
 def raw_id_columns(spec: dict) -> list[str]:
@@ -184,15 +202,20 @@ def topic_raw_id_columns() -> dict[str, list[str]]:
 #   - 같은 출력 이름 = 같은 type / code → 토픽마다 ts 타입이 달라지는 일을 막는다
 # -----------------------
 def check_cross_topic_rules(docs: dict[str, dict]) -> None:
-    """entity 는 토픽끼리 겹치지 않고, 같은 출력 이름은 어느 토픽에서나 같은 규칙이어야 한다 (어기면 ValueError)."""
-    entity_topic: dict[str, str] = {}
+    """entity 는 같은 테넌트 안에서 토픽끼리 겹치지 않고, 같은 출력 이름은 테넌트와 상관없이
+    어느 토픽에서나 같은 규칙이어야 한다 (어기면 ValueError).
+
+    출력 이름 규칙을 전역으로 두는 이유 → 코드사전(_codes.yaml)을 전 테넌트가 같이 쓰고,
+    두 테넌트가 같은 테이블 / 라벨에 쓰면 컬럼 타입이 같아야 한다.
+    """
+    entity_topic: dict[tuple[str, str], str] = {}  # (tenant, entity) → 처음 선언한 토픽
     field_rule: dict[str, tuple[str, str]] = {}  # 출력 이름 → (규칙, 처음 선언한 토픽)
 
     for topic, doc in sorted(docs.items()):
-        entity = doc.get("entity")
-        if entity in entity_topic:
-            raise ValueError(f"entity 중복 {entity!r}: {entity_topic[entity]}, {topic}")
-        entity_topic[entity] = topic
+        key = (doc.get("tenant"), doc.get("entity"))
+        if key in entity_topic:
+            raise ValueError(f"entity 중복 {key[1]!r} (tenant={key[0]!r}): {entity_topic[key]}, {topic}")
+        entity_topic[key] = topic
 
         for raw_name, fspec in (doc.get("fields") or {}).items():
             fspec = fspec or {}

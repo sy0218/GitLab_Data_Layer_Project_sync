@@ -107,7 +107,8 @@ def _map_message(
     lineage,
     cdm_topic: str, 
     cdm_dlq_topic: str, 
-    quality_dlq_topic: str
+    quality_dlq_topic: str,
+    cdm_headers: list[tuple[str, bytes]]
 ) -> None:
     # -------------------------------------
     # 1) 데이터 표준화 및 CDM 봉투 생성
@@ -162,7 +163,8 @@ def _map_message(
         kafka_producer.produce_avro(
             cdm_topic,
             envelope,
-            key=entity_key
+            key=entity_key,
+            headers=cdm_headers
         )
 
     except Exception as exc:
@@ -210,8 +212,12 @@ def run(raw_topic: str, group_id: str):
     # avro 스키마 관련 (봉투 스키마는 오브젝트 스토리지 설정 버킷 → cdm.core.objstore)
     schema_registry_url = _env("SCHEMA_REGISTRY_URL")
 
+    # raw topic → CDM 변환 규칙 로드
+    cdm_rules = load_source_map(raw_topic)
+
     # kafka 토픽 관련
-    cdm_topic = _env("CDM_TOPIC")
+    cdm_topic = _env("CDM_TOPIC").format(tenant=cdm_rules.tenant)
+    cdm_headers = cdm_rules.store_headers(*objstore.store_bits(cdm_rules.tenant))
     lineage_topic = _env("LINEAGE_TOPIC")
     cdm_dlq_topic = _env("CDM_DLQ_TOPIC")
     quality_dlq_topic = _env("DATA_QUALITY_DLQ_TOPIC")
@@ -219,13 +225,6 @@ def run(raw_topic: str, group_id: str):
     # kafka consume 폴링 관련
     consume_batch_size = int(_env("CDM_WORK_BATCH_SIZE"))
     consume_batch_timeout_sec = float(_env("CDM_WORK_BATCH_TIME"))
-
-
-    # =====================================
-    # raw topic → CDM 변환 규칙 로드
-    # config/topics/<raw_topic>.yaml 이 없으면(미등록 토픽) 여기서 기동 실패
-    # =====================================
-    cdm_rules = load_source_map(raw_topic)
 
 
     # =====================================
@@ -267,7 +266,7 @@ def run(raw_topic: str, group_id: str):
     # 메인 루프
     # =====================================
     try:
-        log.info("cdm-mapper started topic=%s group=%s", raw_topic, group_id)
+        log.info("cdm-mapper started topic=%s → %s group=%s", raw_topic, cdm_topic, group_id)
 
         while running:
             # =====================================
@@ -302,7 +301,8 @@ def run(raw_topic: str, group_id: str):
                     msg, cdm_rules, 
                     quality_gate, kafka_producer, 
                     lineage, cdm_topic, 
-                    cdm_dlq_topic, quality_dlq_topic
+                    cdm_dlq_topic, quality_dlq_topic,
+                    cdm_headers
                 )
 
             # =====================================

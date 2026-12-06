@@ -1,13 +1,15 @@
 # ===============================================
-# [CDM Consumer Deployment ×3]
-# rdb / graph / warehouse
+# [CDM Consumer Deployment → 테넌트 × 3]
+# rdb / graph / warehouse 를 consumer.tenants 마다
 #
-# - 모두 cdm-topic을 독립 Consumer Group으로 소비
+# - 테넌트마다 <tenant>-cdm-topic 을 종류별 독립 Consumer Group으로 소비
+#   → 토픽 / 그룹 / DLQ / 비트 매핑 이름은 300 의 {tenant} 템플릿을 코드가 CDM_TENANT 로 채운다
 # - 종류별 차이: 이미지 + 환경변수 매핑 + HDFS 사용 여부
 # - readiness: 그룹 합류 후 워커가 만드는 /tmp/ready 확인 (포트가 없어 exec)
 # ===============================================
 
-{{- range $kind, $c := .Values.consumer.kinds }}
+{{- range $tenant := .Values.consumer.tenants }}
+{{- range $kind, $c := $.Values.consumer.kinds }}
 
 ---
 
@@ -15,20 +17,21 @@ apiVersion: apps/v1
 kind: Deployment
 
 metadata:
-  name: cdm-consumer-{{ $kind }}
+  name: cdm-consumer-{{ $kind }}-{{ $tenant }}
   namespace: {{ $.Values.global.namespace }}
   labels:
-    app: cdm-consumer-{{ $kind }}
+    app: cdm-consumer-{{ $kind }}-{{ $tenant }}
     app.kubernetes.io/name: cdm-consumer-{{ $kind }}
     app.kubernetes.io/component: cdm-consumer
     app.kubernetes.io/part-of: data-layer
+    cdm.consumer/tenant: {{ $tenant }}
 
 spec:
   replicas: {{ $.Values.consumer.replicas }}
 
   selector:
     matchLabels:
-      app: cdm-consumer-{{ $kind }}
+      app: cdm-consumer-{{ $kind }}-{{ $tenant }}
 
   template:
     metadata:
@@ -39,10 +42,11 @@ spec:
       {{- end }}
 
       labels:
-        app: cdm-consumer-{{ $kind }}
+        app: cdm-consumer-{{ $kind }}-{{ $tenant }}
         app.kubernetes.io/name: cdm-consumer-{{ $kind }}
         app.kubernetes.io/component: cdm-consumer
         app.kubernetes.io/part-of: data-layer
+        cdm.consumer/tenant: {{ $tenant }}
 
     spec:
       # 불필요한 Service 환경변수 자동 주입 방지
@@ -69,8 +73,11 @@ spec:
             - secretRef:
                 name: data-layer-secrets
 
-          {{- if or $c.fromConfigMap $c.fromSecret $c.hdfs }}
           env:
+            # 토픽 / 그룹 / DLQ / 비트 매핑 이름의 {tenant} 를 채운다
+            - name: CDM_TENANT
+              value: {{ $tenant | quote }}
+
             {{- range $name, $key := $c.fromConfigMap }}
             # 종류별 환경변수 이름으로 ConfigMap 값을 매핑
             - name: {{ $name }}
@@ -96,7 +103,6 @@ spec:
             - name: HADOOP_CONF_DIR
               value: /etc/hadoop/conf
             {{- end }}
-          {{- end }}
 
           {{- if $c.hdfs }}
           # HDFS 클라이언트 설정 마운트
@@ -119,4 +125,5 @@ spec:
             name: hdfs-client-config
       {{- end }}
 
+{{- end }}
 {{- end }}

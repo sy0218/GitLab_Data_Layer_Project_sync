@@ -230,11 +230,12 @@ global:
 
     # [Kafka Topics]
     # Producer / Consumer 간 공통 Topic 규칙 → 토픽 생성은 301-kafka topics 목록이라 이름을 바꾸면 거기도 같은 커밋에
-    CDM_TOPIC: "cdm-topic"
-    CDM_DLQ_TOPIC: "dlq-cdm-topic"
-    CDM_CONSUMER_RDB_DLQ_TOPIC: "dlq-cdm-consumer-rdb"
-    CDM_CONSUMER_GRAPH_DLQ_TOPIC: "dlq-cdm-consumer-graph"
-    CDM_CONSUMER_WAREHOUSE_DLQ_TOPIC: "dlq-cdm-consumer-warehouse"
+    # {tenant} 는 코드가 채운다 → 매퍼는 토픽 YAML 의 tenant, 컨슈머는 307 이 넣는 CDM_TENANT (300 스키마가 {tenant} 를 강제)
+    CDM_TOPIC: "{tenant}-cdm-topic"
+    CDM_DLQ_TOPIC: "dlq-cdm-topic"  # 매퍼 DLQ → raw 로 되돌리는 경로라 테넌트 없음
+    CDM_CONSUMER_RDB_DLQ_TOPIC: "dlq-cdm-consumer-rdb-{tenant}"
+    CDM_CONSUMER_GRAPH_DLQ_TOPIC: "dlq-cdm-consumer-graph-{tenant}"
+    CDM_CONSUMER_WAREHOUSE_DLQ_TOPIC: "dlq-cdm-consumer-warehouse-{tenant}"
     # raw 단계 DLQ 는 하나 → tcp-socket 의 TCP_SOCKET_DLQ_TOPIC 은 307 이 이 키를 valueFrom 으로 번역한다
     DATA_QUALITY_DLQ_TOPIC: "dlq.raw"
     LINEAGE_TOPIC: "lineage-topic"
@@ -253,6 +254,8 @@ global:
     CDM_OBJSTORE_RAW_SCHEMA_PREFIX: "schemas/raw/"
     CDM_OBJSTORE_CDM_ENVELOPE_KEY: "schemas/cdm_envelope.avsc"
     CDM_OBJSTORE_LINEAGE_EVENT_KEY: "schemas/lineage_event.avsc"
+    # store_mask 헤더의 비트 번호 → 테넌트마다 하나 (범위 = 그 테넌트의 cdm 토픽), {tenant} 는 코드가 채운다
+    CDM_OBJSTORE_STORE_BITS_KEY: "config/{tenant}_bitmapping.yaml"
     # api 오브젝트 화면의 탭 분류용 (파이프라인은 안 읽는다) → 위 두 .avsc 키는 AVRO_SCHEMA_PREFIX 아래여야 Avro 탭에 보인다
     CDM_OBJSTORE_AVRO_SCHEMA_PREFIX: "schemas/"
     CDM_OBJSTORE_CONNECTOR_JSON_PREFIX: "debezium/connect_json/"
@@ -270,17 +273,18 @@ global:
     CDM_WORK_BATCH_TIME: "60.0"
     CDM_TZ: "Asia/Seoul"
 
-    CDM_CONSUMER_RDB_GROUP: "cdm-consumer-rdb"
+    # 컨슈머 그룹도 테넌트마다 → {tenant} 는 307 이 넣는 CDM_TENANT
+    CDM_CONSUMER_RDB_GROUP: "cdm-consumer-rdb-{tenant}"
     CDM_CONSUMER_RDB_BATCH_SIZE: "500"
     CDM_CONSUMER_RDB_BATCH_TIME: "60.0"
     CDM_CONSUMER_RDB_LOG_LEVEL: "INFO"
 
-    CDM_CONSUMER_GRAPH_GROUP: "cdm-consumer-graph"
+    CDM_CONSUMER_GRAPH_GROUP: "cdm-consumer-graph-{tenant}"
     CDM_CONSUMER_GRAPH_BATCH_SIZE: "500"
     CDM_CONSUMER_GRAPH_BATCH_TIME: "60.0"
     CDM_CONSUMER_GRAPH_LOG_LEVEL: "INFO"
 
-    CDM_CONSUMER_WAREHOUSE_GROUP: "cdm-consumer-warehouse"
+    CDM_CONSUMER_WAREHOUSE_GROUP: "cdm-consumer-warehouse-{tenant}"
     CDM_CONSUMER_WAREHOUSE_BATCH_SIZE: "500"
     CDM_CONSUMER_WAREHOUSE_BATCH_TIME: "60.0"
     CDM_CONSUMER_WAREHOUSE_LOG_LEVEL: "INFO"

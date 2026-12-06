@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from fnmatch import fnmatchcase
 from typing import Any, TypeVar
 
 from confluent_kafka import ConsumerGroupTopicPartitions, KafkaException, TopicPartition
@@ -44,12 +45,13 @@ T = TypeVar("T")
 
 # 토픽명 → 화면 분류. 위에서부터 처음 맞는 규칙이 이긴다.
 # (dlq 규칙이 cdm/raw 보다 위 — 'dlq-cdm-topic', 'dlq.raw' 는 DLQ 로 잡혀야 한다)
+# 접두어가 아니라 패턴 → 테넌트별 cdm 토픽은 테넌트가 앞에 붙는다(<tenant>-cdm-topic)
 _CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("internal", ("_",)),        # __consumer_offsets, _schemas — Kafka/SR 내부 토픽
-    ("dlq", ("dlq",)),           # dlq.raw, dlq-cdm-topic, dlq-cdm-consumer-*, dlq-lineage
-    ("raw", ("raw.",)),          # 수집기가 발행하는 원천 토픽
-    ("cdm", ("cdm",)),           # 매퍼 출력(cdm-topic)
-    ("lineage", ("lineage",)),   # 계보 이벤트
+    ("internal", ("_*",)),                 # __consumer_offsets, _schemas — Kafka/SR 내부 토픽
+    ("dlq", ("dlq*",)),                    # dlq.raw, dlq-cdm-topic, dlq-cdm-consumer-*-<tenant>, dlq-lineage
+    ("raw", ("raw.*",)),                   # 수집기가 발행하는 원천 토픽
+    ("cdm", ("cdm*", "*-cdm-topic")),      # 매퍼 출력(<tenant>-cdm-topic, 옛 공용 cdm-topic)
+    ("lineage", ("lineage*",)),            # 계보 이벤트
 )
 _DEFAULT_CATEGORY = "etc"
 
@@ -94,8 +96,8 @@ def _call(what: str, fn: Callable[[], T]) -> T:
 
 
 def categorize(name: str) -> str:
-    for category, prefixes in _CATEGORY_RULES:
-        if any(name.startswith(prefix) for prefix in prefixes):
+    for category, patterns in _CATEGORY_RULES:
+        if any(fnmatchcase(name, pattern) for pattern in patterns):
             return category
     return _DEFAULT_CATEGORY
 
