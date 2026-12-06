@@ -17,6 +17,7 @@
 #     CDM_OBJSTORE_CODES_KEY           : 공용 코드사전 키 (config/_codes.yaml)
 #     CDM_OBJSTORE_RAW_SCHEMA_PREFIX   : Raw DQ 규칙 prefix (schemas/raw/)
 #     CDM_OBJSTORE_CDM_ENVELOPE_KEY    : CDM Envelope Avro Schema 키 (schemas/cdm_envelope.avsc)
+#     CDM_OBJSTORE_STORE_BITS_KEY      : 테넌트 store 비트 매핑 키 템플릿 (config/{tenant}_bitmapping.yaml)
 # =============================================================================
 from __future__ import annotations
 
@@ -156,6 +157,23 @@ def codes_doc() -> dict:
         if exc.code == "NoSuchKey":
             return {}
         raise
+
+
+# -----------------------
+# 테넌트 store 비트 매핑 로드
+# -----------------------
+def store_bits(tenant: str) -> tuple[dict[str, int], int]:
+    """{tenant}_bitmapping.yaml 로드 / 검증 → ({store: 비트 번호}, width_bytes)."""
+    doc = get_yaml(_env("CDM_OBJSTORE_STORE_BITS_KEY").format(tenant=tenant))
+    bits, width = doc["stores"], doc["width_bytes"]
+    used = list(bits.values())
+    if not used:
+        raise ValueError(f"{tenant}: stores 가 비어 있음")
+    if len(used) != len(set(used)):
+        raise ValueError(f"{tenant}: 비트 번호 중복 {bits}")
+    if min(used) < 0 or max(used) >= width * 8:
+        raise ValueError(f"{tenant}: 비트 번호는 0 ~ {width * 8 - 1} (width_bytes={width})")
+    return bits, width
 
 
 # -----------------------
