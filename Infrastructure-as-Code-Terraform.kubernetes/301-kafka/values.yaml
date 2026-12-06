@@ -61,12 +61,18 @@ topics:
   - raw.qm.qm-chemical.sensor-timeseries
 
   # 파이프라인 내부 토픽
+  # 테넌트별 cdm 토픽 / 컨슈머 DLQ = global.env 템플릿({tenant})을 채운 이름 → 테넌트를 늘리면 여기도 같은 커밋에
+  # 옛 공용 cdm-topic / dlq-cdm-consumer-* 는 전환 뒤 남은 메시지를 비우고 정리한다 (목록에서 빼도 자동 삭제되지 않는다)
   - cdm-topic
+  - samsung-cdm-topic
   - lineage-topic
   - dlq-cdm-topic
   - dlq-cdm-consumer-rdb
   - dlq-cdm-consumer-graph
   - dlq-cdm-consumer-warehouse
+  - dlq-cdm-consumer-rdb-samsung
+  - dlq-cdm-consumer-graph-samsung
+  - dlq-cdm-consumer-warehouse-samsung
   - dlq.raw
   - dlq-lineage
 
