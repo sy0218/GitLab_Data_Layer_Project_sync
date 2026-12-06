@@ -10,7 +10,7 @@
 
 ## 1️⃣ `Kafka` 모니터링 목적
 
-> **수집기(`Airflow` / `CDC` / `TCP`)는 `raw.*` 토픽에 넣고, 매퍼와 컨슈머가 `cdm-topic` 을 거쳐 저장소로 옮깁니다.  
+> **수집기(`Airflow` / `CDC` / `TCP`)는 `raw.*` 토픽에 넣고, 매퍼와 컨슈머가 테넌트별 `<tenant>-cdm-topic` 을 거쳐 저장소로 옮깁니다.  
 > 처리에 실패한 메시지는 `dlq*` 토픽으로 격리합니다.**
 
 - 브로커는 노드 + `local PV` 에 고정이라 다른 노드로 옮겨 가지 않고, 가용성은 복제(`RF 3`)와 컨트롤러 쿼럼(3대 중 2대)으로 지킵니다.
@@ -21,7 +21,7 @@
    ▼
 Kafka 브로커 3대 (ap / s1 / s2)  ── 쿼럼 2/3 + 복제 RF 3
    │
-   ├── 매퍼 cdm-mapper-* ──▶ cdm-topic ──▶ 컨슈머 cdm-consumer-* ──▶ PostgreSQL / Neo4j / Iceberg
+   ├── 매퍼 cdm-mapper-* ──▶ <tenant>-cdm-topic ──▶ 컨슈머 cdm-consumer-*-<tenant> ──▶ PostgreSQL / Neo4j / Iceberg
    ├── lineage-topic ──▶ cdm-lineage ──▶ PostgreSQL
    └── 처리 실패 ──▶ dlq* ──▶ 원인을 고친 뒤 dlq_replay 로 재투입
 ```

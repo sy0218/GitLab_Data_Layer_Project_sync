@@ -20,7 +20,7 @@
     [Mapper]  = 품질 검증 + 데이터 표준화 [Kafka]
         │
         ▼
-    cdm-topic = 표준화된 데이터 적재 [Kafka]
+    <tenant>-cdm-topic = 표준화된 데이터 적재 [Kafka] (헤더 store_mask = 목적지 비트)
         │
         ▼
  [Consumer]   = 저장소 별 독립적으로(비동기) 데이터 소비
@@ -34,9 +34,9 @@
 ### 핵심
 
 - **수집** : `Batch` / `Socket` / `CDC`로 이기종 데이터를 `Kafka` → `raw.*` 토픽에 적재
-- **표준화** : `Mapper`가 `CDMEnvelope`로 변환 `Kafka` → `cdm-topic` 토픽에 적재
+- **표준화** : `Mapper`가 `CDMEnvelope`로 변환 `Kafka` → 테넌트별 `<tenant>-cdm-topic` 토픽에 적재
 - **확장** : **선언형 데이터 계약** = 새 토픽은 `config/topics/<토픽>.yaml` 추가로 처리 → 코드 수정 `X`
-- **분배** : `Consumer`가 `targets`를 보고 자기 저장소에만 저장
+- **분배** : `Consumer`가 헤더 `store_mask` 비트로 자기 메시지만 골라 풀고(역직렬화 전 거르기), `targets`를 보고 자기 저장소에만 저장
 - **품질** : `DQ` 실패 → `DLQ` / 설정 누락 → `Fail-Fast`
 - **식별키** : **`tenant:domain:entity_type:id`**
 - **신뢰성** : `at-least-once` + 멱등 `UPSERT/MERGE`
