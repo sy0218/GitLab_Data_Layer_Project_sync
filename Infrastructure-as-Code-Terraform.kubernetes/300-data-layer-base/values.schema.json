@@ -244,6 +244,7 @@
             "CDM_OBJSTORE_LINEAGE_EVENT_KEY",
             "CDM_OBJSTORE_AVRO_SCHEMA_PREFIX",
             "CDM_OBJSTORE_CONNECTOR_JSON_PREFIX",
+            "CDM_OBJSTORE_STORE_BITS_KEY",
             "DATA_QUALITY_MAPPER_PREFIX",
             "DATA_QUALITY_RESTART_DRAIN_TIMEOUT",
             "CDM_MAPPER_LOG_LEVEL",
@@ -315,6 +316,46 @@
               "type": "string",
               "pattern": "^[^/].*/$",
               "description": "api 오브젝트 화면의 CDC 커넥터 탭 분류 prefix → / 로 끝난다"
+            },
+            "CDM_OBJSTORE_STORE_BITS_KEY": {
+              "type": "string",
+              "pattern": "^[^/].*\\{tenant\\}.*[^/]$",
+              "description": "테넌트 store 비트 매핑 오브젝트 키 템플릿 → {tenant} 를 코드가 채운다, 앞뒤에 / 없음"
+            },
+            "CDM_TOPIC": {
+              "type": "string",
+              "pattern": "\\{tenant\\}",
+              "description": "테넌트별 cdm 토픽 → {tenant} 가 빠지면 전 테넌트가 한 토픽을 써서 비트 매핑 범위(테넌트 1개)가 깨진다"
+            },
+            "CDM_CONSUMER_RDB_GROUP": {
+              "type": "string",
+              "pattern": "\\{tenant\\}",
+              "description": "테넌트별 컨슈머 그룹 → {tenant} 필수"
+            },
+            "CDM_CONSUMER_GRAPH_GROUP": {
+              "type": "string",
+              "pattern": "\\{tenant\\}",
+              "description": "테넌트별 컨슈머 그룹 → {tenant} 필수"
+            },
+            "CDM_CONSUMER_WAREHOUSE_GROUP": {
+              "type": "string",
+              "pattern": "\\{tenant\\}",
+              "description": "테넌트별 컨슈머 그룹 → {tenant} 필수"
+            },
+            "CDM_CONSUMER_RDB_DLQ_TOPIC": {
+              "type": "string",
+              "pattern": "^dlq.*\\{tenant\\}",
+              "description": "테넌트별 컨슈머 DLQ → {tenant} 필수, dlq 로 시작해야 알림 L2(topic=~dlq.+)가 잡는다"
+            },
+            "CDM_CONSUMER_GRAPH_DLQ_TOPIC": {
+              "type": "string",
+              "pattern": "^dlq.*\\{tenant\\}",
+              "description": "테넌트별 컨슈머 DLQ → {tenant} 필수, dlq 로 시작해야 알림 L2(topic=~dlq.+)가 잡는다"
+            },
+            "CDM_CONSUMER_WAREHOUSE_DLQ_TOPIC": {
+              "type": "string",
+              "pattern": "^dlq.*\\{tenant\\}",
+              "description": "테넌트별 컨슈머 DLQ → {tenant} 필수, dlq 로 시작해야 알림 L2(topic=~dlq.+)가 잡는다"
             },
             "KAFKA_BOOTSTRAP": false,
             "KAFKA_BOOTSTRAP_PLAINTEXT": false,
