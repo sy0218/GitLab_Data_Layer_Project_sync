@@ -20,6 +20,8 @@
   - 배포 및 파이프라인 실행 결과 기반 장애 원인 분석 자동화
 - 📜 **계약 기반 데이터 파이프라인 설계 → [`📘 정리 문서`](./docs/insights/contract_based_pipeline.md)**
   - `Data` `Contract` 기반 데이터 표준화 및 파이프라인 관리
+- ⚡ **`Kafka` `Consumer` 성능 최적화 및 `Topic` 분리 → [`📘 정리 문서`](./docs/insights/kafka_optimization.md)**
+  - `Bitmask` 기반 `Header` 사전 필터링 및 테넌트별 `Topic` 분리를 통한 불필요한 역직렬화 / 네트워크 비용 최적화
 - 🧠 **계약 및 데이터 허브 기반 개발 가이드 에이전트 → [`📘 정리 문서`](./docs/insights/data_guide_agent.md)**
   - `Data` `Contract` 및 `Data` `Hub` 메타데이터를 활용한 개발 가이드 에이전트 구축
 - 🌀 **`Airflow` 태스크 모니터링 개선과 DAG 작성 규칙 자동화 (`Scrape` → `Push`) → [`📘 정리 문서`](./docs/insights/airflow_task_resource_push.md)**
