@@ -159,11 +159,11 @@ def _map_message(
                           "dlq", quality_dlq_topic)
             return
 
-        # 같은 엔티티의 메시지가 동일한 파티션으로 전달되도록 entity_key를 사용한다.
+        # 메시지 키는 토픽 YAML 의 kafka_key 로 만든다 → 같은 키는 같은 파티션 (kafka_key: [] 면 None).
         kafka_producer.produce_avro(
             cdm_topic,
             envelope,
-            key=entity_key,
+            key=cdm_rules.kafka_key(std_row),
             headers=cdm_headers
         )
 

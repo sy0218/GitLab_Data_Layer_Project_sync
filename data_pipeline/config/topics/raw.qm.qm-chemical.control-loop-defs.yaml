@@ -1,0 +1,27 @@
+# =============================================================================
+# [raw.qm.qm-chemical.control-loop-defs → qm.control_loop]
+#   - 파일 이름 = 토픽 이름 (DQ 규칙 schemas/raw/<토픽>.schema.json 과 같은 이름)
+#   - fields : 왼쪽 = Raw 컬럼 / 오른쪽 = { to: 바꿀 이름(바꿀 때만), type 또는 code }
+#   - 작성법 : config/README.md
+# =============================================================================
+tenant: samsung
+domain: qm_chemical
+entity: qm.control_loop
+id_columns: [id]                                              # 표준화 후 이름
+kafka_key: [id]                                               # 순서 키 (Kafka 메시지 키) → id_columns 안에서, [] = off
+
+fields:
+  control_loop_id:               { to: id, type: string }     # Raw PK → CDM id
+  control_loop_name:             { type: string }
+  step_code:                     { type: string }
+  cv_tag:                        { to: sensor_tag, type: string }
+  cv_target_tag:                 { type: string }
+  cv_measurement_equipment_id:   { to: equipment_id, type: string }
+  cv_target_source_equipment_id: { type: string }
+  mv_actuator_equipment_ids:     { type: csv }
+  related_event_type_codes:      { type: csv }
+  description:                   { type: string }
+
+targets:
+  - { name: RDB,      store: Postgres, table_or_label: equipment.test_control_loop_defs, conflict_cols: [id] }
+  - { name: GRAPH_DB, store: Neo4j,    table_or_label: ControlLoop }

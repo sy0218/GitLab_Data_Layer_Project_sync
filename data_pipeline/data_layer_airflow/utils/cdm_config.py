@@ -1,6 +1,6 @@
-"""CDM 토픽 설정에서 {raw 토픽: id_columns} 인덱스를 만든다.
+"""CDM 토픽 설정에서 {raw 토픽: raw 컬럼 목록} 인덱스를 만든다 (발행 키는 kafka_key 칸, [] = 키 off).
 
-메시지 키 컬럼의 단일 원본은 MinIO 설정 버킷의 config/topics/<토픽>.yaml 이다 (mapper/consumer 와
+메시지 키 컬럼의 단일 원본은 MinIO 설정 버킷의 config/topics/<토픽>.yaml 의 kafka_key 다 (mapper/consumer 와
 같은 오브젝트, 파일 이름 = 토픽 이름). register_data_quality_schemas.py 가 만드는 인덱스와 같은
 규칙이며, 같은 설정이 `required ⊇ id_columns` 를 강제하므로 DQ 게이트와 키 컬럼이 자동으로 정합한다.
 규칙이 바뀌면 세 곳(여기 · objstore.raw_id_columns — register_data_quality_schemas.py 와
@@ -50,23 +50,26 @@ def _client() -> tuple[Minio, str]:
     return client, _env("CDM_OBJSTORE_BUCKET")
 
 
-def _raw_id_columns(spec: dict) -> list[str]:
-    """id_columns(CDM 표준 이름) → raw 컬럼명.
+def _raw_id_columns(spec: dict, field: str = "id_columns") -> list[str]:
+    """field(id_columns / kafka_key, CDM 표준 이름) → raw 컬럼명.
 
     publisher 는 표준화 '이전'의 raw 행에서 키를 뽑으므로, fields 의 to 선언을
-    역으로 타서 raw 이름으로 되돌린다. fields 가 없으면 id_columns 가 곧 raw 이름.
-    ⚠ objstore.raw_id_columns 와 같은 규칙의 사본이다(airflow 이미지엔 cdm 패키지 없음) —
+    역으로 타서 raw 이름으로 되돌린다. fields 가 없으면 그 칸 값이 곧 raw 이름.
+    ⚠ objstore.raw_id_columns 와 같은 규칙의 사본이다(airflow 이미지엔 cdm 패키지 없음) →
       규칙을 바꾸면 그쪽과 같이 고칠 것.
     """
+    # 칸이 빠진 것을 '빈 목록'(kafka_key 에선 = 키 off)으로 흘리지 않는다
+    if field not in spec:
+        raise ValueError(f"{field} 가 없음 → config/topics/<토픽>.yaml 에 추가할 것")
     to_raw: dict[str, str] = {}
     for raw_name, fspec in (spec.get("fields") or {}).items():
         out = (fspec or {}).get("to") or raw_name
         to_raw.setdefault(out, raw_name)
-    return [to_raw.get(col, col) for col in (spec.get("id_columns") or [])]
+    return [to_raw.get(col, col) for col in (spec[field] or [])]
 
 
-def topic_id_columns() -> dict[str, list[str]]:
-    """{raw 토픽명: raw id_columns}. 캐시하지 않는다 — 설정 수정이 다음 태스크에 바로 반영된다."""
+def topic_id_columns(field: str = "id_columns") -> dict[str, list[str]]:
+    """{raw 토픽명: raw 컬럼 목록}. 캐시하지 않는다 → 설정 수정이 다음 태스크에 바로 반영된다."""
     client, bucket = _client()
     topic_prefix = _env("CDM_OBJSTORE_TOPIC_CONFIG_PREFIX")
     topics: dict[str, list[str]] = {}
@@ -82,7 +85,7 @@ def topic_id_columns() -> dict[str, list[str]]:
             resp.release_conn()
         # 파일 이름 = 토픽 이름 (config/topics/<토픽>.yaml)
         topic = name.removeprefix(topic_prefix).removesuffix(".yaml")
-        topics[topic] = _raw_id_columns(doc)
+        topics[topic] = _raw_id_columns(doc, field)
     if not topics:
         # 설정 누락을 '조용한 무키 발행'으로 흘려보내지 않는다 (시끄러운 실패가 의도).
         raise RuntimeError(f"CDM 토픽 설정이 비어있음: {bucket}/{topic_prefix} (config 버킷 시드 여부 확인 → 301-rustfs README '버킷')")

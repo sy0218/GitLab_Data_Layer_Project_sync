@@ -130,15 +130,15 @@ def collector_pipeline():
         # 5. 가공 결과를 Kafka 토픽으로 발행 (출처 = airflow.<수집방식>, 예: airflow.sftp)
         if refined_json:
             origin = f"airflow.{job['collector_type'].lower()}"
-            # 메시지 키 컬럼의 단일 원본은 config/topics/<토픽>.yaml 이다 (job.config 쪽 override 는 없앴다 →
+            # 메시지 키 컬럼의 단일 원본은 config/topics/<토픽>.yaml 의 kafka_key 다 (job.config 쪽 override 는 없앴다 →
             # 같은 값을 두 곳에 두면 조용히 어긋난다).
-            # 키가 없으면 파티션에 랜덤 분산되어 같은 엔티티의 순서 보장이 사라지고
-            # consumer 가 이벤트를 순서 어긋난 채 병합하게 된다.
-            key_columns = topic_id_columns().get(job["topic"])
-            if not key_columns:
+            # kafka_key: [] 는 의도한 키 off → 빈 목록이면 publisher 가 키 없이 보낸다(파티션 무작위, 순서 보장 없음).
+            # 미등록 토픽(None)만 막는다.
+            key_columns = topic_id_columns("kafka_key").get(job["topic"])
+            if key_columns is None:
                 raise ValueError(
-                    f"[KEY] {job['topic']}: id_columns 를 찾지 못했습니다 "
-                    "— config/topics/<토픽>.yaml 을 등록할 것"
+                    f"[KEY] {job['topic']}: kafka_key 를 찾지 못했습니다 "
+                    "→ config/topics/<토픽>.yaml 을 등록할 것"
                 )
             publisher.publish(job["topic"], refined_json, origin, key_columns=key_columns)
 

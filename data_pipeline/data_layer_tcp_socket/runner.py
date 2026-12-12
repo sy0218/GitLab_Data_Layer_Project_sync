@@ -84,12 +84,13 @@ _FORMATS = ("ndjson", "json", *_DELIMITERS)
 _DB = "(db)"  # broken 딕셔너리에서 'DB 조회 실패'를 가리키는 키 (소스명과 겹치지 않게)
 
 
-def _id_columns(index: dict[str, list[str]], topic: str) -> list[str]:
-    """미등록 토픽은 ValueError — 호출부가 그 소스만 건너뛴다(전체 기동 실패 금지)."""
+def _key_columns(index: dict[str, list[str]], topic: str) -> list[str]:
+    """미등록 토픽은 ValueError → 호출부가 그 소스만 건너뛴다(전체 기동 실패 금지).
+    빈 목록은 등록된 토픽의 kafka_key: [] (= 키 off) 라 그대로 돌려준다."""
     columns = index.get(topic)
-    if not columns:
+    if columns is None:
         raise ValueError(
-            "id_columns 를 찾지 못했습니다 — config/topics/<토픽>.yaml 을 등록할 것"
+            "kafka_key 를 찾지 못했습니다 → config/topics/<토픽>.yaml 을 등록할 것"
         )
     return columns
 
@@ -172,8 +173,11 @@ class SocketIngest:
     # 'YYYY-MM-DD HH:MM:SS' 의 공백은 'T' 로 바꾼다.
     # 값이 비었는지는 보지 않는다 — 그 판정은 DQ 게이트(required)와 consumer 몫이고,
     # 여기서 더 엄격하게 굴면 배치 경로와 판정이 갈린다.
+    # key_columns 가 비었으면(kafka_key: []) 키 없이 보낸다 → 파티션 무작위.
     # =====================================
-    def _row_key(self, row: dict) -> str:
+    def _row_key(self, row: dict) -> str | None:
+        if not self.key_columns:
+            return None
         missing = [col for col in self.key_columns if col not in row]
         if missing:
             raise ValueError(
@@ -379,7 +383,7 @@ def _spec(row: dict, topic_index: dict[str, list[str]]) -> tuple:
     if fmt in _DELIMITERS and not fields:
         raise ValueError("fields(필드명)가 필요합니다 — 화면에서 쉼표로 구분해 입력할 것")
 
-    return (row["topic"], port, fmt, fields, tuple(_id_columns(topic_index, row["topic"])))
+    return (row["topic"], port, fmt, fields, tuple(_key_columns(topic_index, row["topic"])))
 
 
 def _report(broken: dict[str, str], key: str, msg: str) -> None:
@@ -434,13 +438,13 @@ def run() -> None:
     # 빈 값이 유효 = DLQ 비활성 → _env 가 아니라 os.getenv
     dlq_topic = os.getenv("TCP_SOCKET_DLQ_TOPIC", "").strip()
 
-    # 메시지 키 컬럼의 단일 원본은 MinIO 설정 버킷의 config/topics/<토픽>.yaml (mapper/consumer 와 같은
-    # 오브젝트). raw 행에 키를 싣는 쪽이므로 raw 컬럼명이다 — CDM 이름(id_columns)을 fields
-    # 역매핑으로 되돌린 objstore 인덱스를 그대로 쓴다(register_data_quality_schemas 와 공용).
+    # 메시지 키 컬럼의 단일 원본은 MinIO 설정 버킷의 config/topics/<토픽>.yaml 의 kafka_key (mapper/consumer 와
+    # 같은 오브젝트). raw 행에 키를 싣는 쪽이므로 raw 컬럼명이다 → CDM 이름(kafka_key)을 fields
+    # 역매핑으로 되돌린 objstore 인덱스를 그대로 쓴다(register_data_quality_schemas 와 같은 함수, 칸만 다름).
     # ⚠ 같은 역매핑의 사본이 data_layer_airflow/utils/cdm_config.py 에 하나 더 있다(그 이미지엔
-    #   cdm 패키지 없음). mapper 의 entity_key 는 표준화 '이후'라 CDM 이름 그대로 쓴다 —
-    #   규칙 변경 시 세 지점(여기·airflow·mapper)의 전제를 같이 확인할 것.
-    topic_index = objstore.topic_raw_id_columns()
+    #   cdm 패키지 없음). mapper 의 cdm 키는 표준화 '이후'라 CDM 이름 그대로 쓴다 →
+    #   규칙 변경 시 세 지점(여기 / airflow / mapper)의 전제를 같이 확인할 것.
+    topic_index = objstore.topic_raw_id_columns("kafka_key")
 
     # =====================================
     # Kafka Producer — 정책은 kafka_hook 공유 상수, 접속만 여기서. 전 소스가 공유한다
