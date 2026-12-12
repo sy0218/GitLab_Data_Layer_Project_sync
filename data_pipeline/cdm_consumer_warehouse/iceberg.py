@@ -1,20 +1,18 @@
-"""
-IcebergWriter → Row를 Iceberg 테이블에 bulk upsert/append한다.
-  - 동일한 table/conflict_cols/컬럼셋의 Row를 그룹으로 묶어 1회 커밋한다.
-  - 카탈로그: PostgreSQL SqlCatalog
-  - 데이터: HDFS Iceberg Warehouse
-  - 테이블이 없으면 첫 배치의 스키마로 생성한다.
-  - conflict_cols가 있으면 upsert, 없으면 append한다.
-  - HDFS 접속 정보는 실행 환경(307-pipeline)이 관리한다.
-
-필수 환경변수:
-  - ICEBERG_CATALOG_URI : Iceberg Catalog 접속 URI
-  - ICEBERG_WAREHOUSE   : Iceberg 데이터 저장 경로
-
-HDFS 설정:
-  - HADOOP_CONF_DIR   : HDFS HA 및 NameNode 설정
-  - HADOOP_USER_NAME  : HDFS 실행 사용자
-"""
+# ===========================================================
+# IcebergWriter → Row 데이터를 Iceberg 테이블에 일괄 적재한다.
+#
+# - 동일한 테이블과 컬럼 구조의 데이터를 묶어 처리한다.
+# - Catalog: PostgreSQL SqlCatalog
+# - 데이터 저장소: HDFS
+# - 테이블이 없으면 첫 데이터 기준으로 생성한다.
+# - conflict_cols가 있으면 upsert, 없으면 append한다.
+#
+# 환경변수:
+#     ICEBERG_CATALOG_URI
+#     ICEBERG_WAREHOUSE
+#     HADOOP_CONF_DIR
+#     HADOOP_USER_NAME
+# ===========================================================
 
 from __future__ import annotations
 
@@ -26,29 +24,29 @@ from pyiceberg.catalog.sql import SqlCatalog
 
 from .ir import Row
 
+
 class IcebergWriter:
-    """Iceberg bulk upsert/append DAO."""
+    """Row 데이터를 Iceberg에 일괄 적재한다."""
 
     def __init__(self) -> None:
-        # Catalog와 Warehouse는 환경변수로 주입한다.
-        # 필수 값이 없으면 초기화 단계에서 즉시 실패한다.
+        # 환경변수로 Catalog와 Warehouse를 설정한다.
         self._catalog = SqlCatalog(
             "cdm",
             uri=os.environ["ICEBERG_CATALOG_URI"],
             warehouse=os.environ["ICEBERG_WAREHOUSE"],
         )
 
-        # 테이블 생성 여부를 캐시한다.
+        # 테이블 생성 여부를 기록한다.
         self._ensured: set[str] = set()
 
     def _table(self, name: str, schema: pa.Schema):
-        # namespace.table 형식만 허용한다.
+        # namespace.table 형식 확인
         if "." not in name:
             raise ValueError(
                 f"{name}: Iceberg 테이블은 'namespace.table' 형식이어야 함"
             )
 
-        # 테이블이 없으면 첫 배치의 스키마로 생성한다.
+        # namespace와 테이블이 없으면 생성한다.
         if name not in self._ensured:
             namespace = name.rsplit(".", 1)[0]
 
@@ -57,11 +55,11 @@ class IcebergWriter:
 
             self._ensured.add(name)
 
-        # 최신 테이블 메타데이터를 조회한다.
+        # 테이블 정보 반환
         return self._catalog.load_table(name)
 
     def write(self, payloads: list[Row]) -> None:
-        # 동일한 테이블/키/컬럼 구조의 Row를 하나의 배치로 묶는다.
+        # 테이블, 중복 방지 키, 컬럼 구성이 같은 데이터를 묶는다.
         groups: dict[tuple, list[dict]] = defaultdict(list)
 
         for r in payloads:
@@ -73,30 +71,30 @@ class IcebergWriter:
             ].append(r.row)
 
         for (table, conflict, _cols), rows in groups.items():
-            # 테이블이 없으면 현재 배치의 스키마로 생성한다.
+            # 테이블이 없으면 현재 데이터의 스키마로 생성한다.
             tbl = self._table(
                 table,
                 pa.Table.from_pylist(rows).schema,
             )
 
-            # 기존 Iceberg 스키마에 맞춰 타입과 컬럼 순서를 정렬한다.
+            # 테이블 스키마에 맞춰 데이터 타입과 컬럼을 정렬한다.
             data = pa.Table.from_pylist(
                 rows,
                 schema=tbl.schema().as_arrow(),
             )
 
             if conflict:
-                # 키 기준 upsert → 동일 데이터 재처리에도 중복을 방지한다.
+                # 지정한 키를 기준으로 기존 데이터를 갱신하거나 추가한다.
                 tbl.upsert(
                     data,
                     join_cols=list(conflict),
                 )
             else:
-                # 키가 없으면 단순 append한다.
+                # 중복 확인 없이 데이터를 추가한다.
                 tbl.append(data)
 
     def close(self) -> None:
-        # SqlCatalog의 DB 연결을 정리한다.
+        # Catalog DB 연결을 종료한다.
         engine = getattr(self._catalog, "engine", None)
 
         if engine is not None:

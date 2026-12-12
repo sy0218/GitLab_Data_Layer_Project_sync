@@ -1,7 +1,7 @@
 """RDB 제네릭 칸 ↔ check_coverage 정합 — 이번 개편의 최대 리스크 지점 회귀 고정.
 
 cdm_consumer_rdb.preprocess.register_from_config 가 실제 config/topics/*.yaml 로
-등록한 칸 집합이 core.consumer.preprocess.check_coverage(("Postgres",)) 의 선언 집합과 정확히
+등록한 칸 집합이 core.consumer.preprocess.check_coverage("Postgres") 의 선언 집합과 정확히
 일치해야 컨슈머가 뜬다. objstore(minio)는 스텁으로 대체하고 레포의 진짜 YAML 을 먹인다.
 
 또한 제네릭 칸의 Row 투영(컬럼/entity_key/ingest_ts/conflict_cols)을 검증한다.
@@ -57,19 +57,19 @@ class GenericCoverage(unittest.TestCase):
         registry._REG.update(self._saved_reg)
 
     def test_registration_matches_yaml_targets(self):
-        count = rdb.register_from_config(("Postgres",), tenant="samsung")
+        count = rdb.register_from_config("Postgres", tenant="samsung")
         self.assertEqual(count, 8)  # 토픽 8개 × RDB 타겟 1
         # 기동 검증 그대로 — 어긋나면 여기서 RuntimeError (컨슈머가 안 뜨는 그 지점)
-        registry.check_coverage(("Postgres",), "samsung")
+        registry.check_coverage("Postgres", "samsung")
 
     def test_hand_written_kan_wins(self):
         registry.prep("qm.batch", "RDB")(lambda env, t: "hand")
-        count = rdb.register_from_config(("Postgres",), tenant="samsung")
+        count = rdb.register_from_config("Postgres", tenant="samsung")
         self.assertEqual(count, 7)  # qm.batch 는 손 칸 우선 → 제네릭 건너뜀
-        registry.check_coverage(("Postgres",), "samsung")
+        registry.check_coverage("Postgres", "samsung")
 
     def test_generic_row_projection(self):
-        rdb.register_from_config(("Postgres",), tenant="samsung")
+        rdb.register_from_config("Postgres", tenant="samsung")
         fn = registry.resolve("qm.batch", "RDB")
         env = CDMEnvelope(
             tenant_id="wonik", domain_id="qm_chemical", entity_type="qm.batch",

@@ -1,5 +1,5 @@
 # =============================================================================
-# DSAI CDM TCP Socket Collector — 독립 의존성 매니페스트 (TCP 스트림 → raw.* 토픽)
+# CDM TCP Socket Collector — 독립 의존성 매니페스트 (TCP 스트림 → raw.* 토픽)
 # =============================================================================
 # 파이프라인에서 가장 가벼운 워커다 — 소켓 수신 + JSON/CSV 파싱 + produce 뿐.
 # 소비/역직렬화가 없어 Schema Registry 도 Avro 도 쓰지 않는다(raw.* 는 JSON 토픽).
@@ -11,9 +11,9 @@
 # =============================================================================
 
 [project]
-name = "dsai-cdm-tcp-socket"
+name = "tcp-socket-collector"
 version = "0.1.0"
-description = "DSAI CDM TCP Socket Collector — TCP 스트림 → raw.* 토픽"
+description = "TCP Socket Collector → TCP 스트림 → raw.* 토픽"
 requires-python = ">=3.11"
 dependencies = [
     "confluent-kafka[avro]==2.14.2",

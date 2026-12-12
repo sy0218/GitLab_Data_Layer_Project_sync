@@ -1,8 +1,11 @@
-"""qm.claim 그래프 칸.
-
-레거시 graphdb_loader(R38~R41)를 단건 stateless 로 이식한다 — 4개 엣지 전부
-자기 row 필드에서 도출되므로 완전 이식.
-"""
+# =================================================================
+# qm.claim Graph 전처리 → Claim 노드와 차원 노드, 관계를 구성한다.
+#
+#   - 필드 표준화는 Mapper에서 처리한다.
+#   - 이 모듈은 노드와 관계 구성만 담당한다.
+#   - 배치 로더와 동일한 노드 키와 속성명을 유지한다.
+#   - timestamp는 Neo4j 날짜 타입에 맞게 변환한다.
+# =================================================================
 from __future__ import annotations
 
 from ...core.models import CDMEnvelope, StoreTarget
@@ -14,14 +17,12 @@ from ..ir import Edge, GraphUpsert, Node
 
 @prep("qm.claim", "GRAPH_DB")
 def _graph(env: CDMEnvelope, t: StoreTarget) -> GraphUpsert:
-    """칸: Claim(키=claim_id) + Batch/ClaimType/Customer/Product 차원.
-
-    레거시 R38 (Batch)-[:HAS_CLAIM]->(Claim), R39 OF_TYPE, R40 FROM_CUSTOMER,
-    R41 FOR_PRODUCT 이식. FK 결측 노드/엣지는 생략.
-    """
+    """Claim과 Batch/ClaimType/Customer/Product 노드 및 관계를 구성한다."""
     d = env.data
-    cid = _v(d.get("id"))  # CDM 표준 이름 (raw claim_id → id)
-    if cid is None:  # id 가 키 → 없으면 entity_key 멱등 노드로 폴백
+    cid = _v(d.get("id"))
+
+    # Claim 식별자가 없으면 entity_key를 사용한다.
+    if cid is None:
         return GraphUpsert(nodes=[Node(t.table_or_label, "entity_key", env.entity_key, dict(d))])
 
     bid = _v(d.get("batch_id"))
@@ -40,7 +41,9 @@ def _graph(env: CDMEnvelope, t: StoreTarget) -> GraphUpsert:
             "description":  d.get("description"),
         }),
     ]
-    claim_ref = (t.table_or_label, "claim_id", cid)  # 엣지 끝점(방향은 관계마다 다름)
+
+    # 값이 없는 차원 노드와 관계는 생략한다.
+    claim_ref = (t.table_or_label, "claim_id", cid)
     edges = []
     if bid is not None:
         nodes.append(Node("Batch", "batch_id", bid, {}))

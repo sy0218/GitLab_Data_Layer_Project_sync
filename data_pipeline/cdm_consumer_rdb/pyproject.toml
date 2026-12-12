@@ -1,26 +1,28 @@
 # =============================================================================
-# CDM RDB Consumer — 독립 의존성 매니페스트
-# =============================================================================
-# Dockerfile 이 이 [project.dependencies] 를 단일 출처로 읽어 설치한다.
-# package=false : 배포 패키지가 아니라 워커 앱 — 코드는 PYTHONPATH 로 올린다.
+# [CDM RDB Consumer] 
+#   → 의존성 관리
+#   - Dockerfile에서 dependencies를 읽어 워커 실행 환경을 구성한다.
+#   - package=false → Python 패키지 설치 없이 PYTHONPATH로 코드 실행
 # =============================================================================
 
 [project]
-name = "dsai-cdm-consumer-rdb"
+name = "cdm-consumer-rdb"
 version = "0.1.0"
-description = "DSAI CDM RDB Consumer — cdm-topic → RDB 멱등 UPSERT"
+description = "CDM RDB Consumer → <tenant>-cdm-topic → Postgres 멱등 UPSERT"
 requires-python = ">=3.11"
+
 dependencies = [
-    # Kafka 소비 + AvroDeserializer + SchemaRegistryClient — mapper 와 동일 핀
+    # Kafka 소비 및 Avro 역직렬화
     "confluent-kafka[avro]==2.14.2",
-    # RDB bulk UPSERT (PostgresWriter)
+
+    # PostgreSQL 연결 및 Bulk UPSERT
     "psycopg[binary]==3.3.4",
-    # config/topics/*.yaml 로드(check_coverage) → mapper 와 동일 핀
+
+    # YAML 설정 파일 로드 및 검증
     "pyyaml==6.0.3",
-    # 설정·스키마 오브젝트 저장소(cdm.core.objstore) — MinIO 설정 버킷에서 config/schemas 로드
+
+    # MinIO 설정 및 스키마 조회
     "minio==7.2.20",
-    # pandas 제거(CDM 표준화 이관) — 제네릭 투영 칸은 core.consumer._tz/_val 을 쓰지 않는다.
-    # 시각은 mapper 가 표준화한 ISO 문자열을 그대로 PG 에 넘긴다(서버측 캐스팅).
 ]
 
 [tool.uv]

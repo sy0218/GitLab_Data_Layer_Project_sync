@@ -1,4 +1,8 @@
-"""core.lineage → 데이터 계보 이벤트 발행 (lineage-topic Avro producer, 매퍼 + 컨슈머 3형제 공용)."""
+# ======================================================
+# [Lineage 이벤트 공용 모듈]
+#   - 매퍼와 Consumer 3종에서 공통으로 사용하는
+#     → Lineage 이벤트 모델 및 Avro 스키마를 제공한다.
+# ======================================================
 from .lineage import LineageEvent, schema_str
 
 __all__ = ["LineageEvent", "schema_str"]
