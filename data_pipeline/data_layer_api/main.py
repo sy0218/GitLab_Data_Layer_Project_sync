@@ -15,6 +15,7 @@ from data_layer_api.routers import (
     cdc,
     jobs,
     kafka,
+    mappers,
     migration,
     monitoring,
     objects,
@@ -42,6 +43,7 @@ api = APIRouter(
 # jobs       = Airflow 배치 수집 잡(collect_job 테이블) CRUD
 # realtime   = TCP socket 푸시 소스 CRUD + 컬렉터 상태 조회
 # cdc        = Debezium 커넥터 등록/수정/삭제 + Kafka Connect 상태 조회
+# mappers    = 매퍼 엔진 ON/OFF (매퍼 Deployment replicas 0 / 1) + 파드 상태 조회
 # migration  = 평문 비밀번호 암호화(encrypt-passwords)
 # kafak      = 토픽 목록/상세 조회. 읽기 전용
 # quality    = Raw DQ 규칙(JSON Schema) 조회/편집 + apply(SR 등록 후 해당 매퍼 파드 재시작)
@@ -51,6 +53,7 @@ api = APIRouter(
 api.include_router(jobs.router)
 api.include_router(realtime.router)
 api.include_router(cdc.router)
+api.include_router(mappers.router)
 api.include_router(migration.router)
 api.include_router(kafka.router)
 api.include_router(quality.router)
