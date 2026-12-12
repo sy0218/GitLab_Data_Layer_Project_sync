@@ -6,7 +6,7 @@
 
 | 오브젝트 | 이름 | 역할 |
 |---|---|---|
-| Deployment ×8 | `cdm-mapper-<모듈>` | `raw.*` → CDM → `<tenant>-cdm-topic`(테넌트 = 토픽 YAML 의 `tenant`, 헤더 `store_mask` 를 붙인다). 이미지 하나 + 모듈별 `command`. 라벨 `app=cdm-mapper`,`cdm.mapper/module=<모듈>` 은 **305-api DQ 적용과의 계약**. `RollingUpdate` |
+| Deployment ×8 | `cdm-mapper-<모듈>` | `raw.*` → CDM → `<tenant>-cdm-topic`(테넌트 = 토픽 YAML 의 `tenant`, 헤더 `store_mask` 를 붙인다). 이미지 하나 + 모듈별 `command`. 라벨 `app=cdm-mapper`,`cdm.mapper/module=<모듈>` 은 **305-api DQ 적용 · 매퍼 ON/OFF 와의 계약**. replicas 는 305 화면이 0 / 1 로 정한다(아래 '매퍼 ON/OFF'). `RollingUpdate` |
 | Deployment ×3 × 테넌트 | `cdm-consumer-{rdb,graph,warehouse}-<tenant>` | `<tenant>-cdm-topic` → PostgreSQL / Neo4j / Iceberg. 이름 = 라벨 app = 컨슈머 그룹(300 의 `{tenant}` 템플릿을 코드가 env `CDM_TENANT` 로 채운다). 헤더 비트가 자기 저장소가 아니면 역직렬화 없이 건너뛴다. `RollingUpdate` |
 | Deployment | `cdm-lineage-consumer` | `lineage-topic` → PostgreSQL(계보). 본 경로와 분리돼 계보 DB 장애가 파이프라인을 멈추지 않는다. `RollingUpdate` |
 | Deployment | `tcp-socket-collector` | 장비 push → `raw.*`. **hostNetwork + nodeAffinity**(`tcpSocket.nodeNames`) — 리슨 포트가 런타임 DB 값이라 Service 가 없다. `Recreate`(같은 포트를 두 파드가 못 연다) |
@@ -38,6 +38,13 @@
   폴더가 없으면 `hadoop classpath` 가 실패하고 CLASSPATH 가 빈 채로 떠서 HDFS 첫 접근 때 JVM 이 죽는다 → CMD 는 classpath 계산이 실패하면 바로 종료한다.
 - **차트 안 순서 없음(sync-wave 없음)** — 먼저 끝나야 할 Job·PVC 가 없고 ConfigMap → Deployment 는 Argo 기본 순서(kind)다. 앱 단위 wave 는 `"2"`(301 · 303 다음 — app-of-apps 가 생길 때를 위한 값).
 - **`Delete=false` 없음** — PVC 가 없다. 진행 위치는 Kafka 컨슈머 그룹 오프셋, 적재 데이터는 DB · Neo4j · HDFS 에 있다.
+- **매퍼 ON/OFF = 305 가 매퍼 Deployment 의 replicas 를 0 / 1 로 바꾼다**(관리 화면 '데이터 처리 › 매퍼 엔진', `PUT /api/mappers/<모듈>`, 2026-12-12).
+  매퍼는 설정을 기동 때 한 번만 읽어서, 수집 3경로처럼 DB 플래그를 다시 읽게 하지 않고 Deployment 크기 자체를 상태로 쓴다 —
+  OFF = 지금 배치를 flush + commit 하고 종료(raw 는 Kafka 에 쌓인다) / ON = 같은 그룹으로 기동해 커밋된 오프셋부터 이어서 처리.
+  차트가 `replicas: 1` 을 렌더하므로 그대로 두면 CD 의 `argocd app sync` 가 꺼 둔 매퍼를 다시 켠다 → `argocd/pipeline.yaml` 의
+  `ignoreDifferences`(jq — `app=cdm-mapper` 인 Deployment 의 `/spec/replicas` 만) + `syncOptions: RespectIgnoreDifferences=true` 로 비교·sync 에서 뺐다(자동 sync 는 여전히 없다).
+  ⚠ Application 은 CD 가 적용하지 않는다 → 이 블록을 바꾸면 `kubectl apply -f Infrastructure-as-Code-Terraform.kubernetes/argocd/pipeline.yaml` 을 손으로 1번(이미지 파라미터는 남는다).
+  대가: values 의 `mapper.replicas` 는 매퍼를 처음 만들 때만 쓰인다 — 이미 있는 매퍼의 replicas 는 화면이 기준(ON = `data_layer_api/routers/mappers.py` 의 `_ON_REPLICAS` 1).
 
 ## 배포 = MR → merge → CD
 
@@ -104,8 +111,9 @@ Dockerfile 을 필요한 파일만 COPY 로 바꾸고 warehouse 의 classpath �
 ## 확인
 
 ```bash
-argocd app get pipeline --show-params                                        # Synced / Healthy + imageTags 6개
-kubectl -n data-layer get deploy | grep -E 'cdm-|tcp-socket'                 # 13개 1/1
+argocd app get pipeline --show-params                                        # Synced / Healthy + imageTags 6개 (꺼 둔 매퍼가 있어도 Synced)
+kubectl get application pipeline -n argocd -o jsonpath='{.spec.ignoreDifferences}{"\n"}'   # 매퍼 replicas 비교 제외가 클러스터에 들어갔나 (비어 있으면 kubectl apply 전)
+kubectl -n data-layer get deploy | grep -E 'cdm-|tcp-socket'                 # 13개 1/1 (꺼 둔 매퍼는 0/0)
 kubectl -n data-layer get pod -l app=cdm-mapper -L cdm.mapper/module          # 매퍼 8개 · MODULE 컬럼
 kubectl -n data-layer get pod -l app=tcp-socket-collector -o wide            # NODE = tcpSocket.nodeNames 중 하나 (hostNetwork)
 kubectl -n data-layer exec kafka-0 -- /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups --state | grep cdm-   # 12개 Stable = readiness 와 같은 기준
@@ -125,6 +133,9 @@ kubectl -n data-layer rollout status deploy/cdm-mapper-qm-chemical-batches --tim
 ```
 
 - **DQ 규칙을 바꾸면** 305 의 DQ 적용(`/quality/apply`) — SR 을 갱신하고 해당 매퍼 파드를 지워 다시 띄운다(Deployment 는 안 바뀌어 Argo 는 Synced 그대로).
+  꺼 둔 매퍼는 '건너뜀'으로 나오고, 다시 켤 때 새 규칙으로 뜬다.
+- **매퍼 끄기 / 켜기는 305 화면**('데이터 처리 › 매퍼 엔진') — 토글은 scale 만 하고 바로 돌아오고, 기동 / 종료(배치 마무리)는 화면이 3초마다 다시 읽어 보여준다.
+  끈 동안 raw 가 들어오면 Kafka `L1` 알림이 울린다 → 일부러 그대로 둔다(꺼 둔 걸 잊지 않게 하는 신호).
 - **공용 설정(300)이 바뀌면** 300 upgrade 후 해당 Deployment `rollout restart` — env 는 `envFrom`·`configMapKeyRef` 라 파드를 다시 만들기 전엔 갱신되지 않는다(다른 릴리스라 checksum 이 없다).
 - **HDFS 설정(`global.hadoop`)이 바뀌면** `argocd app sync pipeline` — `checksum/hdfs-client` 가 바뀌어 warehouse 컨슈머만 롤아웃된다.
 - 처리 상태는 Kafka 컨슈머 그룹 lag 으로 본다(Grafana > Kafka > Consumer Group Lag) — readiness 는 '소비 시작 준비'까지만 본다.
@@ -177,4 +188,6 @@ kubectl -n data-layer rollout status deploy/cdm-mapper-qm-chemical-batches --tim
 - **매퍼가 기동 직후 죽으면 먼저 SR 의 DQ 규칙**을 본다 — 로그에 `DQ 규칙 조회 실패 — subject=…`. 규칙 원본(RustFS)과 등록 상태가 어긋난 것이다.
 - **TCP 수집기 교체(이미지·템플릿 변경) 때 수신이 약 3초 끊긴다**(`Recreate`) — 장비가 재연결·재전송해야 한다. 소켓 수집은 at-most-once 라 읽었지만 produce 전인 줄은 유실이다.
 - 롤링 때 옛 파드가 그룹을 떠나기까지 최대 배치 대기(60초)가 걸린다 — 그동안 옛 파드가 쥔 파티션 처리가 늦을 뿐 유실은 없다.
+- **매퍼를 7일 넘게 꺼 두지 않는다** — 301-kafka 에 보존 설정이 없어 브로커 기본값(로그 7일 · 빈 그룹의 오프셋 7일)이다.
+  넘기면 안 읽은 raw 가 지워지고, 오프셋도 사라져 켤 때 남은 raw 를 처음부터(`earliest`) 다시 처리한다.
 - `data_pipeline/.dockerignore` 는 이미지 6종과 305-api 의 태그 입력이다 — 한 줄만 고쳐도 7개 이미지 재빌드 + 워커 13개·api 롤링이다.
