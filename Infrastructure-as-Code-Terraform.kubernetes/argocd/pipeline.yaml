@@ -3,7 +3,8 @@
 #   - 자동 sync 없음 → GitLab CD 가 sync 를 트리거한다
 #   - 차트 안 순서 없음 → ConfigMap / Deployment 는 Argo 기본 순서(kind)로 충분 (PVC / Job 없음)
 #   - 롤링: 워커 12개는 RollingUpdate (새 파드 Ready 뒤 옛 파드 종료) / tcp-socket-collector 는 Recreate (같은 포트 → 교체 동안 수집 공백)
-#   - Healthy = Deployment 13개 모두 Ready (/tmp/ready → 컨슈머는 그룹 합류 / tcp 는 첫 DB 재조회)
+#   - Healthy = Deployment 13개 모두 Ready (/tmp/ready → 컨슈머는 그룹 합류 / tcp 는 첫 DB 재조회) → 꺼 둔 매퍼(0/0)도 Healthy
+#   - 매퍼 replicas 는 305 화면(매퍼 엔진 ON/OFF)이 정한다 → 아래 ignoreDifferences 로 sync 가 되돌리지 않게
 # ===============================================
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -29,3 +30,19 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: data-layer
+
+  # 매퍼 ON/OFF = 305 가 Deployment 의 replicas 를 0 / 1 로 바꾼다 (data_layer_api/routers/mappers.py)
+  #   → 매퍼(app=cdm-mapper)의 replicas 만 비교에서 빼서 꺼 둔 매퍼가 OutOfSync 로 보이지 않게
+  #   → 컨슈머 / lineage / tcp 의 replicas 는 그대로 차트 값을 따른다
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - select(.metadata.labels.app == "cdm-mapper") | .spec.replicas
+
+  # 자동 sync 는 여전히 없다 (automated 없음) → 옵션만 CD 의 argocd app sync 에 적용된다
+  #   RespectIgnoreDifferences: 위에서 뺀 필드는 sync 때도 라이브 값을 유지 → 없으면 merge 마다 replicas 1 로 되돌아가 꺼 둔 매퍼가 다시 켜진다
+  #   대가: values 의 mapper.replicas 를 바꿔도 이미 있는 매퍼에는 안 들어간다 (화면 / routers/mappers.py 의 _ON_REPLICAS 가 기준)
+  syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true
