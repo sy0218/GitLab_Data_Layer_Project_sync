@@ -58,7 +58,7 @@
 ```text
         📜 Data Contract
         ├── config/topics/*.yaml
-        │     → 컬럼 매핑 / 타입 / 목적지 (파일 1개 = 토픽 1개)
+        │     → 컬럼 매핑 / 타입 / 메시지 키 / 목적지 (파일 1개 = 토픽 1개)
         │
         ├── config/_codes.yaml
         │     → 공용 코드사전
@@ -120,7 +120,8 @@ tenant: samsung
 domain: qm_chemical
 entity: qm.event
 
-id_columns: [id]
+id_columns: [id]      # 식별 키 → entity_key
+kafka_key: [id]       # 순서 키 → Kafka 메시지 키, [] = off
 
 fields:
   event_id: { to: id, type: string }
@@ -138,7 +139,7 @@ targets:
 > 위 원천 데이터와 계약을 실제 Mapper 에 넣어 나온 결과입니다.
 
 ```text
-key     : samsung:qm_chemical:qm.event:E001
+key     : samsung:qm_chemical:qm.event:E001        ← kafka_key: [id] (끄면 키 없음)
 headers : store_mask = 03 00 00 00 00 00 00 00     ← Postgres(0번 비트) | Neo4j(1번 비트)
 ```
 
@@ -179,7 +180,7 @@ YAML Contract 읽기
 컬럼명 / 타입 / 코드값 변환
    │
    ▼
-entity_key 및 메시지 봉투 생성 + 목적지 헤더(store_mask)
+entity_key 및 메시지 봉투 생성 + 메시지 키(kafka_key) + 목적지 헤더(store_mask)
    │
    ▼
 DQ 검증
@@ -204,6 +205,7 @@ DQ 검증
 | 데이터 품질이 나쁘면? | 해당 행만 `DLQ`로 격리 |
 | 저장소가 추가되면? | 메시지에 `targets`를 포함해 `Consumer` 와 역할 분리 |
 | 동일한 엔티티를 어떻게 식별할까? | `id_columns` 기반으로 `entity_key` 생성 |
+| 같은 엔티티의 순서는 어떻게 지킬까? | `kafka_key` 로 같은 엔티티를 같은 파티션에 → 토픽마다 켜고 끔 (`[]` = off) |
 | 컨슈머가 남의 메시지까지 풀어야 할까? | 헤더 비트마스크로 **역직렬화 전에 필터합니다.** |
 | 테넌트가 늘어나면? | 테넌트마다 토픽 / 비트 매핑을 분리 |
 
@@ -261,6 +263,34 @@ contracts/
 **하지만 지나친 공통화로 복잡도를 높이는 것보다 각 연동의 규칙을 독립적으로 관리하고, 변경 범위와 처리 과정을 명확하게 만드는 방향을 선택했습니다.**
 
 ---
+
+## 6-3. 식별 키와 순서 키 분리
+
+> **처음에는 `id_columns` 하나가 두 가지 일을 했습니다.**
+
+| 역할 | 쓰이는 곳 |
+|---|---|
+| 식별 키 | `entity_key` 생성 → 적재 / 계보 |
+| 순서 키 | Kafka 메시지 키 → 같은 키는 같은 파티션에 들어가 순서가 지켜짐 |
+
+> 그래서 순서 키만 바꾸거나 끄고 싶어도 식별 키가 같이 바뀌었습니다.
+
+**`kafka_key` 를 따로 두어 토픽마다 순서 키를 고르거나 끌 수 있게 했습니다.**
+
+```yaml
+id_columns: [batch_id, step_code, equipment_id, sensor_tag, ts]   # 식별 키 → 그대로
+kafka_key:  [batch_id]                                            # 순서 키 → 같은 배치는 한 파티션
+# kafka_key: []                                                   # 끄기 → 파티션 무작위 (한 번 쓰고 끝나는 데이터만)
+```
+
+- `kafka_key` 는 `id_columns` 안에서만 고를 수 있습니다 → 바뀌는 값(상태 등)이 키에 섞이면 같은 엔티티가 다른 파티션으로 갈립니다.
+- 하나의 설정이 raw 진입(Airflow / TCP)과 raw → cdm(매퍼) 두 구간에 같이 적용됩니다 → 앞에서 깨진 순서는 뒤에서 되살릴 수 없어서 따로 켜고 끄지 않습니다.
+- 처음에는 `kafka_key = id_columns` 로 두었습니다 → 키가 바이트까지 같아 배포해도 파티션이 바뀌지 않았습니다.
+- 받는 쪽(컨슈머)은 메시지 키를 읽지 않아 고칠 필요가 없었습니다.
+
+> **한 설정이 두 가지 일을 하면, 하나만 바꾸고 싶을 때 다른 하나가 같이 흔들립니다.**
+
+---
 </br>
 
 # 7. 😎 앞으로 개선할 부분
@@ -271,6 +301,7 @@ contracts/
 | `YAML`, `JSON Schema`, `Avro`가 분리됨 | 하나의 계약에서 스키마 생성 고민 |
 | 신규 토픽 추가 작업이 여전히 많음 | `DDL` 및 워커 설정 자동 생성 |
 | 테넌트 추가 시 토픽 / 비트 매핑 / 컨슈머 배포를 손으로 맞춤 | 테넌트 목록 하나에서 자동 생성 고민 |
+| Debezium 메시지 키는 커넥터 JSON 에 따로 적음 (`kafka_key` 를 읽지 않음, 컬럼 1개만) | 계약에서 커넥터 키 설정 생성 |
 | 계약 버전 관리 부족 | 버전 및 호환성 검증 |
 | 데이터 설명 정보 부족 | 소유자, 설명, 갱신 주기 추가 |
 
