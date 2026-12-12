@@ -96,6 +96,7 @@ KEY=$(kubectl -n data-layer get secret data-layer-secrets -o jsonpath='{.data.DA
 curl -s -H "X-API-Key: $KEY" http://data-layer-api/api/jobs             # DB 조회 (키가 없으면 401)
 curl -s -H "X-API-Key: $KEY" http://data-layer-api/api/jobs/options     # 프로세서 목록 = 이미지에 넣은 processor
 curl -s -H "X-API-Key: $KEY" http://data-layer-api/api/monitoring/dashboards   # Grafana 대시보드 = 파드 안에서 hostAliases 로 이름이 풀린다
+curl -s -H "X-API-Key: $KEY" http://data-layer-api/api/mappers          # 매퍼 8개 · enabled / Ready = SA 로 Deployment · 파드를 읽는다
 ```
 
 ## 일상 운영
@@ -119,6 +120,8 @@ kubectl -n data-layer exec deploy/data-layer-api -- env COLLECTOR_DB_PASSWORD=wr
 - 300 의 ConfigMap/Secret 을 바꾸면(다른 릴리스라 checksum 이 없다) `kubectl -n data-layer rollout restart deploy/data-layer-api` — env 는 시작할 때만 읽는다.
 - **DQ 적용 중에는 merge 하지 않는다** — `/quality/apply` 는 동기 요청이라 최대 240초가 걸린다. 배포가 옛 파드를 내리면 preStop 10초 + grace 안에 끝나지 않은 적용은 끊긴다
   (이미 지운 매퍼는 다시 뜨지만 남은 토픽은 적용되지 않는다).
+- **매퍼 ON/OFF**(`PUT /api/mappers/<모듈>` — 관리 화면 '데이터 처리 › 매퍼 엔진')는 매퍼 Deployment 를 scale(0 / 1)만 하고 바로 응답한다.
+  DQ 적용과 달리 파드 종료·기동을 기다리지 않아 타임아웃 사슬과 무관하다. Argo 가 되돌리지 않는 조건은 307 README '매퍼 ON/OFF'.
 
 ## values 계약
 
@@ -137,13 +140,14 @@ kubectl -n data-layer exec deploy/data-layer-api -- env COLLECTOR_DB_PASSWORD=wr
   300 의 `DATA_QUALITY_RESTART_DRAIN_TIMEOUT` · 307 의 `mapper.terminationGracePeriodSeconds` 와 한 사슬이다.
 - startupProbe(10초 × 30 · timeout 10)·preStop(10초)은 values 가 아니라 템플릿 고정이다 — 600초(진행 기한)와 grace(30초) 안에 들어가야 하는 값이라서.
 - **`resources.requests` 는 당분간 주석 처리** — 노드 여유가 없다(304-airflow 와 같은 임시 조치). 여유가 생기면 푼다.
-- 권한: `serviceAccountName` 없음 → default SA. 매퍼 파드 조회/삭제 권한은 300 의 ClusterRoleBinding 하나가 준다.
+- 권한: `serviceAccountName` 없음 → default SA. 매퍼 파드 조회/삭제 · 매퍼 Deployment 조회/scale 권한은 300 의 ClusterRoleBinding 하나가 준다.
 
 ### 이 차트가 만들지 않는 것
 
 - 공용 ConfigMap/Secret · DB 계정 Secret · ClusterRoleBinding — 300-data-layer-base.
 - `data_pipeline.collect_job`·`realtime_source` 테이블 — 303-postgres 의 `postInitApplicationSQL`.
-- DQ 적용 대상 매퍼(307)·Kafka Connect(306) — 없으면 그 화면은 대상이 없다고 나온다(API 는 정상).
+- DQ 적용 · 매퍼 ON/OFF 대상 매퍼(307)·Kafka Connect(306) — 없으면 그 화면은 대상이 없다고 나온다(API 는 정상).
+- 매퍼 replicas 를 Argo 비교에서 빼는 설정 — `argocd/pipeline.yaml`(307 앱). 없으면 끈 매퍼를 다음 307 배포가 다시 켠다.
 - PVC — 없다. 지켜야 할 상태가 0 이다.
 
 ## 주의
