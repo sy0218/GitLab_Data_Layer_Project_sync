@@ -1,5 +1,5 @@
 # =============================================================================
-# DSAI CDM Lineage Consumer — 독립 의존성 매니페스트 (lineage-topic → TimescaleDB)
+# CDM Lineage Consumer — 독립 의존성 매니페스트 (lineage-topic → TimescaleDB)
 # =============================================================================
 # consumer 보다 훨씬 가볍다 — Avro 소비 + TS 적재만. pandas 불필요.
 # Dockerfile 이 이 [project.dependencies] 를 단일 출처로 읽어 설치한다.
@@ -8,9 +8,9 @@
 # =============================================================================
 
 [project]
-name = "dsai-cdm-lineage"
+name = "cdm-lineage-consumer"
 version = "0.1.0"
-description = "DSAI CDM Lineage Consumer — lineage-topic → TimescaleDB"
+description = "CDM Lineage Consumer → lineage-topic → TimescaleDB"
 requires-python = ">=3.11"
 dependencies = [
     "confluent-kafka[avro]==2.14.2",

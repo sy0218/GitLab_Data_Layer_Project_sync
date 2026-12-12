@@ -1,8 +1,8 @@
-# ===============================================
-# [PostgresWriter → Row 를 멱등 bulk UPSERT]
-#   - (table, conflict_cols, 컬럼셋) 동일한 Row 끼리 묶어 그룹별 executemany 한다.
-#   -  타겟이 여러 개여도(다른 테이블/충돌키) 그룹핑이 자연히 분리하므로 writer 는 손댈 게 없다.
-# ===============================================
+# ===============================================================================
+# [PostgreSQL Writer → 멱등 Bulk UPSERT]
+#   - 동일 테이블 / 충돌 키 / 컬럼 구조의 Row를 그룹화해 일괄 적재한다.
+#   - 여러 테이블과 충돌 키도 자동으로 그룹을 분리해 처리한다.
+# ===============================================================================
 from __future__ import annotations
 
 import os
@@ -14,16 +14,14 @@ from psycopg.types.json import Jsonb
 
 from .ir import Row
 
-# ===============================================
-# [postgres bulk UPSERT DAO]
-# ===============================================
+
 class PostgresWriter:
 
     def __init__(self) -> None:
         self._conn = psycopg.connect(os.environ["PLATFORM_PG_DSN"], autocommit=False)
 
     def _stmt(self, table: str, conflict: list[str], cols: tuple[str, ...]):
-        # "schema.table" → "schema"."table" 안전 인용. 컬럼명도 Identifier.
+        # 테이블 및 컬럼명을 안전하게 인용해 UPSERT SQL을 생성한다.
         upd = [c for c in cols if c not in conflict]
         action = (
             sql.SQL("DO UPDATE SET {}").format(
@@ -32,38 +30,45 @@ class PostgresWriter:
                 )
             )
             if upd
-            else sql.SQL("DO NOTHING")  # 모든 컬럼이 키면 갱신할 게 없음
+            else sql.SQL("DO NOTHING")  # 갱신할 컬럼이 없으면 중복 데이터 무시
         )
         return sql.SQL(
             "INSERT INTO {t} ({c}) VALUES ({v}) ON CONFLICT ({k}) {a}"
         ).format(
             t=sql.Identifier(*table.split(".")),
             c=sql.SQL(", ").join(map(sql.Identifier, cols)),
-            v=sql.SQL(", ").join(map(sql.Placeholder, cols)),  # %(col)s
+            v=sql.SQL(", ").join(map(sql.Placeholder, cols)),
             k=sql.SQL(", ").join(map(sql.Identifier, conflict)),
             a=action,
         )
 
     def write(self, payloads: list[Row]) -> None:
+        # 테이블 / 충돌 키 / 컬럼 구조별로 Row 그룹화
         groups: dict[tuple, list[dict]] = defaultdict(list)
+
         for r in payloads:
             if not r.row:
-                continue  # 빈 payload 는 적재할 게 없음
+                continue  # 빈 Row 제외
+
             if not r.conflict_cols:
                 raise ValueError(f"{r.table}: conflict_cols 미설정 → 멱등 UPSERT 불가")
-            # dict 값은 jsonb 어댑팅(방어) — psycopg 가 dict 를 자동 변환하지 않으므로
-            # Jsonb 로 감싼다. 그 외 값은 그대로(스칼라/datetime 등).
+
+            # dict 값은 PostgreSQL JSONB 타입으로 변환
             row = {k: Jsonb(v) if isinstance(v, dict) else v for k, v in r.row.items()}
             groups[(r.table, tuple(r.conflict_cols), tuple(r.row))].append(row)
+
         if not groups:
             return
+
         try:
             with self._conn.cursor() as cur:
                 for (table, conflict, cols), rows in groups.items():
                     cur.executemany(self._stmt(table, list(conflict), cols), rows)
-            self._conn.commit()  # 배치 전체 1커밋
+
+            self._conn.commit()  # 전체 배치 1회 커밋
+
         except Exception:
-            self._conn.rollback()
+            self._conn.rollback()  # 배치 실패 시 전체 롤백
             raise
 
     def close(self) -> None:

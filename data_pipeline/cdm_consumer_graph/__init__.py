@@ -1,14 +1,16 @@
-"""CDM Graph Consumer — <tenant>-cdm-topic 을 소비해 그래프 DB 에 멱등 MERGE 하는 독립 워커.
+# ===============================================================
+# [CDM Graph Consumer]
+#   - <tenant>-cdm-topic을 소비해 Neo4j에 노드와 관계를 적재하는 워커.
+# ===============================================================
+# 담당 저장소: Neo4j (target.store)
+# 실행: python -m cdm.cdm_consumer_graph.runner
 
-담당 store: "Neo4j" (봉투 target.store 값). 실행: python -m cdm.cdm_consumer_graph.runner
+# runner.py      : 실행 진입점 → 제약조건 생성, Writer 구성, 공통 Consumer 실행
+# ir.py          : Node/Edge/GraphUpsert → 그래프 데이터 구조 정의
+# neo4j.py       : Neo4jWriter → 그래프 데이터 일괄 적재 (MERGE)
+# constraints.py : 노드 UNIQUE 제약조건 생성
+# preprocess/    : 엔티티별 데이터를 노드와 관계로 변환하고 등록
 
-runner.py      : 진입점 — 제약 선생성 + writer 조립 + 공통 루프(core.consumer) 실행
-ir.py          : Node/Edge/GraphUpsert — 전처리 칸의 출력이자 writer 의 입력 (속성 그래프 일반형)
-neo4j.py       : Neo4jWriter — GraphUpsert bulk MERGE (bolt)
-constraints.py : 노드 UNIQUE 제약 선생성 (MERGE 를 인덱스-백드로)
-preprocess/    : 엔티티별 그래프 변환 칸 (import 부수효과 등록)
-
-DB 교체(Neo4j→다른 그래프 DB): 같은 write(list[GraphUpsert])/close() 계약의 writer 를
-하나 새로 구현하고 runner 에서 바꿔 끼우면 된다 — 칸/루프는 그대로.
-"""
-from __future__ import annotations
+# DB 교체 (Neo4j → 다른 그래프 DB):
+# 동일한 write(list[GraphUpsert>) / close() 인터페이스를 구현한 Writer로 교체한다.
+# 전처리 로직과 공통 Consumer는 변경하지 않는다.

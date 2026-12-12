@@ -1,16 +1,17 @@
-"""그래프 적재 IR — 전처리 칸의 출력이자 writer 의 입력.
+# ====================================================
+# [그래프 적재 데이터 구조]
+#
+# 전처리 결과를 Node / Edge 형태로 통일한다.
+# Writer는 이 구조를 입력받아 그래프 DB에 적재한다.
+# ====================================================
 
-칸의 출력을 이 모양으로 고정한다 → writer 가 엔티티를 몰라도 generic 하게 적재한다.
-속성 그래프(property graph) 일반형이라 Neo4j 외 다른 그래프 DB writer 도 같은 IR 을 받는다.
-"""
 from __future__ import annotations
-
 from dataclasses import dataclass, field
 
 
 @dataclass
 class Node:
-    """그래프 노드. (label, key) 로 멱등 MERGE 후 props 를 SET."""
+    """노드 정보: 라벨, 식별 키, 키 값, 속성."""
     label: str
     key: str
     val: object
@@ -19,7 +20,7 @@ class Node:
 
 @dataclass
 class Edge:
-    """그래프 관계. src/dst 는 (label, key, val) 로 노드를 가리킨다."""
+    """관계 정보: 시작 노드, 관계 유형, 대상 노드."""
     src: tuple[str, str, object]
     type: str
     dst: tuple[str, str, object]
@@ -27,6 +28,6 @@ class Edge:
 
 @dataclass
 class GraphUpsert:
-    """graph 칸의 출력. 노드 N + 관계 M 을 한 봉투로."""
+    """노드와 관계를 묶은 그래프 적재 데이터."""
     nodes: list[Node]
     edges: list[Edge] = field(default_factory=list)

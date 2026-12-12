@@ -40,29 +40,29 @@ class KafkaProducerHook:
         self.producer: Producer | None = None
         self._avro_serializer: AvroSerializer | None = None
 
-    # =====================================================
+    # -----------------------------------------------------
     # [일반 Producer]
-    # - JSON 또는 원본 bytes 메시지를 Kafka로 전송한다.
-    # =====================================================
+    #   - JSON 또는 원본 bytes 메시지를 Kafka로 전송한다.
+    # -----------------------------------------------------
     def producer_connect(self):
         self.producer = Producer({
             "bootstrap.servers": self.brokers, **_PRODUCER_BASE_CONF,
         })
 
-    # =====================================================
+    # -----------------------------------------------------
     # [Avro Producer]
-    # - Schema Registry에서 사용할 Avro 직렬화기를 초기화한다.
-    # - 일반 Producer 설정도 함께 초기화한다.
-    # =====================================================
+    #   - Schema Registry에서 사용할 Avro 직렬화기를 초기화한다.
+    #   - 일반 Producer 설정도 함께 초기화한다.
+    # -----------------------------------------------------
     def avro_producer_connect(self, schema_registry_url: str, schema_str: str):
         sr_client = SchemaRegistryClient({"url": schema_registry_url})
         self._avro_serializer = AvroSerializer(sr_client, schema_str)
         self.producer_connect()
 
-    # =====================================================
+    # -----------------------------------------------------
     # [Avro 메시지 전송]
-    # - Python dict를 Avro 형식으로 직렬화한 후 Kafka로 전송한다.
-    # =====================================================
+    #   - Python dict를 Avro 형식으로 직렬화한 후 Kafka로 전송한다.
+    # -----------------------------------------------------
     def produce_avro(self, topic: str, value: dict, key: str | bytes | None = None,
                      headers=None):
         if self._avro_serializer is None:
@@ -73,10 +73,10 @@ class KafkaProducerHook:
         )
         self.produce(topic, payload, key=key, headers=headers)
 
-    # =====================================================
+    # -----------------------------------------------------
     # [일반 메시지 전송]
-    # - bytes 또는 str 데이터를 Kafka로 전송한다.
-    # =====================================================
+    #   - bytes 또는 str 데이터를 Kafka로 전송한다.
+    # -----------------------------------------------------
     def produce(self, topic: str, value, key: str | bytes | None = None, headers=None):
         if self.producer is None:
             raise RuntimeError("producer not initialized")
@@ -85,10 +85,10 @@ class KafkaProducerHook:
             topic=topic, value=value, key=key, headers=headers,
         )
 
-    # =====================================================
+    # -----------------------------------------------------
     # [전송 완료 대기]
-    # - Producer 내부에 대기 중인 메시지의 전송을 완료한다.
-    # =====================================================
+    #   - Producer 내부에 대기 중인 메시지의 전송을 완료한다.
+    # -----------------------------------------------------
     def flush(self, timeout: float = 60.0):
         if self.producer is not None:
             self.producer.flush(timeout)
@@ -107,37 +107,37 @@ class KafkaConsumerHook:
         }
         self.consumer: Consumer | None = None
 
-    # =====================================================
+    # -----------------------------------------------------
     # [토픽 구독]
-    # - Consumer를 생성하고 지정한 토픽을 구독한다.
-    # - 파티션 할당 완료 시 준비 상태를 표시한다.
-    # =====================================================
+    #   - Consumer를 생성하고 지정한 토픽을 구독한다.
+    #   - 파티션 할당 완료 시 준비 상태를 표시한다.
+    # -----------------------------------------------------
     def subscribe(self, topics: list[str]):
         self.consumer = Consumer(self.conf)
         self.consumer.subscribe(topics, on_assign=lambda *_: mark_ready())
 
-    # =====================================================
+    # -----------------------------------------------------
     # [메시지 배치 수신]
-    # - 지정한 개수만큼 메시지를 가져온다.
-    # - 역직렬화는 호출하는 쪽에서 처리한다.
-    # =====================================================
+    #   - 지정한 개수만큼 메시지를 가져온다.
+    #   - 역직렬화는 호출하는 쪽에서 처리한다.
+    # -----------------------------------------------------
     def consume(self, num_messages: int, timeout: float):
         if self.consumer is None:
             raise RuntimeError("consumer not initialized → subscribe 먼저 호출")
         return self.consumer.consume(num_messages=num_messages, timeout=timeout)
 
-    # =====================================================
+    # -----------------------------------------------------
     # [오프셋 커밋]
-    # - 처리 완료한 메시지의 소비 위치를 Kafka에 저장한다.
-    # =====================================================
+    #   - 처리 완료한 메시지의 소비 위치를 Kafka에 저장한다.
+    # -----------------------------------------------------
     def commit(self):
         if self.consumer is not None:
             self.consumer.commit()
 
-    # =====================================================
+    # -----------------------------------------------------
     # [Consumer 종료]
-    # - Consumer 연결을 종료하고 리소스를 해제한다.
-    # =====================================================
+    #   - Consumer 연결을 종료하고 리소스를 해제한다.
+    # -----------------------------------------------------
     def close(self):
         if self.consumer is not None:
             self.consumer.close()

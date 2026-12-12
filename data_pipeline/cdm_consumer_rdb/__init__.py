@@ -1,13 +1,14 @@
-"""CDM RDB Consumer — <tenant>-cdm-topic 을 소비해 관계형 DB 에 멱등 UPSERT 하는 독립 워커.
-
-담당 store: "Postgres" (봉투 target.store 값). 실행: python -m cdm.cdm_consumer_rdb.runner
-
-runner.py     : 진입점 — writer 조립 + 공통 루프(core.consumer) 실행
-ir.py         : Row — 전처리 칸의 출력이자 writer 의 입력 (RDB 종류 무관)
-postgres.py   : PostgresWriter — Row bulk UPSERT (psycopg)
-preprocess/   : RDB 제네릭 투영 칸 (runner 가 register_from_config() 로 명시 등록)
-
-DB 교체(PostgreSQL→MySQL/MSSQL): 같은 write(list[Row])/close() 계약의 writer 를
-하나 새로 구현하고 runner 에서 바꿔 끼우면 된다 — 칸/루프는 그대로.
-"""
-from __future__ import annotations
+# ====================================================================
+# [CDM RDB Consumer → 관계형 DB 적재 워커]
+#   - <tenant>-cdm-topic 소비 → RDB 멱등 UPSERT
+#   → 담당 Store: Postgres
+#
+# runner.py     → 워커 진입점 및 공통 소비 루프 실행
+# ir.py         → 전처리 결과와 Writer 간 데이터 인터페이스
+# postgres.py   → PostgreSQL Bulk UPSERT 구현
+# preprocess/   → YAML 설정 기반 제네릭 전처리 함수
+#
+# DB 교체 시 → 동일한 Writer 인터페이스(write / close)를 구현하고
+#   - runner에서 Writer만 교체하면 전처리 및 소비 루프는 재사용할 수 있다.
+#   - 실행 → python -m cdm.cdm_consumer_rdb.runner
+# ====================================================================

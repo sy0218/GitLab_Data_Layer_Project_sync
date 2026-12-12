@@ -1,7 +1,7 @@
 [project]
-name = "dsai-data-layer-api"
+name = "data-layer-api"
 version = "0.1.0"
-description = "Data Layer API — collect_job 관리 + config.password Fernet 암호화 저장"
+description = "Data Layer API → 수집 잡 / 설정 / DQ 관리"
 requires-python = ">=3.11"
 
 # Dockerfile 이 tomllib 로 이 목록을 그대로 읽어 pip install 한다 (consumer 와 동일 방식).

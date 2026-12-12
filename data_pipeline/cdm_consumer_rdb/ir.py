@@ -1,33 +1,18 @@
-# ==============================================
-# [RDB 적재 IR]
-#   - 전처리 칸의 출력이자 writer 의 입력
-#   - DB에 저장하기 직전의 공통 데이터 형식
+# =============================================================
+# RDB 적재 IR (Intermediate Representation)
+#   - 전처리 결과와 DB Writer 사이의 공통 데이터 형식
+#   - DB 종류와 무관하게 동일한 Row 구조를 사용한다
 #
-# [Why 이렇게 구현?]
-#   - 핵심은 PostgreSQL → MySQL로 바꿔도 전처리기는 수정할 필요가 없다.
-# ---------------------------------------------
-# 전처리기
-#     ↓
-# Row(
-#     table="users",
-#     conflict_cols=["user_id"],
-#     row={...}
-# )
-#     ↓
-# Writer
-#     ↓
-# PostgreSQL SQL 생성
-# MySQL SQL 생성
-# SQLite SQL 생성
-# ---------------------------------------------
-# ==============================================
+# 전처리기 → Row 생성 → Writer → DB별 UPSERT 실행
+# =============================================================
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-# UPSERT 1행. table 에 conflict_cols 충돌키로 멱등 적재
+
 @dataclass
 class Row:
+    """RDB에 적재할 데이터와 UPSERT 충돌 키를 정의한다."""
     table: str
     conflict_cols: list[str]
     row: dict

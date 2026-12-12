@@ -1,13 +1,13 @@
-"""qm.qc_result 그래프 칸.
-
-레거시 graphdb_loader(R31/R32)를 단건 stateless 로 이식한다 — 자기 row 필드만으로
-도출 가능한 노드/관계만 만든다(엔티티 간 조인/집계가 필요한 엣지는 제외).
-
-타입 표준화(qc_* float / qc_pass bool)는 mapper 의 YAML(fields)이 이미 끝냈다 —
-env.data 값이 곧 최종 타입이라 칸의 _to_float/_to_bool 캐스팅은 제거됐다.
-qc_result 의 PK 는 CDM 이름 id 다(값 = 배치 번호, 배치와 1:1). 그래프 키 프로퍼티는
-배치 로더 동등성 때문에 레거시 이름 batch_id 를 유지한다.
-"""
+# =================================================================
+# qm.qc_result Graph 전처리 → QCResult 노드와 차원 노드, 관계를 구성한다.
+#
+#   - 필드 표준화는 Mapper에서 처리한다.
+#   - 이 모듈은 노드와 관계 구성만 담당한다.
+#   - 배치 로더와 동일한 노드 키와 속성명을 유지한다.
+#   - timestamp는 Neo4j 날짜 타입에 맞게 변환한다.
+#   - QCResult는 배치와 1:1이라 batch_id(= id)를 키로 쓴다.
+#   - LabTestResult 관계는 qm_lab_result에서 만든다.
+# =================================================================
 from __future__ import annotations
 
 from ...core.models import CDMEnvelope, StoreTarget
@@ -19,15 +19,12 @@ from ..ir import Edge, GraphUpsert, Node
 
 @prep("qm.qc_result", "GRAPH_DB")
 def _graph(env: CDMEnvelope, t: StoreTarget) -> GraphUpsert:
-    """칸: QCResult(키=batch_id) + Batch/DefectType 차원 + HAS_QC_RESULT/HAS_DEFECT.
-
-    레거시 R31 (Batch)-[:HAS_QC_RESULT]->(QCResult), R32 (QCResult)-[:HAS_DEFECT]->(DefectType)
-    이식. defect_list 콤마 분해 → DefectType 펼침. ⛔ AGGREGATED_FROM(↔LabTestResult)은
-    엔티티 간 조인이라 lab_result 칸에서 만든다(여기선 제외).
-    """
+    """QCResult와 Batch/DefectType 노드 및 관계를 구성한다."""
     d = env.data
-    bid = _v(d.get("id"))  # CDM 표준 이름 (raw batch_id → id, 배치와 1:1 자기 번호)
-    if bid is None:  # id 가 QCResult 의 키 → 없으면 entity_key 멱등 노드로 폴백
+    bid = _v(d.get("id"))
+
+    # QCResult 식별자가 없으면 entity_key를 사용한다.
+    if bid is None:
         return GraphUpsert(nodes=[Node(t.table_or_label, "entity_key", env.entity_key, dict(d))])
 
     nodes = [
@@ -40,9 +37,11 @@ def _graph(env: CDMEnvelope, t: StoreTarget) -> GraphUpsert:
             "qc_pass":      d.get("qc_pass"),
             "defect_list":  d.get("defect_list"),
         }),
-        Node("Batch", "batch_id", bid, {}),  # 참조 차원
+        Node("Batch", "batch_id", bid, {}),
     ]
     edges = [Edge(("Batch", "batch_id", bid), "HAS_QC_RESULT", (t.table_or_label, "batch_id", bid))]
+
+    # defect_list의 코드마다 DefectType 노드를 만든다.
     for code in _split(d.get("defect_list")):
         nodes.append(Node("DefectType", "defect_code", code, {}))
         edges.append(Edge((t.table_or_label, "batch_id", bid), "HAS_DEFECT", ("DefectType", "defect_code", code)))

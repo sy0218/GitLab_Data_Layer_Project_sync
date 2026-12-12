@@ -1,15 +1,19 @@
-"""Neo4jWriter — GraphUpsert 를 노드/엣지 종류별로 묶어 bulk MERGE.
+# ====================================================================
+# [Neo4jWriter]
+#   → GraphUpsert 데이터를 Neo4j에 일괄 적재한다.
+#
+# - 노드는 (label, key), 관계는 노드 식별 정보와 관계 유형으로 그룹화한다.
+# - UNWIND로 그룹별 일괄 MERGE를 수행한다.
+# - 노드를 먼저 적재한 뒤 관계를 연결한다.
+# - MERGE를 사용해 재처리 시 중복 생성을 방지한다.
+# - 엔티티별 쿼리 없이 공통 GraphUpsert 구조로 처리한다.
+#
+# GRAPH_LABEL_PREFIX (선택):
+# - 모든 노드 라벨에 접두어를 추가한다.
+# - 기본값은 빈 문자열이다.
+# - 제약조건 생성에도 동일한 설정을 적용한다.
+# ====================================================================
 
-엔티티별 손쓴 CYPHER 는 없다. GraphUpsert 의 nodes 를 (label, key)별로, edges 를
-(src_label, src_key, type, dst_label, dst_key)별로 group 해 그룹당 UNWIND 1쿼리.
-노드 먼저 MERGE 한 뒤 엣지를 MATCH+MERGE 하므로 차원노드도 안전하게 연결된다.
-MERGE 라 재처리 멱등. 엔티티를 모르고 GraphUpsert 만 안다.
-
-GRAPH_LABEL_PREFIX(선택, 기본 없음): 모든 노드 라벨 앞에 붙는 접두어 — 폐기 키다.
-개발/운영 Neo4j 가 서로 다른 인스턴스라 접두어 분리가 필요 없고 300 도 이 키를 만들지
-않아 미설정 = 빈 접두어로 돈다. 코드 경로는 남긴다 — 차원 노드 라벨이 칸에 하드코딩돼 있어
-분리가 다시 필요해지면 칸이 아니라 writer 한 곳에서 켜야 한다(constraints.py 도 같은 env).
-"""
 from __future__ import annotations
 
 import os
@@ -19,7 +23,7 @@ from neo4j import GraphDatabase
 
 from .ir import GraphUpsert
 
-# Cypher(Neo4j 쿼리) 템플릿
+# Cypher 쿼리 템플릿
 _NODE = "UNWIND $rows AS r MERGE (n:`{label}` {{`{key}`: r.k}}) SET n += r.props"
 _EDGE = (
     "UNWIND $rows AS r "
@@ -29,7 +33,7 @@ _EDGE = (
 
 
 class Neo4jWriter:
-    """graph(Neo4j) bulk MERGE DAO."""
+    """GraphUpsert를 Neo4j에 일괄 적재한다."""
 
     def __init__(self) -> None:
         self._driver = GraphDatabase.driver(
@@ -41,8 +45,9 @@ class Neo4jWriter:
 
     def write(self, payloads: list[GraphUpsert]) -> None:
         p = self._prefix
-        nodes: dict[tuple, list[dict]] = defaultdict(list)  # (label, key) → rows
-        edges: dict[tuple, list[dict]] = defaultdict(list)  # (sl,sk,type,dl,dk) → rows
+        nodes: dict[tuple, list[dict]] = defaultdict(list)  # (label, key)별 그룹
+        edges: dict[tuple, list[dict]] = defaultdict(list)  # 관계 유형별 그룹
+
         for g in payloads:
             for n in g.nodes:
                 nodes[(p + n.label, n.key)].append({"k": n.val, "props": n.props})
@@ -52,9 +57,10 @@ class Neo4jWriter:
                 edges[(p + sl, sk, e.type, p + dl, dk)].append({"s": sv, "d": dv})
 
         with self._driver.session(database=self._db) as session:
-            for (label, key), rows in nodes.items():  # 노드 먼저
+            for (label, key), rows in nodes.items():
                 session.run(_NODE.format(label=label, key=key), rows=rows)
-            for (sl, sk, t, dl, dk), rows in edges.items():  # 그 다음 관계
+
+            for (sl, sk, t, dl, dk), rows in edges.items():
                 session.run(_EDGE.format(sl=sl, sk=sk, t=t, dl=dl, dk=dk), rows=rows)
 
     def close(self) -> None:

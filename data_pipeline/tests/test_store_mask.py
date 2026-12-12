@@ -183,7 +183,7 @@ class _Msg:
 
 
 class ConsumerFilter(unittest.TestCase):
-    BITS = {"Postgres": [(0, 0b001)], "Neo4j": [(0, 0b010)], "Iceberg": [(0, 0b100)]}
+    BITS = {"Postgres": (0, 0b001), "Neo4j": (0, 0b010), "Iceberg": (0, 0b100)}
 
     def test_is_mine_by_bit(self):
         for mask, expected in ((0b011, {"Postgres": True, "Neo4j": True, "Iceberg": False}),
@@ -194,7 +194,7 @@ class ConsumerFilter(unittest.TestCase):
 
     def test_short_header_is_not_mine(self):
         """내 바이트가 없는 짧은 헤더 → IndexError 로 컨슈머가 죽지 않고 '내 것 아님'."""
-        self.assertFalse(consumer_mod._is_mine(b"\x01", [(1, 0b001)]))
+        self.assertFalse(consumer_mod._is_mine(b"\x01", (1, 0b001)))
 
     def test_store_mask_lookup(self):
         self.assertEqual(consumer_mod._store_mask(_Msg(headers=[("origin", b"x"), ("store_mask", _mask(3))])), _mask(3))
@@ -295,9 +295,9 @@ class ConsumerRunOneBatch(_RepoBucket):
                                  SchemaRegistryClient=lambda conf: None,
                                  SerializationContext=lambda *a: None,
                                  MessageField=types.SimpleNamespace(VALUE=None)):
-            rdb.register_from_config(("Postgres",), tenant=_TENANT)
+            rdb.register_from_config("Postgres", tenant=_TENANT)
             with self.assertRaises(_Stop):
-                consumer_mod.run("rdb", ("Postgres",), Writer())
+                consumer_mod.run("rdb", "Postgres", Writer())
 
         self.assertEqual(seen["subscribe"], ["samsung-cdm-topic"])
         self.assertEqual(seen["group"], "cdm-consumer-rdb-samsung")

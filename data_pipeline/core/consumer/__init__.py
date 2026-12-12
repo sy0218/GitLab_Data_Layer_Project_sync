@@ -1,10 +1,8 @@
-"""CDM Consumer 공통 코드 — 세 컨슈머(cdm_consumer_rdb/graph/warehouse)가 공유하는 최소한.
-
-consumer.py   : 공통 소비 루프 (bulk → 단건 fallback → DLQ → lineage → commit)
-preprocess.py : 전처리 칸 레지스트리(prep/resolve) + 기동 시 YAML↔칸 정합성 검증
-_tz.py        : 시각 파싱 헬퍼 (KST, env CDM_TZ)
-_val.py       : 값 정규화 헬퍼 (결측/코드 리스트)
-
-봉투 계약(models)·env·kafka 훅은 mapper 등 다른 워커와도 공유하므로 한 칸 위 core/ 에 둔다.
-"""
-from __future__ import annotations
+# ========================================================
+# [CDM Consumer 공통 모듈]
+#
+# consumer.py   : 공통 소비 처리 (Bulk → 단건 Fallback → DLQ → Lineage → Commit)
+# preprocess.py : 전처리 함수 등록 및 YAML 설정 정합성 검증
+# _tz.py        : 시간 파싱 및 타임존 처리
+# _val.py       : 결측값 및 코드값 정규화
+# ========================================================

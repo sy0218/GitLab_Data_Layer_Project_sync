@@ -105,21 +105,21 @@ class CoverageTenant(_Scoped):
     def test_extra_cells_of_other_tenant_ok(self):
         self._register_graph_like()
         self._use(**{"raw.lg.batches": _LG_BATCH})
-        registry.check_coverage(("Neo4j",), "samsung")
-        registry.check_coverage(("Neo4j",), "lg")  # samsung 전용 칸 7개가 남아도 통과
+        registry.check_coverage("Neo4j", "samsung")
+        registry.check_coverage("Neo4j", "lg")  # samsung 전용 칸 7개가 남아도 통과
 
     def test_missing_cell_blocks_only_that_tenant(self):
         self._register_graph_like()
         self._use(**{"raw.lg.batches": _LG_BATCH, "raw.lg.unknown": _LG_UNKNOWN})
         with self.assertRaisesRegex(RuntimeError, "칸 없는 YAML 타겟\\(tenant=lg.*qm.unknown"):
-            registry.check_coverage(("Neo4j",), "lg")
-        registry.check_coverage(("Neo4j",), "samsung")  # 다른 테넌트 문제에 영향 없음
+            registry.check_coverage("Neo4j", "lg")
+        registry.check_coverage("Neo4j", "samsung")  # 다른 테넌트 문제에 영향 없음
 
     def test_tenant_key_required(self):
         no_tenant = {k: v for k, v in _LG_BATCH.items() if k != "tenant"}
         self._use(**{"raw.lg.batches": no_tenant})
         with self.assertRaisesRegex(ValueError, "'tenant'/'entity'/'targets' 키가 필요함: raw.lg.batches"):
-            registry.check_coverage(("Neo4j",), "samsung")
+            registry.check_coverage("Neo4j", "samsung")
 
 
 # =============================================================================
@@ -133,21 +133,21 @@ class RdbRegisterTenant(_Scoped):
 
     def test_samsung(self):
         self._use(**{"raw.lg.batches": _LG_BATCH})
-        self.assertEqual(rdb.register_from_config(("Postgres",), tenant="samsung"), 8)
-        registry.check_coverage(("Postgres",), "samsung")
+        self.assertEqual(rdb.register_from_config("Postgres", tenant="samsung"), 8)
+        registry.check_coverage("Postgres", "samsung")
         self.assertEqual(self._columns(),
                          ["entity_key", "id", "unit_id", "batch_start", "batch_end", "shift", "ingest_ts"])
 
     def test_lg(self):
         self._use(**{"raw.lg.batches": _LG_BATCH})
-        self.assertEqual(rdb.register_from_config(("Postgres",), tenant="lg"), 1)
-        registry.check_coverage(("Postgres",), "lg")
+        self.assertEqual(rdb.register_from_config("Postgres", tenant="lg"), 1)
+        registry.check_coverage("Postgres", "lg")
         self.assertEqual(self._columns(), ["entity_key", "id", "lot_code", "ingest_ts"])
 
     def test_tenant_is_keyword_only(self):
-        """옛 호출 register_from_config(STORES) → 조용히 0개 등록이 아니라 TypeError."""
+        """옛 호출 register_from_config(STORE) → 조용히 0개 등록이 아니라 TypeError."""
         with self.assertRaises(TypeError):
-            rdb.register_from_config(("Postgres",))
+            rdb.register_from_config("Postgres")
 
 
 # =============================================================================

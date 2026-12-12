@@ -1,14 +1,14 @@
 # =============================================================================
 # [CDM Warehouse Consumer]
-#   — Python 의존성 정의
-# =============================================================================
-# Dockerfile에서 이 파일을 기준으로 의존성을 설치한다.
+#   - Python 의존성 정의
+# 
+# → Dockerfile에서 이 파일을 기준으로 의존성을 설치한다.
 # =============================================================================
 
 [project]
-name = "dsai-cdm-consumer-warehouse"
+name = "cdm-consumer-warehouse"
 version = "0.1.0"
-description = "DSAI CDM Warehouse Consumer ( cdm-topic → Iceberg 적재 )"
+description = "CDM Warehouse Consumer → <tenant>-cdm-topic → Iceberg 적재"
 requires-python = ">=3.11"
 
 dependencies = [

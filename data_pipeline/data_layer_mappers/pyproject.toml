@@ -1,5 +1,5 @@
 # =============================================================================
-# DSAI CDM — 독립 의존성 매니페스트 (Mapper 워커용)
+# CDM — 독립 의존성 매니페스트 (Mapper 워커용)
 # =============================================================================
 # backend/pyproject.toml 과 분리된 자체 toml. cdm 파이프라인(mapper/worker)이
 # 필요로 하는 런타임 의존성만 선언한다. Dockerfile 이 이 [project.dependencies]
@@ -10,9 +10,9 @@
 # =============================================================================
 
 [project]
-name = "dsai-cdm"
+name = "cdm-mapper"
 version = "0.1.0"
-description = "DSAI CDM 파이프라인 — Mapper 워커 (raw.* → cdm-topic, Avro)"
+description = "CDM Mapper → raw.* → <tenant>-cdm-topic (Avro)"
 requires-python = ">=3.11"
 dependencies = [
     # Kafka 클라이언트 + AvroSerializer + SchemaRegistryClient (fastavro 포함)

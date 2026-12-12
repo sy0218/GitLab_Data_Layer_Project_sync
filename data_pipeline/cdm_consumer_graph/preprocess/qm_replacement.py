@@ -1,9 +1,12 @@
-"""qm.replacement 그래프 칸.
-
-레거시 graphdb_loader(R25~R29)를 단건 stateless 로 이식한다.
-⛔ 제외: R30 (Batch)-[:DURING_REPLACEMENT]->(RH) — 교체 구간 [start_ts, end_ts) 안의
-모든 배치를 찾는 시간범위 조인이라 단건으로는 불가.
-"""
+# =================================================================
+# qm.replacement Graph 전처리 → ReplacementHistory 노드와 차원 노드, 관계를 구성한다.
+#
+#   - 필드 표준화는 Mapper에서 처리한다.
+#   - 이 모듈은 노드와 관계 구성만 담당한다.
+#   - 배치 로더와 동일한 노드 키와 속성명을 유지한다.
+#   - timestamp는 Neo4j 날짜 타입에 맞게 변환한다.
+#   - 교체 구간 안의 배치를 찾는 관계는 시간 범위 조인이 필요해 만들지 않는다.
+# =================================================================
 from __future__ import annotations
 
 from ...core.models import CDMEnvelope, StoreTarget
@@ -15,14 +18,12 @@ from ..ir import Edge, GraphUpsert, Node
 
 @prep("qm.replacement", "GRAPH_DB")
 def _graph(env: CDMEnvelope, t: StoreTarget) -> GraphUpsert:
-    """칸: ReplacementHistory(키=replacement_id) + Equipment/Component/ComponentType/Batch 차원.
-
-    레거시 R25 ON_EQUIPMENT, R26 LIFECYCLE_OF(→Component), R27 (Component)-[:OF_TYPE]->
-    (ComponentType), R28 FIRST_BATCH, R29 LAST_BATCH 이식. FK 결측 노드/엣지는 생략.
-    """
+    """ReplacementHistory와 Equipment/Component/ComponentType/Batch 노드 및 관계를 구성한다."""
     d = env.data
-    rid = _v(d.get("id"))  # CDM 표준 이름 (raw replacement_id → id)
-    if rid is None:  # id 가 RH 의 키 → 없으면 entity_key 멱등 노드로 폴백
+    rid = _v(d.get("id"))
+
+    # ReplacementHistory 식별자가 없으면 entity_key를 사용한다.
+    if rid is None:
         return GraphUpsert(nodes=[Node(t.table_or_label, "entity_key", env.entity_key, dict(d))])
 
     eqid = _v(d.get("equipment_id"))
@@ -44,6 +45,8 @@ def _graph(env: CDMEnvelope, t: StoreTarget) -> GraphUpsert:
             "comment":        d.get("comment"),
         }),
     ]
+
+    # 값이 없는 차원 노드와 관계는 생략한다.
     src = (t.table_or_label, "replacement_id", rid)
     edges = []
     if eqid is not None:
