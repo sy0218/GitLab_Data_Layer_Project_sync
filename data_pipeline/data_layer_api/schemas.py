@@ -372,3 +372,21 @@ class SaveResult(BaseModel):
     key: str | None = None  # 생성 시에만 채워진다 (화면이 바로 그 객체를 연다)
     errors: list[str] = []
 
+
+
+# =====================================
+# 데이터 처리 → 매퍼 엔진 ON/OFF (매퍼 Deployment 의 replicas 0 / 1)
+#   토글 = 설정(spec.replicas) / 상태 글씨 = 실제 파드 → 기동 / 종료는 시간이 걸려서 둘을 따로 내려준다
+# =====================================
+class MapperOut(BaseModel):
+    module: str              # Deployment 라벨 cdm.mapper/module = python -m cdm.data_layer_mappers.<모듈>
+    deployment: str
+    topic: str | None        # 그 매퍼가 읽는 raw 토픽 (토픽 설정을 못 읽으면 None)
+    enabled: bool            # spec.replicas > 0
+    replicas: int
+    ready: int               # 종료 중이 아닌 Ready 파드 수
+    pods: int                # 종료 중 파드까지 센 수 → OFF 인데 0 이 아니면 '지금 배치 마무리 중'
+
+
+class MapperToggleIn(BaseModel):
+    enabled: bool

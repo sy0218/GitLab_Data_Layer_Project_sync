@@ -7,6 +7,7 @@ register_data_quality_schemas 의 검증·등록 로직을 그대로 재사용�
 전제 (Kubernetes data-layer-api Deployment):
     - CDM_OBJSTORE_* env (규칙 / 토픽 설정의 단일 원본 → 바인드 마운트 없음)
     - 인클러스터 ServiceAccount + Role(pods: get/list/delete) 자동 마운트 (매퍼 재기동)
+      + deployments: list / deployments/scale: patch (매퍼 ON/OFF → routers/mappers.py)
     - SCHEMA_REGISTRY_URL env
 
 노드 런타임이 containerd 라 docker socket 자체가 없다 → 컨테이너 재기동은 'Pod 삭제 후
@@ -180,8 +181,8 @@ def apply_all(topics: list[str] | None = None) -> dict:
 
 # =====================================
 # Kubernetes API — 표준 라이브러리만.
-#   kubernetes 클라이언트 패키지를 넣지 않는 이유: 여기서 쓰는 건 pods list/delete 두
-#   호출뿐이라 의존성(그리고 그 전이 의존성의 CVE 추적 비용)이 이득보다 크다. 인증도
+#   kubernetes 클라이언트 패키지를 넣지 않는 이유: 여기서 쓰는 건 pods list/delete 와
+#   deployments list/scale 뿐이라 의존성(그리고 그 전이 의존성의 CVE 추적 비용)이 이득보다 크다. 인증도
 #   인클러스터 토큰 + CA 파일 두 개가 전부라 urllib 로 충분하다 —
 #   docker socket 시절에도 같은 이유로 표준 라이브러리만 썼다.
 # =====================================
@@ -201,8 +202,10 @@ def _k8s_namespace() -> str:
         return "default"
 
 
-def _k8s_request(method: str, path: str, timeout: float = 10.0):
+def _k8s_request(method: str, path: str, timeout: float = 10.0, body: dict | None = None):
     """API 서버 호출 → 파싱된 JSON. 2xx 가 아니면 RuntimeError.
+
+    body 는 PATCH 용이다 → merge-patch 로 보내서 적은 필드만 바뀐다 (scale 의 spec.replicas).
 
     KUBERNETES_SERVICE_HOST/PORT 는 kubelet 이 모든 Pod 에 넣어주는 값이고, 서버 인증서는
     SA 의 ca.crt 로만 검증한다(클러스터 CA 는 공인 CA 가 아니라 기본 신뢰 저장소로는 못 푼다).
@@ -219,10 +222,17 @@ def _k8s_request(method: str, path: str, timeout: float = 10.0):
     except OSError as exc:
         raise RuntimeError(f"ServiceAccount 토큰 없음({_SA_TOKEN}): {exc}") from exc
 
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/merge-patch+json"
+        data = json.dumps(body).encode("utf-8")
+
     req = urllib.request.Request(
         f"https://{host}:{port}{path}",
+        data=data,
         method=method,
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        headers=headers,
     )
     ctx = ssl.create_default_context(cafile=_SA_CA)
     try:
@@ -246,6 +256,32 @@ def list_pods(label_selector: str, timeout: float = 10.0) -> list[dict]:
         "GET", f"/api/v1/namespaces/{urllib.parse.quote(ns)}/pods?{query}", timeout=timeout
     )
     return (payload or {}).get("items") or []
+
+
+def list_deployments(label_selector: str, timeout: float = 10.0) -> list[dict]:
+    """라벨 셀렉터로 Deployment 목록 조회 (매퍼 ON/OFF → spec.replicas 가 곧 ON/OFF 상태)."""
+    ns = _k8s_namespace()
+    query = urllib.parse.urlencode({"labelSelector": label_selector})
+    payload = _k8s_request(
+        "GET", f"/apis/apps/v1/namespaces/{urllib.parse.quote(ns)}/deployments?{query}",
+        timeout=timeout,
+    )
+    return (payload or {}).get("items") or []
+
+
+def scale_deployment(name: str, replicas: int, timeout: float = 10.0) -> None:
+    """Deployment 의 replicas 만 바꾼다 (scale 서브리소스 → 다른 spec 은 안 건드림).
+
+    줄이면 ReplicaSet 이 파드를 지운다 → SIGTERM → 매퍼가 지금 배치를 flush + commit 하고 종료.
+    호출은 바로 반환한다 → 파드 종료 / 기동은 기다리지 않는다 (화면이 다시 읽어서 보여준다).
+    """
+    ns = urllib.parse.quote(_k8s_namespace())
+    _k8s_request(
+        "PATCH",
+        f"/apis/apps/v1/namespaces/{ns}/deployments/{urllib.parse.quote(name)}/scale",
+        timeout=timeout,
+        body={"spec": {"replicas": replicas}},
+    )
 
 
 def pod_ready(pod: dict) -> bool:
