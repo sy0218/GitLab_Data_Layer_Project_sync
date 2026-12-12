@@ -1,0 +1,25 @@
+# =============================================================================
+# [raw.qm.qm-chemical.claims → qm.claim]
+#   - 파일 이름 = 토픽 이름 (DQ 규칙 schemas/raw/<토픽>.schema.json 과 같은 이름)
+#   - fields : 왼쪽 = Raw 컬럼 / 오른쪽 = { to: 바꿀 이름(바꿀 때만), type 또는 code }
+#   - 작성법 : config/README.md
+# =============================================================================
+tenant: samsung
+domain: qm_chemical
+entity: qm.claim
+id_columns: [id]                           # 표준화 후 이름
+kafka_key: [id]                            # 순서 키 (Kafka 메시지 키) → id_columns 안에서, [] = off
+
+fields:
+  claim_id:     { to: id, type: string }   # Raw PK → CDM id
+  batch_id:     { type: string }           # FK 는 이름 유지
+  claim_date:   { type: datetime }
+  customer_id:  { type: string }
+  product_code: { type: string }
+  claim_type:   { type: string }
+  severity:     { code: severity }         # _codes.yaml 의 코드사전
+  description:  { type: string }
+
+targets:
+  - { name: RDB,      store: Postgres, table_or_label: qms.test_claims, conflict_cols: [id] }
+  - { name: GRAPH_DB, store: Neo4j,    table_or_label: Claim }

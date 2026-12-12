@@ -50,7 +50,8 @@ TOPIC_TEMPLATE = """\
 #   - 파일 이름 = 토픽 이름 (DQ 규칙 schemas/raw/<토픽>.schema.json 과 같은 이름)
 #   - fields : 왼쪽 = Raw 컬럼 / 오른쪽 = {{ to: 바꿀 이름(바꿀 때만), type 또는 code }}
 #              type = string / int / float / bool / datetime / csv, code = _codes.yaml 의 사전 이름
-#   - id_columns / conflict_cols 는 표준화 후 이름 (to 를 적용한 이름)
+#   - id_columns / kafka_key / conflict_cols 는 표준화 후 이름 (to 를 적용한 이름)
+#   - kafka_key : Kafka 메시지 키 (순서 키) → id_columns 안에서 고른다, [] = off (파티션 무작위)
 #   - RDB 타겟을 쓰려면 적재할 컬럼을 전부 fields 에 적는다 (제네릭 칸이 fields 만 투영)
 #   - 작성법 : config/README.md
 #
@@ -63,6 +64,7 @@ tenant: samsung                         # 테넌트 → RustFS config/<tenant>_b
 domain: change_me                       # 도메인 (예: qm_chemical)
 entity: {topic}    # 엔티티 이름 → 토픽끼리 겹치지 않게 (예: qm.batch)
 id_columns: [id]                        # 표준화 후 이름
+kafka_key: [id]                         # 순서 키 → id_columns 안에서, [] = off
 
 fields:
   sample_id: {{ to: id, type: string }}

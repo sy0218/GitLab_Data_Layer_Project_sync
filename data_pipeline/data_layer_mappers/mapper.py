@@ -16,7 +16,7 @@ from ..core.models import STORE_MASK_HEADER
 __all__ = ["SourceMap", "TransformError", "load_source_map"]
 
 # 토픽 설정에 쓸 수 있는 키 → 오타나 옛 형식(entities / defaults)은 기동 때 막는다
-_REQUIRED_KEYS = {"tenant", "domain", "entity", "id_columns", "targets"}
+_REQUIRED_KEYS = {"tenant", "domain", "entity", "id_columns", "kafka_key", "targets"}
 _ALLOWED_KEYS = _REQUIRED_KEYS | {"fields", "tz"}
 
 # 공용 코드사전(_codes.yaml)에 쓸 수 있는 키
@@ -35,6 +35,7 @@ class SourceMap:
         self._domain = doc["domain"]
         self._entity_type = doc["entity"]
         self._id_columns = doc["id_columns"]
+        self._kafka_key = doc["kafka_key"]
         self._targets = doc["targets"]
         self._transform = transform
 
@@ -65,6 +66,18 @@ class SourceMap:
         missing = _REQUIRED_KEYS - doc.keys()
         if missing:
             raise ValueError(f"{sorted(missing)} 키가 필요함: {origin}")
+
+        # 3. Kafka 메시지 키 (순서 키) → raw 진입 + raw→cdm 두 구간이 같이 쓴다, [] = off
+        #    엔티티마다 안 바뀌는 값이어야 같은 엔티티가 한 파티션에 모인다 → id_columns 안에서만 고른다
+        #    (YAML 의 off 는 False 로 읽혀서 리스트인지 먼저 본다)
+        kafka_key = doc["kafka_key"]
+        if not isinstance(kafka_key, list):
+            raise ValueError(f"kafka_key 는 리스트여야 함 → 끄려면 [] ({kafka_key!r}, {origin})")
+        bad = [c for c in kafka_key if c not in doc["id_columns"]]
+        if bad:
+            raise ValueError(f"kafka_key {bad} 는 id_columns 안에서만 고를 수 있음 "
+                             f"(id_columns: {doc['id_columns']}, {origin})")
+
         unknown = codes.keys() - _CODES_KEYS
         if unknown:
             raise ValueError(f"_codes.yaml 에 알 수 없는 키 {sorted(unknown)} — 허용: {sorted(_CODES_KEYS)}")
@@ -120,6 +133,21 @@ class SourceMap:
     # -------------------------------------------------------------------------
     def standardize(self, row: dict) -> dict:
         return self._transform.apply(row)
+
+    # -------------------------------------------------------------------------
+    # 2-2-1. CDM 토픽 메시지 키 (순서 키)
+    # - kafka_key 컬럼으로 entity_key 와 같은 모양을 만든다
+    #   → kafka_key == id_columns 이면 entity_key 와 바이트까지 같다 (파티션 그대로)
+    # - kafka_key 가 [] 이면 None → 파티션 무작위 (순서 보장 없음)
+    # -------------------------------------------------------------------------
+    def kafka_key(self, row: dict) -> str | None:
+        if not self._kafka_key:
+            return None
+        key_part = ":".join(
+            ("" if (v := row.get(col)) is None else str(v)).replace(" ", "T")
+            for col in self._kafka_key
+        )
+        return f"{self._tenant}:{self._domain}:{self._entity_type}:{key_part}"
 
     # -------------------------------------------------------------------------
     # 2-3. CDM 표준 구조 생성

@@ -183,21 +183,24 @@ def store_bits(tenant: str) -> tuple[dict[str, int], int]:
 # -----------------------------------------------------------------------------
 # Raw ID 컬럼 매핑
 # -----------------------------------------------------------------------------
-def raw_id_columns(spec: dict) -> list[str]:
-    """CDM 기준 ID 컬럼을 Raw 원본 컬럼명으로 역매핑한다."""
+def raw_id_columns(spec: dict, field: str = "id_columns") -> list[str]:
+    """CDM 기준 컬럼 목록(id_columns / kafka_key)을 Raw 원본 컬럼명으로 역매핑한다."""
+    # 칸이 빠진 것을 '빈 목록'(kafka_key 에선 = 키 off)으로 흘리지 않는다
+    if field not in spec:
+        raise ValueError(f"{field} 가 없음 → config/topics/<토픽>.yaml 에 추가할 것")
     to_raw: dict[str, str] = {}
     for raw_name, fspec in (spec.get("fields") or {}).items():
         out = (fspec or {}).get("to") or raw_name
         to_raw.setdefault(out, raw_name)
-    return [to_raw.get(col, col) for col in (spec.get("id_columns") or [])]
+    return [to_raw.get(col, col) for col in (spec[field] or [])]
 
 
 # -----------------------------------------------------------------------------
 # Topic별 Raw ID 컬럼
 # -----------------------------------------------------------------------------
-def topic_raw_id_columns() -> dict[str, list[str]]:
-    """전체 Topic의 Raw ID 컬럼 매핑을 생성한다."""
-    return {topic: raw_id_columns(doc) for topic, doc in topic_configs().items()}
+def topic_raw_id_columns(field: str = "id_columns") -> dict[str, list[str]]:
+    """전체 Topic의 Raw 컬럼 매핑을 생성한다 (field = id_columns → DQ required / kafka_key → 메시지 키)."""
+    return {topic: raw_id_columns(doc, field) for topic, doc in topic_configs().items()}
 
 
 # -----------------------------------------------------------------------------
