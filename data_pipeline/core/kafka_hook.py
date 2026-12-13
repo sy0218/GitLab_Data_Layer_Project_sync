@@ -39,15 +39,27 @@ class KafkaProducerHook:
         self.brokers = brokers
         self.producer: Producer | None = None
         self._avro_serializer: AvroSerializer | None = None
+        self._failed: list[str] = []  # 전송 실패 기록 → flush() 가 판정하고 비움
 
     # -----------------------------------------------------
     # [일반 Producer]
     #   - JSON 또는 원본 bytes 메시지를 Kafka로 전송한다.
+    #   - 전송 실패한 메시지만 _on_delivery 로 받는다 (delivery.report.only.error)
+    #     → 성공한 메시지는 콜백이 없어 처리 비용이 늘지 않음
     # -----------------------------------------------------
     def producer_connect(self):
         self.producer = Producer({
             "bootstrap.servers": self.brokers, **_PRODUCER_BASE_CONF,
+            "on_delivery": self._on_delivery,
+            "delivery.report.only.error": True,
         })
+
+    # -----------------------------------------------------
+    # [전송 실패 기록]
+    # -----------------------------------------------------
+    def _on_delivery(self, err, msg):
+        if err is not None:
+            self._failed.append(f"{msg.topic()} {err.name()}")
 
     # -----------------------------------------------------
     # [Avro Producer]
@@ -86,12 +98,23 @@ class KafkaProducerHook:
         )
 
     # -----------------------------------------------------
-    # [전송 완료 대기]
-    #   - Producer 내부에 대기 중인 메시지의 전송을 완료한다.
+    # [전송 완료 확인]
+    #   - Producer에 대기 중인 메시지의 전송을 완료할 때까지 대기한다.
+    #   - 미전송 또는 전송 실패가 있으면 예외 발생 → 호출부에서 commit 방지
+    #   - flush() 반환값만으로 성공 여부를 판단하지 않고 콜백 실패도 확인한다.
     # -----------------------------------------------------
     def flush(self, timeout: float = 60.0):
-        if self.producer is not None:
-            self.producer.flush(timeout)
+        if self.producer is None:
+            return
+
+        remaining = self.producer.flush(timeout)
+        failed, self._failed = self._failed, []
+
+        if remaining or failed:
+            raise RuntimeError(
+                f"Kafka 전송 미완료 → 남음 {remaining}건 / 실패 {len(failed)}건"
+                f" (첫 실패: {failed[0] if failed else '-'})"
+            )
 
 
 class KafkaConsumerHook:
