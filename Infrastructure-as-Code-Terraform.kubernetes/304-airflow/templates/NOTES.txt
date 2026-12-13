@@ -7,7 +7,7 @@ Image  : {{ .Values.global.harborRegistry }}/data-layer/airflow:{{ .Values.image
 [구성]
 1. api-server   Deployment({{ .Values.apiserver.replicas }}) + Service + Ingress
    - UI / REST : http://{{ .Values.global.hosts.airflow }}
-   - Execution API : http://airflow-apiserver:{{ .Values.apiserver.port }}/execution/
+   - Execution API : http://airflow-apiserver:{{ .Values.global.airflow.apiserverPort }}/execution/
 
 2. scheduler   Deployment({{ .Values.scheduler.replicas }})
    - {{ .Values.executor }} : 태스크별 Pod 생성

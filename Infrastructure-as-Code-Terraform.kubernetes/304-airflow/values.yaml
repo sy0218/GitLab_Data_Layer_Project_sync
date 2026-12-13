@@ -46,7 +46,6 @@ timezone: "Asia/Seoul"
 # ===============================================
 apiserver:
   replicas: 1
-  port: 8080
 
 scheduler:
   replicas: 1

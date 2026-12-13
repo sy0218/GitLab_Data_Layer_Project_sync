@@ -278,7 +278,7 @@ kubectl -n data-layer logs deploy/airflow-dag-processor --tail=50   # 파싱/imp
   (직렬화본이 아니라 DAG '파일'을 다시 파싱한다) · scheduler(executor 가 LocalExecutor 로 바뀌면 그 순간
   필수라 미리 붙여 둔다) · triggerer(커스텀 Trigger 클래스가 `PYTHONPATH` 로 잡힐 자리). **api-server 에는
   붙이지 않는다** — UI 의 Code 탭은 메타DB 의 직렬화본을 읽으므로 파일이 필요 없고, 붙이면 노출면만 넓어진다.
-- 값 하나가 여러 자리에 들어가는 곳: `apiserver.port` → containerPort · Service · Ingress 백엔드 ·
+- 값 하나가 여러 자리에 들어가는 곳: `global.airflow.apiserverPort` → containerPort · Service · Ingress 백엔드 ·
   Execution API URL / `global.hosts.airflow` → Ingress host · `AIRFLOW__API__BASE_URL` · 300 의
   `AIRFLOW_UI_URL`. 어긋나면 로그인 화면까지는 뜨는데 인증 직후 리다이렉트가 튄다.
 - **DAG 이 읽는 Variable/Connection 도 이 차트가 만든다** — Secret `airflow-env` 의 `AIRFLOW_VAR_*`/`AIRFLOW_CONN_*`

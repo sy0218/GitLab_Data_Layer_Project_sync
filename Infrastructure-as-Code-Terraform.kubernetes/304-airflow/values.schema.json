@@ -38,7 +38,8 @@
         "postgres",
         "secrets",
         "kafka",
-        "statsd"
+        "statsd",
+        "airflow"
       ],
       "properties": {
         "namespace": {
@@ -231,6 +232,21 @@
               "maximum": 65535
             }
           }
+        },
+        "airflow": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "apiserverPort"
+          ],
+          "properties": {
+            "apiserverPort": {
+              "type": "integer",
+              "description": "containerPort / Service port / Ingress 백엔드 / EXECUTION_API_SERVER_URL / 300 AIRFLOW_API_URL 의 단일 출처",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
         }
       }
     },
@@ -275,20 +291,13 @@
       "description": "키 오타가 조용히 기본값으로 남지 않도록 추가 키를 막는다",
       "additionalProperties": false,
       "required": [
-        "replicas",
-        "port"
+        "replicas"
       ],
       "properties": {
         "replicas": {
           "type": "integer",
           "description": "0 이면 UI 뿐 아니라 Execution API 도 사라져 태스크 보고가 전부 실패한다",
           "minimum": 1
-        },
-        "port": {
-          "type": "integer",
-          "description": "containerPort · Service port · Ingress 백엔드 · EXECUTION_API_SERVER_URL 네 곳의 단일 출처",
-          "minimum": 1,
-          "maximum": 65535
         }
       }
     },

@@ -151,6 +151,12 @@ global:
     host: "statsd-exporter.data-layer.svc.cluster.local"
     port: 9125
 
+  # ---------------------------------------------------
+  # Airflow
+  # ---------------------------------------------------
+  airflow:
+    # api-server 포트 → 304 containerPort / Service / Ingress / Execution API + 300 AIRFLOW_API_URL
+    apiserverPort: 8080
 
   # ---------------------------------------------------
   # PostgreSQL

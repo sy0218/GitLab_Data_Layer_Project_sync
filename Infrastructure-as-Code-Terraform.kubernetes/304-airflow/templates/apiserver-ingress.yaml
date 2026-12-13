@@ -36,4 +36,4 @@ spec:
               service:
                 name: airflow-apiserver
                 port:
-                  number: {{ .Values.apiserver.port }}
+                  number: {{ .Values.global.airflow.apiserverPort }}

@@ -63,7 +63,7 @@ spec:
 
           ports:
             - name: http
-              containerPort: {{ .Values.apiserver.port }}
+              containerPort: {{ .Values.global.airflow.apiserverPort }}
 
           envFrom:
             # airflow-env 를 마지막에 — 겹치는 키는 Airflow 설정이 이긴다

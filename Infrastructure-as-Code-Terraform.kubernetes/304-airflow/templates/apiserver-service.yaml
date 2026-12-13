@@ -27,6 +27,6 @@ spec:
   ports:
     - name: http
       # Service가 노출하는 포트
-      port: {{ .Values.apiserver.port }}
+      port: {{ .Values.global.airflow.apiserverPort }}
       # Pod의 named port(http)로 전달
       targetPort: http
