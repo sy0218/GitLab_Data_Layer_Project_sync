@@ -360,3 +360,7 @@ global:
 
     # Discord 웹훅 URL (300 → data-layer-secrets 의 DISCORD_WEBHOOK_URL → 302 Grafana 알림 연락처)
     discordWebhookUrl: "https://discord.com/api/webhooks/1553674216614662185/kNb5P8MlE-COIxj6O_LbUH8no8mPghwlWkDEFeI7EG-9B7wNV65Kntl5_n8Vq--1Ca0C"
+
+    # Airflow 장애 보고 전용 계정 → 300 Secret FAILURE_REPORT_* → 307 엔진(보고) / 304 init-job(계정 생성)
+    failureReportUsername: "failure-reporter"
+    failureReportPassword: "204e5a574f467035872323ff84b8ae6b"

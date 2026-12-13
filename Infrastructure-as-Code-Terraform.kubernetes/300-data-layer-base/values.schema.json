@@ -404,7 +404,9 @@
             "grafanaAdminPassword",
             "collectorCryptoKey",
             "dataLayerApiKey",
-            "discordWebhookUrl"
+            "discordWebhookUrl",
+            "failureReportUsername",
+            "failureReportPassword"
           ],
           "properties": {
             "objstoreAccessKey": {
@@ -453,6 +455,15 @@
               "type": "string",
               "description": "Grafana 알림(Discord) 웹훅 URL → DISCORD_WEBHOOK_URL. 302 알림 연락처가 읽는다(비거나 틀리면 Grafana 가 기동하지 못하니 여기서 먼저 막는다)",
               "pattern": "^https://([a-z]+\\.)?(discord|discordapp)\\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$"
+            },
+            "failureReportUsername": {
+              "type": "string",
+              "description": "Airflow 장애 보고 전용 계정 → FAILURE_REPORT_USERNAME. 304 init-job 이 만들고 307 엔진이 logwriterdetail DAG 실행에 쓴다",
+              "minLength": 1
+            },
+            "failureReportPassword": {
+              "type": "string",
+              "minLength": 1
             }
           }
         }
