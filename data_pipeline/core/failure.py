@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import sys
 import traceback
 import urllib.error
 import urllib.request
@@ -59,7 +60,9 @@ def build_failure(engine: str, instance: str, exc: BaseException,
                   now: datetime | None = None) -> Failure:
     cause = _root_cause(exc)
     frames = traceback.extract_tb(cause.__traceback__)
-    last = frames[-1] if frames else None
+    # 라이브러리(파이썬 설치 경로) 안 프레임은 건너뛰고 코드의 마지막 줄을 고름 → 없으면 맨 마지막 줄
+    ours = [f for f in frames if not f.filename.startswith((sys.prefix, sys.base_prefix))]
+    last = (ours or frames)[-1] if frames else None
     now = now or datetime.now(ZoneInfo(_env("CDM_TZ")))
     return Failure(
         engine=engine,
