@@ -34,6 +34,14 @@ data:
   SCHEMA_REGISTRY_URL: {{ printf "http://schema-registry.%s:%d" (include "datalayer.svcSuffix" .) (int .Values.global.kafka.schemaRegistryPort) | quote }}
   KAFKA_CONNECT_URL: {{ printf "http://cdc-connect.%s:%d" (include "datalayer.svcSuffix" .) (int .Values.global.kafka.connectPort) | quote }}
 
+
+  # ---------------------------------------------------
+  # [Airflow API]
+  # ---------------------------------------------------
+  # 엔진 → Airflow REST API (장애 보고 DAG 실행)
+  AIRFLOW_API_URL: {{ printf "http://airflow-apiserver.%s:%d" (include "datalayer.svcSuffix" .) (int .Values.global.airflow.apiserverPort) | quote }}
+
+
   # ---------------------------------------------------
   # [Object Storage]
   # ---------------------------------------------------

@@ -19,6 +19,7 @@
         "hadoop",
         "neo4jBoltUri",
         "hosts",
+        "airflow",
         "env",
         "secrets"
       ],
@@ -199,6 +200,21 @@
           "type": "string",
           "pattern": "^bolt(\\+s(sc)?)?://.+"
         },
+        "airflow": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "apiserverPort"
+          ],
+          "properties": {
+            "apiserverPort": {
+              "type": "integer",
+              "description": "304 api-server 포트 → AIRFLOW_API_URL 조립에 쓴다",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        },
         "hosts": {
           "type": "object",
           "additionalProperties": true,
@@ -280,7 +296,8 @@
             "GF_SECURITY_ALLOW_EMBEDDING",
             "GF_AUTH_ANONYMOUS_ENABLED",
             "GF_AUTH_ANONYMOUS_ORG_ROLE",
-            "AIRFLOW_UID"
+            "AIRFLOW_UID",
+            "FAILURE_REPORT_DAG"
           ],
           "properties": {
             "CDM_OBJSTORE_TOPIC_CONFIG_PREFIX": {
@@ -375,6 +392,7 @@
             "PLATFORM_NEO4J_URI": false,
             "KAFKA_UI_URL": false,
             "AIRFLOW_UI_URL": false,
+            "AIRFLOW_API_URL": false,
             "GRAFANA_URL": false,
             "CDM_OBJSTORE_ACCESS_KEY": false,
             "CDM_OBJSTORE_SECRET_KEY": false,

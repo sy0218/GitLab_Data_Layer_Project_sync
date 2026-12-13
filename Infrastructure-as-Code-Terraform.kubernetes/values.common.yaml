@@ -332,7 +332,9 @@ global:
     # [사용] → data_layer_airflow/utils/task_metrics.py
     AIRFLOW_TASK_METRICS_INTERVAL: "5"
     AIRFLOW_TASK_METRICS_ENDPOINT: "http://prometheus.data-layer.svc.cluster.local:9090/api/v1/otlp/v1/metrics"
-
+    
+    # [사용] → 엔진(매퍼 / 컨슈머 / 계보) 이 죽기 직전 Airflow API 로 실행할 장애 보고 DAG
+    FAILURE_REPORT_DAG: "logwriterdetail"
 
   # ---------------------------------------------------
   # Shared Secrets
