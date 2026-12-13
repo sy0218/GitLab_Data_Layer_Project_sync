@@ -13,7 +13,7 @@ Dockerfile 은 `requirements.txt` 설치가 전부다).
 |---|---|---|
 | Secret | `airflow-env` | `AIRFLOW__*` 설정 일체 + 메타DB DSN + Variable/Connection. 초기화 Job·코어 4종·태스크 파드가 공유 — sync-wave 0 |
 | ConfigMap | `airflow-pod-template` | KubernetesExecutor 태스크 파드 원형 (키 `pod_template.yaml`) — sync-wave 0 |
-| Job | `airflow-init` | `db migrate` + 초기 관리자 계정 — **Argo Sync 훅(wave 1)**: 설정 뒤·코어 앞에서 돌고, 성공해야 다음 wave 로 넘어간다. sync 마다 다시 돈다 |
+| Job | `airflow-init` | `db migrate` + 초기 관리자 계정 + 장애 보고 계정(300 Secret `FAILURE_REPORT_*`, role User — 엔진이 `logwriterdetail` DAG 실행에만 쓴다) — **Argo Sync 훅(wave 1)**: 설정 뒤·코어 앞에서 돌고, 성공해야 다음 wave 로 넘어간다. sync 마다 다시 돈다 |
 | Deployment + Service + Ingress | `airflow-apiserver` | 브라우저 UI/REST(`http://data-layer-airflow`) 이자 내부 Execution API(:8080) — Service 0 / Deployment·Ingress 2 |
 | Deployment | `airflow-scheduler` | 태스크 파드를 찍는 주체 — 코어 4종 중 유일하게 원형을 마운트 (wave 2) |
 | Deployment | `airflow-dag-processor` | DAG 파싱 전담(파싱 사고가 스케줄링 루프를 멈추지 않게) — **코드를 실제로 여는 유일한 상주 컴포넌트** (wave 2) |
@@ -278,7 +278,7 @@ kubectl -n data-layer logs deploy/airflow-dag-processor --tail=50   # 파싱/imp
   (직렬화본이 아니라 DAG '파일'을 다시 파싱한다) · scheduler(executor 가 LocalExecutor 로 바뀌면 그 순간
   필수라 미리 붙여 둔다) · triggerer(커스텀 Trigger 클래스가 `PYTHONPATH` 로 잡힐 자리). **api-server 에는
   붙이지 않는다** — UI 의 Code 탭은 메타DB 의 직렬화본을 읽으므로 파일이 필요 없고, 붙이면 노출면만 넓어진다.
-- 값 하나가 여러 자리에 들어가는 곳: `apiserver.port` → containerPort · Service · Ingress 백엔드 ·
+- 값 하나가 여러 자리에 들어가는 곳: `global.airflow.apiserverPort` → containerPort · Service · Ingress 백엔드 ·
   Execution API URL / `global.hosts.airflow` → Ingress host · `AIRFLOW__API__BASE_URL` · 300 의
   `AIRFLOW_UI_URL`. 어긋나면 로그인 화면까지는 뜨는데 인증 직후 리다이렉트가 튄다.
 - **DAG 이 읽는 Variable/Connection 도 이 차트가 만든다** — Secret `airflow-env` 의 `AIRFLOW_VAR_*`/`AIRFLOW_CONN_*`

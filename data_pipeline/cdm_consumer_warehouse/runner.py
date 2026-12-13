@@ -4,8 +4,10 @@
 #   - 메시지 소비는 공통 Consumer가 담당한다.
 # → IcebergWriter를 연결해 레이크하우스에 적재한다.
 # =======================================================
-
 from __future__ import annotations
+
+import os
+from ..core.failure import report_failure
 
 from ..core.consumer import consumer
 from . import preprocess  # noqa: F401 → 전처리 함수 등록
@@ -21,4 +23,9 @@ def run() -> None:
 
 
 if __name__ == "__main__":
-    run()
+    try:
+        run()
+    except BaseException as exc:
+        # 죽기 직전 장애 보고 → 원래 예외는 그대로 다시 던진다
+        report_failure("consumer-warehouse", os.getenv("CDM_TENANT", "-"), exc)
+        raise

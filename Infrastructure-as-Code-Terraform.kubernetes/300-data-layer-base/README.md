@@ -24,12 +24,13 @@ sync-wave 0 이 이 순서를 대신 지킨다.
 - `global.*` 은 **이 차트에 없다** — 저장소 루트 `values.common.yaml` 이 유일한 정의처이고
   300번대 차트가 전부 `-f values.common.yaml` 로 같은 파일을 먹는다. 안 주면 스키마가 렌더 전에 막는다.
 - 이 차트만 쓰는 값은 없다 — values.yaml 자체가 없고 전부 global 에서 온다(helm 은 values.yaml 없는 차트를 허용한다).
-- **ConfigMap 의 값 키는 `global.env` 에 키 이름 그대로 있다** — `templates/configmap.yaml` 은 `range` 로 옮겨 담기만 하고 값을 적지 않는다(토픽 이름·튠 노브·버킷 안 오브젝트 경로 등 56키).
+- **ConfigMap 의 값 키는 `global.env` 에 키 이름 그대로 있다** — `templates/configmap.yaml` 은 `range` 로 옮겨 담기만 하고 값을 적지 않는다(토픽 이름·튠 노브·버킷 안 오브젝트 경로 등 59키).
   새 키는 values.common.yaml 에 한 줄이면 되고, 필수로 고정하려면 스키마 `env.required` 에도 넣는다. 값은 따옴표 문자열만 — 따옴표 없는 `60.0` 은 `"60"`,
   `1000000` 은 `"1e+06"` 으로 렌더된다. 아래 조립 키와 Secret 키를 `env` 에 두면 스키마가 막는다(주소는 템플릿이 조립, 인증정보는 `global.secrets`).
 - **접속 주소는 값이 아니라 파생값이다** — `templates/_helpers.tpl` 이 조립한다:
   `KAFKA_BOOTSTRAP` ← `global.kafka.brokers` × `global.kafka.ports.client` (노드 IP 직결),
-  `COLLECTOR_DB_HOST` ← `global.postgres.clusterName`, `ICEBERG_WAREHOUSE` ← `global.hadoop.nameservice`
+  `COLLECTOR_DB_HOST` ← `global.postgres.clusterName`, `ICEBERG_WAREHOUSE` ← `global.hadoop.nameservice`,
+  `AIRFLOW_API_URL` ← `global.airflow.apiserverPort`(304 api-server 포트와 같은 원본 — 엔진 장애 보고)
   (301-hadoop 의 fs.defaultFS 와 같은 원본). 주소 문자열을 values 에 적어 두지 않으므로
   301·303 과 어긋날 방법이 없다(구 "같은 커밋 규칙" 이 필요 없어졌다).
 - **공용 키는 '읽는 이름'당 하나다.** 같은 값을 다른 이름으로 읽는 워크로드(lineage·tcp-socket 의 `*_PG_DSN`,

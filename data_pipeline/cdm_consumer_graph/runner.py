@@ -8,6 +8,9 @@
 # ==========================================================================
 from __future__ import annotations
 
+import os
+from ..core.failure import report_failure
+
 import logging
 
 from ..core.env import _env
@@ -36,4 +39,9 @@ def run() -> None:
 
 
 if __name__ == "__main__":
-    run()
+    try:
+        run()
+    except BaseException as exc:
+        # 죽기 직전 장애 보고 → 원래 예외는 그대로 다시 던진다
+        report_failure("consumer-graph", os.getenv("CDM_TENANT", "-"), exc)
+        raise
