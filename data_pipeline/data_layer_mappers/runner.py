@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..core import objstore
 from ..core.env import _env
+from ..core.failure import report_failure
 from ..core.kafka_hook import KafkaConsumerHook, KafkaProducerHook
 from ..core.lineage import LineageEvent
 from .data_quality import DataQualityGate
@@ -180,9 +181,22 @@ def _map_message(
 
 
 # =====================================
-# mappers 본체 (kafka-raw → <tenant>-cdm-topic)
+# [공통 장애 처리]
+#   - _run 실패 시 장애 보고 후 원래 예외를 다시 발생시킨다.
+#   - 8개 매퍼가 공통 진입점(run)을 사용하므로 장애 처리를 일원화한다.
 # =====================================
 def run(raw_topic: str, group_id: str):
+    try:
+        _run(raw_topic, group_id)
+    except BaseException as exc:
+        report_failure("mapper", raw_topic, exc)
+        raise
+
+
+# =====================================
+# mappers 본체 (kafka-raw → <tenant>-cdm-topic)
+# =====================================
+def _run(raw_topic: str, group_id: str):
     # =====================================
     # logging 표준화
     # =====================================
