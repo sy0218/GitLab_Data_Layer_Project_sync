@@ -335,6 +335,8 @@ global:
     
     # [사용] → 엔진(매퍼 / 컨슈머 / 계보) 이 죽기 직전 Airflow API 로 실행할 장애 보고 DAG
     FAILURE_REPORT_DAG: "logwriterdetail"
+    FAILURE_REPORT_TIMEOUT: "60"            # Airflow 요청 1번당 초 (토큰 + 실행 = 2번)
+    FAILURE_REPORT_MESSAGE_LIMIT: "2000"   # DTO message 최대 길이
 
   # ---------------------------------------------------
   # Shared Secrets

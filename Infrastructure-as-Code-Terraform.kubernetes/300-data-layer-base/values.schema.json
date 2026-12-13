@@ -297,7 +297,9 @@
             "GF_AUTH_ANONYMOUS_ENABLED",
             "GF_AUTH_ANONYMOUS_ORG_ROLE",
             "AIRFLOW_UID",
-            "FAILURE_REPORT_DAG"
+            "FAILURE_REPORT_DAG",
+            "FAILURE_REPORT_TIMEOUT",
+            "FAILURE_REPORT_MESSAGE_LIMIT"
           ],
           "properties": {
             "CDM_OBJSTORE_TOPIC_CONFIG_PREFIX": {
