@@ -1,10 +1,10 @@
 # =============================================================================
-# CDM Lineage Consumer — 독립 의존성 매니페스트 (lineage-topic → TimescaleDB)
+# CDM Lineage Consumer → 독립 의존성 매니페스트
 # =============================================================================
-# consumer 보다 훨씬 가볍다 — Avro 소비 + TS 적재만. pandas 불필요.
-# Dockerfile 이 이 [project.dependencies] 를 단일 출처로 읽어 설치한다.
-# confluent-kafka 는 [avro] 핀 — runner 가 AvroDeserializer 로 lineage-topic 을 직접
-# 역직렬화하고, 공유하는 cdm.core.kafka_hook 도 모듈 레벨에서 AvroSerializer 를 import 한다.
+#   - Avro 소비 및 TimescaleDB 적재에 필요한 최소 의존성만 설치
+#   - Dockerfile에서 [project.dependencies]를 읽어 설치
+#   - confluent-kafka[avro]: Avro 역직렬화 및 공용 Kafka 모듈 사용
+#   - minio, pyyaml: lineage_check CLI의 설정 파일 조회
 # =============================================================================
 
 [project]
@@ -15,7 +15,6 @@ requires-python = ">=3.11"
 dependencies = [
     "confluent-kafka[avro]==2.14.2",
     "psycopg[binary]==3.2.3",
-    # 이 이미지에 같이 실린 cdm.lineage_check(CLI)가 설정 버킷에서 기대 모수(config/topics/*.yaml)를 읽는다
     "minio==7.2.20",
     "pyyaml==6.0.3",
 ]

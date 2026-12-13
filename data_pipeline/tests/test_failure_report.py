@@ -38,6 +38,14 @@ def _dlq_exit() -> SystemExit:
         return e
 
 
+def _library_error() -> ValueError:
+    """우리 코드가 라이브러리(json)를 불렀다가 라이브러리 안에서 터지는 모양."""
+    try:
+        json.loads("{")
+    except ValueError as e:
+        return e
+
+
 class _FakeAirflow:
     """urlopen 대역 → 받은 요청을 기록하고 토큰 / 실행 응답을 흉내 낸다."""
 
@@ -68,6 +76,10 @@ class FailureReportTest(unittest.TestCase):
         f = failure.build_failure("mapper", "raw.t", _dlq_exit())
         self.assertEqual((f.error_type, f.message, f.pod), ("ConnectionError", "broker down", "cdm-mapper-x"))
         self.assertRegex(f.where, r"^test_failure_report\.py:\d+ in _dlq_exit$")
+
+    def test_where_skips_library_frames(self):
+        f = failure.build_failure("mapper", "raw.t", _library_error())
+        self.assertRegex(f.where, r"^test_failure_report\.py:\d+ in _library_error$")
 
     def test_token_then_dag_run(self):
         fake = _FakeAirflow()

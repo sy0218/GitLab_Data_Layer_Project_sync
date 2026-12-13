@@ -1,20 +1,25 @@
-"""CDM Lineage Consumer 워커 — lineage-topic(Avro) → TimescaleDB 적재 (본 데이터와 독립).
+# ====================================================
+# [CDM Lineage Consumer 워커] 
+#   → lineage-topic의 Avro 이벤트를 TimescaleDB에 적재.
+#
+# 처리 흐름:
+#     Kafka consume → Avro 역직렬화 → DB Bulk UPSERT → DB commit
+#     → DLQ flush → Kafka offset commit
+#
+# - 역직렬화 실패: 해당 메시지만 DLQ로 전달
+# - DB 적재 실패: Kafka 미커밋 → 배치 재처리 (UPSERT 멱등성 보장)
+# - DLQ 전송 실패: 안전한 오프셋 처리를 위해 워커 중단
+# - 종료 시그널: 현재 배치 처리 후 리소스 정리
+#
+# 테이블: data_pipeline.data_lineage (per-edge)
+# - PK: entity_key + ingest_ts + source_detail + target_detail
+# - 최초 이벤트 정보는 유지하고 재처리 이력만 갱신
+# - event_ts: 이벤트 발생 시각, last_event_ts: 마지막 재처리 시각
+# - process_count: 재처리 횟수
+#
+# 설정은 .env에서 관리하며 필수값 누락 시 기동하지 않는다.
+# ====================================================
 
-흐름(배치 단위):
-    consume(Avro) → 역직렬화 → bulk INSERT ON CONFLICT DO UPDATE(재처리 이력만 갱신) → db commit → flush(DLQ) + kafka commit
-    - 역직렬화 실패(malformed, 구 JSON 잔량 포함) → dlq-lineage forward (해당 1건만)
-    - 적재 실패 → 미커밋 → 배치 재처리 (INSERT ON CONFLICT 멱등이라 안전, at-least-once)
-
-테이블: data_pipeline.data_lineage (per-edge)
-    (entity_key, ingest_ts, event_ts, source_type, source_detail, target_type, target_detail)
-    - PK (entity_key, ingest_ts, source_detail, target_detail) → ON CONFLICT 시 본 컬럼 불변,
-      재처리 이력(last_event_ts/process_count)만 UPSERT — 멱등
-    - event_ts 는 이벤트 payload 값(단계 실제 발생 시각 — producing 엣지=ingest_ts, 그 외=처리 시각).
-      구 스키마 메시지는 event_ts 키가 없어(writer 스키마 디코딩) 파싱 실패 → DLQ (1회성 잔량)
-
-조회: entity_key + ingest_ts(일) 로 계보 / ingest_ts 범위 + GROUP BY target_type 로 정합성.
-설정은 전부 .env (누락 시 기동 실패). 적재 전용 워커.
-"""
 from __future__ import annotations
 
 import logging
@@ -33,10 +38,8 @@ from ..core.kafka_hook import KafkaConsumerHook, KafkaProducerHook
 
 log = logging.getLogger("cdm.lineage")
 
-# 배치 멱등 적재 — PK 충돌(재처리분)은 재처리 이력만 UPSERT.
-# event_ts 는 최초 처리 시각으로 고정(트레이스 타임라인 보존), 재처리는 last_event_ts/process_count 에 기록.
-# WHERE 가드 2줄: event_ts 까지 동일한 "같은 메시지 재전송"(컨슈머 재시도)은 no-op —
-# "재처리"(파이프라인 재발행 = 새 event_ts)만 세고 "재전송"은 안 센다.
+# PK 충돌 시 재처리 이력만 갱신한다.
+# 동일 이벤트 재전송은 제외하고 새로운 event_ts만 재처리로 집계한다.
 _INSERT = """
 INSERT INTO data_pipeline.data_lineage
   (entity_key, ingest_ts, event_ts, source_type, source_detail, target_type, target_detail)
@@ -50,15 +53,14 @@ WHERE EXCLUDED.event_ts IS DISTINCT FROM data_lineage.event_ts
 
 
 # =====================================
-# DLQ 전용 헬퍼 (원본 바이트 forward + reason 헤더). DLQ 조차 실패하면 STOP.
+# [DLQ 전송]
+# 원본 메시지를 그대로 전달하며 전송 실패 시 워커를 중단한다.
 # =====================================
 def _send_dlq(producer, dlq_topic, msg, reason: str) -> None:
     try:
         producer.produce(
             dlq_topic,
-            value=msg.value(),  # 원본 lineage 이벤트 바이트 그대로(재투입 가능)
-            # 원본 키 승계 — lineage-topic 은 key=entity_key 로 발행되므로(core/lineage)
-            # 재투입 시 같은 파티션이 유지된다. 구 무키 잔량 메시지는 None 그대로(무해).
+            value=msg.value(),
             key=msg.key(),
             headers=[("reason", reason.encode("utf-8"))],
         )
@@ -68,12 +70,12 @@ def _send_dlq(producer, dlq_topic, msg, reason: str) -> None:
 
 
 # =====================================
-# lineage consumer 본체
+# [Lineage Consumer]
 # =====================================
 def run() -> None:
     logging.basicConfig(level=_env("LOG_LEVEL"), format=_env("LOG_FORMAT"))
 
-    # 기동 상태 + 종료 시그널
+    # 종료 시그널 수신 후 현재 배치를 마무리한다.
     running = True
 
     def _stop(*_):
@@ -84,7 +86,7 @@ def run() -> None:
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
 
-    # 환경 변수
+    # 환경 설정
     bootstrap = _env("KAFKA_BOOTSTRAP")
     topic = _env("LINEAGE_TOPIC")
     dlq_topic = _env("LINEAGE_DLQ_TOPIC")
@@ -94,11 +96,11 @@ def run() -> None:
     pg_dsn = _env("LINEAGE_PG_DSN")
     sr_url = _env("SCHEMA_REGISTRY_URL")
 
-    # TimescaleDB 커넥션 (autocommit=False → 배치 단위 commit)
+    # TimescaleDB 연결 (배치 단위 트랜잭션)
     conn = psycopg.connect(pg_dsn)
     log.info("timescaledb 연결 완료")
 
-    # Kafka Consumer (lineage-topic 소비) + Producer (DLQ forward)
+    # Kafka Consumer / DLQ Producer
     kafka_consumer = KafkaConsumerHook(
         bootstrap, group_id,
         auto_offset_reset="earliest", enable_auto_commit=False)
@@ -107,7 +109,7 @@ def run() -> None:
     kafka_producer = KafkaProducerHook(bootstrap)
     kafka_producer.producer_connect()
 
-    # Avro Deserializer (스키마는 메시지의 schema ID 로 Schema Registry 조회)
+    # 메시지의 Schema ID로 Avro 스키마를 조회한다.
     deserialize = AvroDeserializer(SchemaRegistryClient({"url": sr_url}))
 
     try:
@@ -115,14 +117,14 @@ def run() -> None:
 
         while running:
 
-            # bulk consume
+            # 배치 소비
             msgs = kafka_consumer.consume(num_messages=batch_size, timeout=batch_timeout)
             if not msgs:
                 log.info("empty batch (no messages)")
                 continue
 
-            # 1) 건별 Avro 역직렬화 → rows(튜플). 역직렬화 실패는 DLQ(해당 1건만).
-            rows = []  # [(entity_key, ingest_ts, event_ts, source_type, source_detail, target_type, target_detail)]
+            # 1. Avro 역직렬화 및 DB 적재 데이터 구성
+            rows = []
             for msg in msgs:
                 if msg is None or msg.error():
                     log.error("consume 오류: %s", msg.error() if msg else "None")
@@ -137,18 +139,20 @@ def run() -> None:
                 except Exception as exc:
                     _send_dlq(kafka_producer, dlq_topic, msg, f"파싱 실패: {exc}")
 
-            # 2) bulk INSERT(멱등) + db commit. 실패 시 예외 전파 → kafka 미커밋 → 배치 재처리.
+            # 2. DB Bulk UPSERT 및 commit
+            # 실패 시 Kafka offset을 커밋하지 않아 배치를 재처리한다.
             if rows:
                 with conn.cursor() as cur:
                     cur.executemany(_INSERT, rows)
                 conn.commit()
 
-            # 3) flush(DLQ) + kafka commit (batch atomic, at-least-once)
+            # 3. DLQ 전송 완료 대기 후 Kafka offset commit
             kafka_producer.flush()
             kafka_consumer.commit()
             log.info("batch commit OK size=%s (inserted=%s)", len(msgs), len(rows))
 
     finally:
+        # 종료 시 미전송 메시지를 flush하고 리소스를 해제한다.
         log.info("리소스 해제")
         kafka_producer.flush()
         kafka_consumer.close()
@@ -159,6 +163,6 @@ if __name__ == "__main__":
     try:
         run()
     except BaseException as exc:
-        # 죽기 직전 장애 보고 → 원래 예외는 그대로 다시 던진다
+        # 장애 보고 후 원래 예외를 다시 발생시킨다.
         report_failure("lineage", os.getenv("LINEAGE_GROUP", "-"), exc)
         raise
