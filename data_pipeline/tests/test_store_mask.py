@@ -287,7 +287,7 @@ class ConsumerRunOneBatch(_RepoBucket):
             "CDM_CONSUMER_RDB_GROUP": "cdm-consumer-rdb-{tenant}",
             "CDM_CONSUMER_RDB_DLQ_TOPIC": "dlq-cdm-consumer-rdb-{tenant}",
             "CDM_CONSUMER_RDB_BATCH_SIZE": "500", "CDM_CONSUMER_RDB_BATCH_TIME": "1",
-            "CDM_CONSUMER_RDB_LOG_LEVEL": "WARNING",
+            "CDM_CONSUMER_RDB_LOG_LEVEL": "WARNING", "LOG_FORMAT": "%(message)s",
         }
         with mock.patch.dict(os.environ, env), \
              mock.patch.multiple(consumer_mod, KafkaConsumerHook=Consumer, KafkaProducerHook=Producer,

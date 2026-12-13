@@ -17,7 +17,7 @@ import os
 
 from neo4j import GraphDatabase
 
-from ..core.env import LOG_FORMAT
+from ..core.env import _env
 
 log = logging.getLogger("cdm.consumer.graph.constraints")
 
@@ -96,6 +96,6 @@ def ensure_graph_constraints() -> int:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format=LOG_FORMAT)
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format=_env("LOG_FORMAT"))
     count = ensure_graph_constraints()
     print(f"OK → ensured {count} graph constraints")

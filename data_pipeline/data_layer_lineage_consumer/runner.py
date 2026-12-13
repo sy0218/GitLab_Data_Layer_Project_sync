@@ -25,7 +25,7 @@ from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroDeserializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 
-from ..core.env import LOG_FORMAT, _env
+from ..core.env import _env
 from ..core.kafka_hook import KafkaConsumerHook, KafkaProducerHook
 
 log = logging.getLogger("cdm.lineage")
@@ -68,7 +68,7 @@ def _send_dlq(producer, dlq_topic, msg, reason: str) -> None:
 # lineage consumer 본체
 # =====================================
 def run() -> None:
-    logging.basicConfig(level=_env("LOG_LEVEL"), format=LOG_FORMAT)
+    logging.basicConfig(level=_env("LOG_LEVEL"), format=_env("LOG_FORMAT"))
 
     # 기동 상태 + 종료 시그널
     running = True

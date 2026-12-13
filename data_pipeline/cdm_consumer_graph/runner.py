@@ -23,7 +23,7 @@ STORE = "Neo4j"
 
 
 def run() -> None:
-    logging.basicConfig(level=_env("CDM_CONSUMER_GRAPH_LOG_LEVEL"), format=consumer.LOG_FORMAT)
+    logging.basicConfig(level=_env("CDM_CONSUMER_GRAPH_LOG_LEVEL"), format=_env("LOG_FORMAT"))
 
     # Consumer 시작 전 UNIQUE 제약조건 생성 → MERGE 성능 확보
     # 생성 실패 시 경고만 남기고 Consumer는 계속 실행

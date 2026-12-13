@@ -12,7 +12,7 @@ import signal
 from datetime import datetime, timedelta, timezone
 
 from ..core import objstore
-from ..core.env import LOG_FORMAT, _env
+from ..core.env import _env
 from ..core.kafka_hook import KafkaConsumerHook, KafkaProducerHook
 from ..core.lineage import LineageEvent
 from .data_quality import DataQualityGate
@@ -186,7 +186,7 @@ def run(raw_topic: str, group_id: str):
     # =====================================
     # logging 표준화
     # =====================================
-    logging.basicConfig(level=_env("LOG_LEVEL"), format=LOG_FORMAT)
+    logging.basicConfig(level=_env("LOG_LEVEL"), format=_env("LOG_FORMAT"))
 
 
     # =====================================
