@@ -1,8 +1,7 @@
-"""CDM Lineage Consumer 패키지 (본 데이터 경로와 독립).
-
-lineage-topic(Avro 이벤트)을 소비해 TimescaleDB(data_pipeline.data_lineage)에 per-edge 적재한다.
-mapper/consumer 의 LineageEvent.emit 이 발행한
-{entity_key, ingest_ts, event_ts, source_type, source_detail, target_type, target_detail} 를
-INSERT ON CONFLICT DO UPDATE(재처리 이력만 갱신)로 멱등 적재한다.
-"""
-from __future__ import annotations
+# ===============================================================
+# [CDM Lineage Consumer 패키지]
+#
+# lineage-topic의 Avro 이벤트를 소비해 TimescaleDB(data_pipeline.data_lineage)에 적재한다.
+# - entity_key 기준으로 데이터 흐름(source → target)을 기록한다.
+# - 중복 이벤트는 UPSERT로 처리해 재처리 이력만 갱신한다.
+# ===============================================================
