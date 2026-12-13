@@ -13,7 +13,7 @@ Dockerfile 은 `requirements.txt` 설치가 전부다).
 |---|---|---|
 | Secret | `airflow-env` | `AIRFLOW__*` 설정 일체 + 메타DB DSN + Variable/Connection. 초기화 Job·코어 4종·태스크 파드가 공유 — sync-wave 0 |
 | ConfigMap | `airflow-pod-template` | KubernetesExecutor 태스크 파드 원형 (키 `pod_template.yaml`) — sync-wave 0 |
-| Job | `airflow-init` | `db migrate` + 초기 관리자 계정 — **Argo Sync 훅(wave 1)**: 설정 뒤·코어 앞에서 돌고, 성공해야 다음 wave 로 넘어간다. sync 마다 다시 돈다 |
+| Job | `airflow-init` | `db migrate` + 초기 관리자 계정 + 장애 보고 계정(300 Secret `FAILURE_REPORT_*`, role User — 엔진이 `logwriterdetail` DAG 실행에만 쓴다) — **Argo Sync 훅(wave 1)**: 설정 뒤·코어 앞에서 돌고, 성공해야 다음 wave 로 넘어간다. sync 마다 다시 돈다 |
 | Deployment + Service + Ingress | `airflow-apiserver` | 브라우저 UI/REST(`http://data-layer-airflow`) 이자 내부 Execution API(:8080) — Service 0 / Deployment·Ingress 2 |
 | Deployment | `airflow-scheduler` | 태스크 파드를 찍는 주체 — 코어 4종 중 유일하게 원형을 마운트 (wave 2) |
 | Deployment | `airflow-dag-processor` | DAG 파싱 전담(파싱 사고가 스케줄링 루프를 멈추지 않게) — **코드를 실제로 여는 유일한 상주 컴포넌트** (wave 2) |
