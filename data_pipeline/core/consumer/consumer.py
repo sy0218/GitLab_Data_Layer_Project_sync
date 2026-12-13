@@ -25,7 +25,7 @@ from confluent_kafka.schema_registry.avro import AvroDeserializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 
 from .. import objstore
-from ..env import LOG_FORMAT, _env
+from ..env import _env
 from ..kafka_hook import KafkaConsumerHook, KafkaProducerHook
 from ..lineage import LineageEvent
 from ..models import CDMEnvelope, STORE_MASK_HEADER
@@ -112,7 +112,7 @@ def run(name: str, store: str, writer) -> None:
     # Logging 설정
     # -------------------------------------------------------------------------
     prefix = f"CDM_CONSUMER_{name.upper()}"
-    logging.basicConfig(level=_env(f"{prefix}_LOG_LEVEL"), format=LOG_FORMAT)
+    logging.basicConfig(level=_env(f"{prefix}_LOG_LEVEL"), format=_env("LOG_FORMAT"))
     log = logging.getLogger(f"cdm.consumer.{name}")
 
     # -------------------------------------------------------------------------

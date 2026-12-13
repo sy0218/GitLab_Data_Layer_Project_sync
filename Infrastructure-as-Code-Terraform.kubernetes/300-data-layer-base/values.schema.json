@@ -247,6 +247,7 @@
             "CDM_OBJSTORE_STORE_BITS_KEY",
             "DATA_QUALITY_MAPPER_PREFIX",
             "DATA_QUALITY_RESTART_DRAIN_TIMEOUT",
+            "LOG_FORMAT",
             "CDM_MAPPER_LOG_LEVEL",
             "CDM_WORK_BATCH_SIZE",
             "CDM_WORK_BATCH_TIME",

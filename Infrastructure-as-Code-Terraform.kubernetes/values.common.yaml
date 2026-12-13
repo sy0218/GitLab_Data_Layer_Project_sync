@@ -266,6 +266,9 @@ global:
     # 타임아웃 사슬: 180 + 재기동 대기 60 = 240 < 305 proxyReadTimeout(300) → 하나를 올리면 같이
     DATA_QUALITY_RESTART_DRAIN_TIMEOUT: "180"
 
+    # [공통 로그 형식] → 매퍼 / 컨슈머 / 계보 / tcp 가 같이 쓴다 (Airflow 는 304 가 따로)
+    LOG_FORMAT: "%(asctime)s %(levelname)s %(name)s %(message)s"
+
     # [Kafka Consumer → Mapper / CDM / Lineage]
     # 공통 실행 설정 및 Kafka Consumer 설정
     CDM_MAPPER_LOG_LEVEL: "INFO"

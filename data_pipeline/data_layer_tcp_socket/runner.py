@@ -70,7 +70,7 @@ from psycopg.rows import dict_row
 # 훅 클래스 자체는 쓰지 않는다: 상주 스트리밍이라 배달 콜백/poll 이 필요한데 훅의 produce()
 # 는 배치 워커(flush+commit 으로 판정)용이라 on_delivery 를 받지 않는다.
 from ..core import objstore
-from ..core.env import LOG_FORMAT, _env
+from ..core.env import _env
 from ..core.kafka_hook import _PRODUCER_BASE_CONF, mark_ready
 
 log = logging.getLogger("cdm.tcp_socket")
@@ -420,7 +420,7 @@ def _load_specs(dsn: str, schema: str, topic_index: dict[str, list[str]],
 
 def run() -> None:
     # level: compose 가 ${TCP_SOCKET_LOG_LEVEL} 을 LOG_LEVEL 로 넣어준다
-    logging.basicConfig(level=_env("LOG_LEVEL"), format=LOG_FORMAT)
+    logging.basicConfig(level=_env("LOG_LEVEL"), format=_env("LOG_FORMAT"))
 
     # =====================================
     # 환경 변수 — 소스별 값(포트/토픽/포맷)은 DB, 여기 있는 건 전 소스 공용 노브뿐이다.
