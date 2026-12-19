@@ -79,6 +79,10 @@ Airflow DAG 기반 장애 보고 인터페이스 표준화를 개발하며
           POST /api/v2/dags/.../dagRuns
                 │
                 ▼
+       3. DTO 계약 검증 (DAG params)
+          └─ 위반 → 400 + 필드 / 사유 (DAG Run 생성 안 됨)
+                │
+                ▼
        [ Airflow 수신 DAG ]
           ├─ 장애 보고 이력 관리
           ├─ Failure DTO 원문 기록
@@ -99,6 +103,7 @@ Airflow DAG 기반 장애 보고 인터페이스 표준화를 개발하며
 |:---|:---|
 | 인프라 재사용 | 기존 `Airflow REST API`와 `DAG` 활용 |
 | 장애 이력 관리 | `Airflow` `DAG Run` 이력을 활용해 장애 보고 내역 관리 |
+| 계약 검증 | `DAG` `params` 에 `DTO` 필드를 선언 → 위반 시 `API` 가 400 + 필드 / 사유 응답 |
 | 상세 정보 보관 | `DAG Run` `conf`에 전달받은 `DTO` 원문 저장 |
 | 처리 로그 | `Task` 로그를 통해 알림 처리 결과 및 실패 원인 추적 |
 | 재시도 | `Task` `retries`를 활용해 일시적인 전송 실패 대응 |
@@ -110,18 +115,63 @@ Airflow DAG 기반 장애 보고 인터페이스 표준화를 개발하며
 
 > **장애를 보고하는 모든 애플리케이션은 동일한 `DTO` 형식을 사용합니다.**
 
-| 필드 | 예시 | 설명 |
-|:---|:---|:---|
-| `engine` | `consumer-rdb` | 장애가 발생한 애플리케이션 |
-| `instance` | `samsung` | 토픽 / 테넌트 / 실행 단위 |
-| `pod` | `cdm-consumer-rdb-samsung-...` | 장애 발생 위치 |
-| `error_type` | `S3Error` | 예외 유형 |
-| `message` | `NoSuchKey ...` | 장애 내용 및 상세 메시지 |
-| `where` | `objstore.py:70` | 애플리케이션 코드의 발생 위치 |
+| 필드 | 필수 | 예시 | 설명 |
+|:---|:---:|:---|:---|
+| `engine` | ✅ | `consumer-rdb` | 장애가 발생한 애플리케이션 |
+| `instance` | ✅ | `samsung` | 토픽 / 테넌트 / 실행 단위 |
+| `pod` | `-` | `cdm-consumer-rdb-samsung-...` | 장애 발생 위치 |
+| `error_type` | ✅ | `S3Error` | 예외 유형 |
+| `message` | ✅ | `NoSuchKey ...` | 장애 내용 및 상세 메시지 |
+| `where` | `-` | `objstore.py:70` | 애플리케이션 코드의 발생 위치 |
+| `occurred_at` | `-` | `2026-12-13T22:10:00+09:00` | 장애 발생 시각 |
+
+> **✅ = 없으면 거절(400) / `-` = 없으면 `"-"` 로 채움**  
+> 필수는 "어떤 앱에서 / 왜" → 하나라도 없으면 알림을 받아도 쓸 수 없는 값입니다.
 
 ---
 
-### 3-2. 사용 방법
+### 3-2. `DTO` 계약 검증 → `from airflow.sdk import Param`
+
+> **계약을 문서로만 두지 않고 → 수신 `DAG` 에 `params` 로 선언했습니다. 검증은 `Airflow` 가 합니다.**
+
+```python
+from airflow.sdk import Param, dag
+
+@dag(
+    dag_id="logwriterdetail",
+    schedule=None,  # 기본값 없는 필수 param 은 schedule=None 일 때만 허용
+    params={
+        # 필수 → 없으면 API 가 400
+        "engine":      Param(type="string", minLength=1),
+        "instance":    Param(type="string", minLength=1),
+        "error_type":  Param(type="string", minLength=1),
+        "message":     Param(type="string", minLength=1),
+        # 선택 → 없으면 "-"
+        "pod":         Param("-", type="string", minLength=1),
+        "where":       Param("-", type="string", minLength=1),
+        "occurred_at": Param("-", type="string", minLength=1),
+    },
+)
+```
+
+```text
+conf 도착 → DAG Run 만들기 전에 params 검증
+   ├─ 통과 → 200 → DAG 실행 → Discord 알림 (빠진 선택 필드는 "-")
+   └─ 위반 → 400 + 필드 / 사유 → DAG Run 안 생김 → 사유는 호출 측 로그에만 남음
+```
+
+```json
+HTTP 400
+{"detail": "Invalid input for param engine: No value passed and Param has no default value"}
+```
+
+- 알림 문구는 `conf` 가 아니라 `params` 를 읽습니다 → 기본값 `"-"` 가 `DAG` 선언 한 곳에만 있습니다.
+- 선택 필드는 **키를 빼고** 보냅니다 → `null` 은 문자열이 아니라서 400 입니다.
+- `core/failure.py` 는 400 응답 본문(필드 / 사유)을 엔진 로그에 남깁니다.
+
+---
+
+### 3-3. 사용 방법
 
 > **각 애플리케이션은 공통 형식에 맞춰 → Airflow REST API 를 호출합니다.**
 
@@ -173,6 +223,16 @@ curl -s -X POST \
 
 > **실제 매퍼와 컨슈머의 설정을 잘못 지정해 장애를 발생시키고 검증했습니다.**
 
+| `DTO` 계약 검증 (2026-12-19) | 응답 | 결과 |
+|:---|:---:|:---|
+| `engine` 빠짐 | 400 | `Invalid input for param engine: No value passed and Param has no default value` |
+| `engine` = `""` | 400 | `Invalid input for param engine: '' should be non-empty` |
+| `where` = `null` | 400 | `Invalid input for param where: None is not of type 'string'` |
+| `where` 빠짐 | 200 | `DAG` 실행 성공 |
+| 7개 다 채움 | 200 | `DAG` 실행 성공 |
+
+> **400 은 0.01초 안에 응답하고 `DAG Run` 을 만들지 않습니다 → 잘못된 보고가 장애 이력에 섞이지 않습니다.**
+
 
 ---
 </br>
@@ -183,7 +243,7 @@ curl -s -X POST \
 |:---|:---|
 | `Airflow` 장애 시 장애 보고 불가 | `Airflow` `Grafana` 모니터링 대시보드에 `Kubernetes` 컨트롤러 및 `Airflow` 컴포넌트 상태 감시 추가 |
 | `KubernetesExecutor` 의 `Pod` 생성 오버헤드 | 알림 태스크를 `LocalExecutor` 로 분리하고 `Pool` 로 동시 실행량 제한 |
-| `DTO` 계약 위반 시 가시성 부족 | `API` 응답에 검증 실패 필드와 오류 사유를 명시해 호출 측 디버깅 및 장애 분석 가시성 강화 |
+| `DTO` 계약 위반 시 가시성 부족 | ✅ 적용 (2026-12-19) → `DAG` `params` 검증으로 `API` 응답에 검증 실패 필드와 오류 사유를 명시 (3-2) |
 
 ---
 </br>
