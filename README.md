@@ -16,17 +16,32 @@
 
 ## 🧐 더 나은 데이터 플랫폼을 위한 고민
 
-- 🤖 **`CI/CD` `Pipeline` 실패 시, `AI` 기반 장애 원인 분석 → [`📘 정리 문서`](./docs/insights/ai_root_cause_analysis.md)**
-  - 배포 및 파이프라인 실행 결과 기반 장애 원인 분석 자동화
-- 📜 **계약 기반 데이터 파이프라인 설계 → [`📘 정리 문서`](./docs/insights/contract_based_pipeline.md)**
-  - `Data` `Contract` 기반 데이터 표준화 및 파이프라인 관리
-- ⚡ **`Kafka` `Consumer` 성능 최적화 및 `Topic` 분리 → [`📘 정리 문서`](./docs/insights/kafka_optimization.md)**
-  - `Bitmask` 기반 `Header` 사전 필터링 및 테넌트별 `Topic` 분리를 통한 불필요한 역직렬화 / 네트워크 비용 최적화
-- 🧠 **계약 및 데이터 허브 기반 개발 가이드 에이전트 → [`📘 정리 문서`](./docs/insights/data_guide_agent.md)**
-  - `Data` `Contract` 및 `Data` `Hub` 메타데이터를 활용한 개발 가이드 에이전트 구축
-- 🌀 **`Airflow` 태스크 모니터링 개선과 DAG 작성 규칙 자동화 (`Scrape` → `Push`) → [`📘 정리 문서`](./docs/insights/airflow_task_resource_push.md)**
-  - 태스크 실행 / 종료 시 리소스를 직접 전송하는 `OTLP Push` 수집 체계 구축 
-  - `DAG` 파싱 최적화 및 리소스 모니터링 적용을 위한 `Claude Skill` 구축 
+### 🤖 `CI/CD` `Pipeline` 장애 원인 `AI` 분석
+> **배포 및 파이프라인 실행 로그 기반 `CI/CD` 장애 원인 자동 분석 → [`📘 정리 문서`](https://markdownlivepreview.com/docs/insights/ai_root_cause_analysis.md)**
+
+---
+
+### 📜 `Contract` 기반 데이터 파이프라인 설계
+> **`Data` `Contract` 기반 데이터 파이프라인 표준화 및 파이프라인 품질 관리 → [`📘 정리 문서`](https://markdownlivepreview.com/docs/insights/contract_based_pipeline.md)**
+
+---
+
+### ⚡ `Kafka` `Consumer` 성능 최적화
+> **`Bitmask` 기반 `Header` 사전 필터링 및 테넌트별 `Topic` 분리로 역직렬화 / 네트워크 비용 최적화 → [`📘 정리 문서`](https://markdownlivepreview.com/docs/insights/kafka_optimization.md)**
+
+---
+
+### 🧠 `Data` `Hub` 기반 개발 가이드 `AI` `Agent`
+> **`Data` `Contract` 및 `Data` `Hub` 메타데이터를 활용한 개발 가이드 자동화 → [`📘 정리 문서`](https://markdownlivepreview.com/docs/insights/data_guide_agent.md)**
+
+---
+
+### 🚨 `Airflow DAG` 기반 장애 보고 인터페이스 표준화
+> **엔진 / `DAG` / 배치 등 장애 발생 지점에 관계없이 일관된 장애 정보 전달 및 `Airflow` 기반 이력 관리 / 알림 통합 → [`📘 정리 문서`](https://markdownlivepreview.com/docs/insights/airflow_failure_report.md)**
+---
+
+### 🌀 Airflow 태스크 모니터링 및 DAG 개발 자동화
+> **`OTLP` `Push` 기반 태스크 리소스 수집 및 `DAG` 파싱 최적화 / `Claude` `Skill` 기반 `DAG` 작성 규칙 및 모니터링 자동화 → [`📘 정리 문서`](https://markdownlivepreview.com/docs/insights/airflow_task_resource_push.md)**
 
 ---
 
@@ -142,6 +157,7 @@
 - **`Discord Webhook`** → 장애 발생 및 복구 알림 전달
 
 ---
+
 ## 2️⃣ Discord 알림 및 검증
 
 > **`Grafana Alerting`과 `Discord Webhook`을 연동하여 장애 발생(`FIRING`) 및 복구(`RESOLVED`) 상태를 전달합니다.**
