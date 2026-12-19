@@ -474,23 +474,23 @@ cd /data_layer_project/Infrastructure-as-Code-Terraform.kubernetes
 # =====================================================
 
 # global.* 값 주입 + Helm 문법/스키마 검증
-helm lint 300-data-layer-base -f values.common.yaml
+helm lint 300-data-layer-base -f values.common.yaml -f values.common.secret.yaml
 
 # 렌더링 결과 확인
-helm template data-layer-base 300-data-layer-base -f values.common.yaml
+helm template data-layer-base 300-data-layer-base -f values.common.yaml -f values.common.secret.yaml
 
 
 # 생성 오브젝트 수 확인
 # Namespace 1 / Secret 2 / ConfigMap 1 / ClusterRoleBinding 1
 # Secret 사이 `---` 누락 여부 확인
-helm template data-layer-base 300-data-layer-base -f values.common.yaml \
+helm template data-layer-base 300-data-layer-base -f values.common.yaml -f values.common.secret.yaml \
   | kubectl apply --dry-run=client -f - -o name
 
 
 # Helm Release는 default namespace에 관리
 # data-layer Namespace는 차트가 직접 생성
 helm install data-layer-base ./300-data-layer-base \
-  -f values.common.yaml \
+  -f values.common.yaml -f values.common.secret.yaml \
   -n default
 
 
@@ -574,7 +574,7 @@ kubectl get clusterrolebinding data-layer-default-admin
 # 7. Helm 렌더링 결과와 클러스터 상태 비교
 # 출력 없음 + exit 0 = 동일
 helm template data-layer-base 300-data-layer-base \
-  -f values.common.yaml \
+  -f values.common.yaml -f values.common.secret.yaml \
   | kubectl diff -f -
 
 
@@ -587,14 +587,14 @@ helm template data-layer-base 300-data-layer-base \
 # → 새 키도 여기 한 줄 (템플릿 수정 없음, 필수로 고정하려면 300 values.schema.json 의 env.required 에도)
 
 # 2. 스키마 검증 + 라이브와 대조 → 바꾼 키만 diff 에 나와야 한다
-helm lint 300-data-layer-base -f values.common.yaml
+helm lint 300-data-layer-base -f values.common.yaml -f values.common.secret.yaml
 helm template data-layer-base 300-data-layer-base \
-  -f values.common.yaml \
+  -f values.common.yaml -f values.common.secret.yaml \
   | kubectl diff -f -
 
 # 3. 반영 → ConfigMap 만 바뀐다
 helm upgrade data-layer-base ./300-data-layer-base \
-  -f values.common.yaml \
+  -f values.common.yaml -f values.common.secret.yaml \
   -n default
 
 # 4. 읽는 워크로드 재기동 (envFrom 은 파드 시작 때만 읽는다)
@@ -1364,7 +1364,7 @@ kubectl -n data-layer port-forward svc/neo4j 7474:7474 7687:7687
 # URI 변경 후 Consumer 재기동
 # → 300 은 helm 이고 변경은 자동 롤아웃되지 않음
 helm upgrade data-layer-base ./300-data-layer-base \
-  -f values.common.yaml \
+  -f values.common.yaml -f values.common.secret.yaml \
   -n default
 
 kubectl -n data-layer rollout restart deploy/cdm-consumer-graph

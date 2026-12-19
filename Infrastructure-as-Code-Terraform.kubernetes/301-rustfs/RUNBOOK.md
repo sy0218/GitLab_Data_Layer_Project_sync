@@ -156,7 +156,7 @@ kubectl patch pv rustfs-s1 --type=json -p '[{"op":"remove","path":"/spec/claimRe
 ```
 1. MR      values.common.yaml global.secrets.objstoreAccessKey / objstoreSecretKey (3자 · 8자 이상 — 300 스키마) → merge
            (rustfs 경로가 아니라 CD 는 돌지 않는다)
-2. 300     helm upgrade data-layer-base ./300-data-layer-base -f values.common.yaml -n default    ← Secret 만 바뀐다 (env 는 파드 시작 때만 읽는다)
+2. 300     helm upgrade data-layer-base ./300-data-layer-base -f values.common.yaml -f values.common.secret.yaml -n default    ← Secret 만 바뀐다 (env 는 파드 시작 때만 읽는다)
 3. RustFS  kubectl -n data-layer delete pod -l app=rustfs     ← Parallel 이라 3대가 함께 새 키로 뜬다 = 짧은 정지
 4. 확인    §1 GREEN → §2 의 임시 버킷 쓰기·읽기 (X 도우미가 새 키로 alias 를 만든다)
 5. 소비자  읽는 워크로드 재기동 (304 · 305 · 307 — secretKeyRef·envFrom 은 시작 때만 읽는다)

@@ -115,7 +115,7 @@ Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이�
 웹훅 URL 이 들어오는 길:
 
 ```text
-values.common.yaml  global.secrets.discordWebhookUrl     ← 공개 저장소 평문(2026-11-07 결정) → 새면 Discord 에서 웹훅을 다시 만들고 여기만 바꾼다
+values.common.secret.yaml  global.secrets.discordWebhookUrl   ← 저장소 밖(.gitignore, 2026-12-19) → 새면 Discord 에서 웹훅을 다시 만들고 여기만 바꾼다
   ↓ helm upgrade data-layer-base (300 은 사람이 올린다)
 Secret data-layer-secrets  DISCORD_WEBHOOK_URL
   ↓ envFrom (Grafana 가 기동할 때만 읽는다)
@@ -161,8 +161,8 @@ CI/CD 알림과 같은 Discord 채널 → 웹훅 이름 "Grafana 짱짱이"가 �
 # 프로비저닝 확인 → starting … → finished … (Failed 가 없어야 한다)
 kubectl -n data-layer logs deploy/grafana | grep -E "provision alerting|Failed to provision"
 
-# 웹훅 URL 교체 → values.common.yaml 을 고친 뒤
-helm upgrade data-layer-base ./300-data-layer-base -f values.common.yaml -n default
+# 웹훅 URL 교체 → values.common.secret.yaml 을 고친 뒤
+helm upgrade data-layer-base ./300-data-layer-base -f values.common.yaml -f values.common.secret.yaml -n default
 kubectl -n data-layer delete pod -l app=grafana     # env 는 기동 때만 읽는다. spec 을 안 바꿔 Argo drift 가 없다
 ```
 
