@@ -23,6 +23,9 @@ sync-wave 0 이 이 순서를 대신 지킨다.
 
 - `global.*` 은 **이 차트에 없다** — 저장소 루트 `values.common.yaml` 이 유일한 정의처이고
   300번대 차트가 전부 `-f values.common.yaml` 로 같은 파일을 먹는다. 안 주면 스키마가 렌더 전에 막는다.
+- **이 차트만 읽는 비밀값 6개는 저장소 밖 `values.common.secret.yaml`** 에 있다(루트 `.gitignore`, 형식은 `values.common.secret.yaml.example`)
+  → 이 차트의 명령은 전부 `-f values.common.yaml -f values.common.secret.yaml`. 빠지면 스키마가 6키 missing 으로 막는다.
+  공개 저장소에 둔 Discord 웹훅이 두 번 삭제돼서 뺐다(2026-12-19). Argo 앱도 읽는 비밀값은 git 에서 읽혀야 해서 `values.common.yaml` 에 남는다.
 - 이 차트만 쓰는 값은 없다 — values.yaml 자체가 없고 전부 global 에서 온다(helm 은 values.yaml 없는 차트를 허용한다).
 - **ConfigMap 의 값 키는 `global.env` 에 키 이름 그대로 있다** — `templates/configmap.yaml` 은 `range` 로 옮겨 담기만 하고 값을 적지 않는다(토픽 이름·튠 노브·버킷 안 오브젝트 경로 등 59키).
   새 키는 values.common.yaml 에 한 줄이면 되고, 필수로 고정하려면 스키마 `env.required` 에도 넣는다. 값은 따옴표 문자열만 — 따옴표 없는 `60.0` 은 `"60"`,
@@ -51,12 +54,12 @@ release 기록을 `default` 에 두는 이유: helm 은 설치 기록(Secret)을
 "already exists" 로 충돌하므로 쓰지 않는다(네임스페이스 소유권은 차트에 있어야 한다).
 
 ```bash
-helm template data-layer-base ./300-data-layer-base -f values.common.yaml            # 미리보기 (클러스터 접근 없음)
-helm install data-layer-base ./300-data-layer-base -f values.common.yaml -n default
+helm template data-layer-base ./300-data-layer-base -f values.common.yaml -f values.common.secret.yaml            # 미리보기 (클러스터 접근 없음)
+helm install data-layer-base ./300-data-layer-base -f values.common.yaml -f values.common.secret.yaml -n default
 
 # 확인
 helm -n default ls
-kubectl -n data-layer get cm/data-layer-env secret/data-layer-secrets   # DATA 63 / 9
+kubectl -n data-layer get cm/data-layer-env secret/data-layer-secrets   # DATA 78 / 11
 kubectl get clusterrolebinding data-layer-default-admin
 ```
 
@@ -66,10 +69,10 @@ kubectl get clusterrolebinding data-layer-default-admin
 ## 일상 운영
 
 ```bash
-helm lint 300-data-layer-base -f values.common.yaml                                      # 문법 + 스키마 검사
-helm template data-layer-base 300-data-layer-base -f values.common.yaml                  # 렌더 확인 (클러스터 접근 없음)
-helm template data-layer-base 300-data-layer-base -f values.common.yaml | kubectl diff -f -   # 라이브와 대조
-helm upgrade data-layer-base ./300-data-layer-base -f values.common.yaml -n default      # 값 변경 반영
+helm lint 300-data-layer-base -f values.common.yaml -f values.common.secret.yaml                                      # 문법 + 스키마 검사
+helm template data-layer-base 300-data-layer-base -f values.common.yaml -f values.common.secret.yaml                  # 렌더 확인 (클러스터 접근 없음)
+helm template data-layer-base 300-data-layer-base -f values.common.yaml -f values.common.secret.yaml | kubectl diff -f -   # 라이브와 대조
+helm upgrade data-layer-base ./300-data-layer-base -f values.common.yaml -f values.common.secret.yaml -n default      # 값 변경 반영
 ```
 
 ## 추후 ArgoCD

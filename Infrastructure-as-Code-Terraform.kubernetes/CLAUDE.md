@@ -15,7 +15,7 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 - 이미지(`build_and_push.sh` 의 27종 — 단 Argo 앱 이미지 — elasticsearch·hadoop·kafka 4종(kafka·schema-registry·kafka-ui·kafka-exporter)·rustfs·neo4j·monitoring 4종(alloy·prometheus·grafana·statsd-exporter)·postgres·airflow·rsync·api·kafka-connect·pipeline 6종(cdm-mapper·cdm-consumer-rdb/graph/warehouse·cdm-lineage-consumer·tcp-socket-collector) — 은 MR CI 가 디렉토리 해시 태그로 따로 빌드, postgres 만 `<PG 버전>-<해시>`, airflow 는 빌드 입력 3파일만의 해시, api 는 Dockerfile 이 COPY 하는 입력만의 해시 — 빌드 컨텍스트가 `data_pipeline` 전체라서, kafka-connect 는 Dockerfile 하나만의 해시 — 폴더에 커넥터 JSON 이 같이 있어서, pipeline 6종은 이미지마다 Dockerfile 이 COPY 하는 입력만의 해시 — 공용 모듈을 나눠 쓰고 컨텍스트가 `data_pipeline` 전체라서)와 값 원천 문서(`.env` · `data_layer_airflow/airflow.env`)는 같은 모노레포의 `data_pipeline/`(서버 체크아웃 `/data_layer_project/data_pipeline`) 소유. 매니페스트·env 조립은 이 저장소 몫.
   노드 선행작업(디렉토리·hosts·containerd 레지스트리 신뢰·Longhorn OS 준비·inotify 한도)은 같은 모노레포의 `Infrastructure-as-Code-Ansible/`(`/data_layer_project/Infrastructure-as-Code-Ansible` — 2026-10-27 이관, 옛 `/project/...`·GitHub 는 보관용) 담당.
 - **공통값의 단일 출처는 루트 `values.common.yaml` 의 `global.*`** — `namespace` `harborRegistry`(`data-layer-harbor:80`) `imageTag`(`v0.1.0`) `ingressClassName` `nodes` `kafka` `hadoop` `alloy` `prometheus` `statsd` `airflow`
-  `postgres` `objstore` `neo4jBoltUri` `hosts` `ingressVip` `env` `secrets`. 차트 values.yaml 에는 `global` 이 없고 **모든 helm 명령에 `-f values.common.yaml`** 을 붙인다
+  `postgres` `objstore` `neo4jBoltUri` `hosts` `ingressVip` `env` `secrets`. 차트 values.yaml 에는 `global` 이 없고 **모든 helm 명령에 `-f values.common.yaml`** 을 붙인다(300 만 `-f values.common.secret.yaml` 도 — 아래 '시크릿')
   (안 주면 `values.schema.json` 이 렌더 전에 막는다 — 스키마가 없는 301-hadoop 만 `nil pointer evaluating ... .hadoop` 으로 죽는다).
 - 스토어 위치: **Kafka = 301-kafka**(STS, hostNetwork, 오퍼레이터 없음) · **HDFS = 301-hadoop**(HA, hostNetwork — Iceberg 데이터 레이크 `/warehouse`) · **오브젝트 스토리지 = 301-rustfs**(RustFS STS 3 · EC 2+1, ClusterIP `rustfs`, 버킷 `config`·`airflow-logs`·`harbor-backup`)
   · **Neo4j = 301-neo4j**(ClusterIP, `global.neo4jBoltUri`=`bolt://neo4j.data-layer.svc.cluster.local:7687`) · **Elasticsearch = 301-elasticsearch**(STS, hostNetwork — 소비자 없음) · **PostgreSQL = 103-cnpg + 303-postgres**(CNPG)
@@ -58,7 +58,7 @@ kubeadm 3노드 랩 클러스터 위에 **플랫폼은 Terraform 스택, 워크�
 ### 워크로드 — Helm 차트 (300 이후, 릴리스 네임스페이스 `data-layer`)
 
 - `300-data-layer-base` — **ns `data-layer` + ConfigMap `data-layer-env`(78키) + Secret `data-layer-secrets`(Opaque 11키 — Discord 웹훅 `DISCORD_WEBHOOK_URL` · 장애 보고 계정 `FAILURE_REPORT_USERNAME/PASSWORD` 포함) + Secret `<clusterName>-app-user`(basic-auth, `cnpg.io/reload`) + ClusterRoleBinding `data-layer-default-admin` 의 소유자.**
-  워크로드·이미지·values.yaml 없음(전부 `global`). ConfigMap 78키 = `global.env` 59키(`range` 로 키 이름 그대로) + global 원본에서 조립·참조하는 19키, Secret 은 `global.secrets`. `_helpers.tpl` 6종(`svcSuffix` · `kafkaBootstrap` · `kafkaBootstrapPlaintext` · `postgresHost` · `postgresDsn` · `icebergCatalogUri`).
+  워크로드·이미지·values.yaml 없음(전부 `global`). ConfigMap 78키 = `global.env` 59키(`range` 로 키 이름 그대로) + global 원본에서 조립·참조하는 19키, Secret 은 `global.secrets`(300 만 읽는 6개는 저장소 밖 `values.common.secret.yaml` — 아래 '시크릿'). `_helpers.tpl` 6종(`svcSuffix` · `kafkaBootstrap` · `kafkaBootstrapPlaintext` · `postgresHost` · `postgresDsn` · `icebergCatalogUri`).
   ⚠ release 는 **`-n default`**(`data-layer` 는 이 차트가 만든다 — `--create-namespace` 는 "already exists" 충돌). ⚠ `helm uninstall` = **네임스페이스째 삭제**. 값 변경 후 소비 워크로드 재기동은 사람이(다른 릴리스라 checksum 없음).
 - `301-hadoop` — **Argo CD 로 배포**(Application `hadoop` — helm 으로 install/upgrade 하지 않는다). HDFS HA: ZooKeeper ×3 · JournalNode ×3 · NameNode ×2(+ZKFC) · DataNode ×3 = STS 4종이 `templates/hadoop-statefulset.yaml` 한 파일. hostNetwork(Service 없음) + 정적 local PV `hadoop-local` 11개(`claimRef` 로 ordinal ↔ `global.hadoop.<구성요소>.nodeNames[N]` 고정, NameNode 는 ap·s1).
   `Parallel` + **`RollingUpdate`** + Argo sync-wave ZooKeeper(0) → JournalNode(1) → NameNode(2) → DataNode(3) = 클러스터 전체에서 한 번에 1파드. **readiness 가 롤링 게이트**(JN·NN·DN 은 첫 Ready 뒤 `/tmp/seen-ready` 로 포트만): ZK = `srvr` Mode leader/follower · JN = 자기 `TxnsWritten` > 0(0 이면 `dfsadmin -rollEdits` 강제 — 재기동한 JN 은 새 segment 전까지 쓰기를 거부하는데 NameNode 쪽 상태만 보면 한가할 때 바로 통과해 다음 JN 에서 과반이 깨진다) · NN = HA 상태 + 세이프모드 off(preStop: Active 면 `haadmin -failover`, ZKFC preStop 이 넘어갈 때까지 대기) · DN = NameNode 전부 RUNNING + 블록 보고 + Missing/UnderReplicated 0.
@@ -199,7 +199,7 @@ helm lint 308-spark -f values.common.yaml                                   # �
 helm template spark ./308-spark -f values.common.yaml                       # 렌더 확인 (클러스터 접근 없음)
 helm template spark ./308-spark -f values.common.yaml | kubectl diff -f -   # 라이브와 대조
 helm template spark ./308-spark -f values.common.yaml | kubectl apply --dry-run=server -f - # API 서버 검증 (CR 을 가진 303 은 필수)
-helm install data-layer-base ./300-data-layer-base -f values.common.yaml -n default          # 300 만 default
+helm install data-layer-base ./300-data-layer-base -f values.common.yaml -f values.common.secret.yaml -n default          # 300 만 default
 
 # Argo 앱 차트 (301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres · 304-airflow · 304-airflow-rsync · 305-api · 306-cdc · 307-pipeline) — imageTag 가 필수라 해시를 직접 넣는다 (경로는 이 디렉토리 기준)
 HASH=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_elasticsearch)
@@ -261,7 +261,7 @@ bin/start_server_configuration.sh <경로> etc_hosts
 
 | 차트 | 릴리스 이름 | 비고 |
 |---|---|---|
-| 300-data-layer-base | `data-layer-base` | `-n default`, `--create-namespace` 금지 |
+| 300-data-layer-base | `data-layer-base` | `-n default`, `--create-namespace` 금지, `-f values.common.secret.yaml` 필수 |
 | 301-elasticsearch / 301-hadoop / 301-kafka / 301-rustfs / 301-neo4j / 302-monitoring / 303-postgres / 304-airflow / 304-airflow-rsync / 305-api / 306-cdc / 307-pipeline | Argo 앱 `elasticsearch` / `hadoop` / `kafka` / `rustfs` / `neo4j` / `monitoring` / `postgres` / `airflow` / `airflow-rsync` / `api` / `cdc` / `pipeline` | helm 으로 배포하지 않는다 — develop merge 후 CD 잡 (303 은 103 apply 이후, airflow-rsync 는 원본 디렉토리·개인키가 hostPath 라 없으면 파드가 안 뜬다, api 는 startupProbe 가 303 DB 접속을 확인한다, cdc 는 readiness `/health` 가 Connect 그룹 합류를 본다, pipeline 은 readiness `/tmp/ready` 가 컨슈머 그룹 합류를 본다 — 매퍼는 SR 에 DQ 규칙이 먼저 있어야 뜬다) |
 | 308-spark | `spark` | — |
 | 400-test-rdb | `test-rdb` | `--timeout 20m` |
@@ -319,8 +319,10 @@ bin/start_server_configuration.sh <경로> etc_hosts
 - Terraform: `sensitive = true` + **`secrets.auto.tfvars`**(200-harbor 만, `.example` 동봉). `terraform.tfvars` 에는 시크릿을 넣지 않는다(⚠ 현재 104 의 bcrypt 해시가 예외 상태 — 위 104 항목).
 - CI/CD 자격증명(Harbor 계정·SSH 키·Webhook·`ARGOCD_AUTH_TOKEN`)은 GitLab CI/CD 변수 — 저장소에 두지 않는다. 비민감 설정값만 `.gitlab-ci.yml` `variables`.
 - Helm: 공유 자격증명은 `global.secrets`(300 이 Secret 두 개로), 한 차트만 쓰는 것은 그 차트 values `secrets.*`(304 fernet/JWT/admin, 400 소스 DB 비밀번호). 개발 평문 규약(운영 전환 시 SealedSecrets/SOPS). Secret 은 typed 오브젝트(`stringData`)로만, `kubectl create secret` 금지.
-- **예외 — Grafana 알림 Discord 웹훅** `global.secrets.discordWebhookUrl` 은 공개 저장소에 평문으로 둔다(2026-11-07 사용자 결정, CI/CD 웹훅은 그대로 GitLab 변수). 새면 Discord 에서 웹훅을 다시 만들고 값 교체 → `helm upgrade data-layer-base` → `kubectl -n data-layer delete pod -l app=grafana`(env 는 기동 때만 읽는다, spec 을 안 바꿔 Argo drift 없음).
-- **저장소 루트 `.gitignore` 가 `*.tfstate` · `*.tfstate.*` · `secrets.auto.tfvars` 를 무시한다** → state 와 Terraform 시크릿은 실행 머신(ap) 로컬 파일뿐이다(백업은 사람이). `terraform.tfvars` · `.terraform.lock.hcl` 은 커밋, `.terraform/` 은 무시.
+- **비밀값 파일 `values.common.secret.yaml`**(2026-12-19 — 저장소 밖, 루트 `.gitignore`, 형식은 커밋된 `.example`) — **300 만 읽는 비밀값 6개**(`grafanaAdminUser/Password` · `dataLayerApiKey` · `discordWebhookUrl` · `failureReportUsername/Password`)를 둔다. 300 명령은 전부 `-f values.common.yaml -f values.common.secret.yaml`(빠지면 300 스키마가 6키 missing 으로 막는다). 계기: 공개 저장소에 평문으로 둔 Discord 웹훅이 두 번 연달아 삭제됐다(2026-12-13 · 12-19 — URL 자체가 자격증명이라 아는 사람은 누구나 지운다; 옛 '웹훅 평문' 예외는 폐기).
+  Argo 앱(301-neo4j · 303 · 304)이 읽는 7개(`postgres*` · `objstore*` · `neo4j*` · `collectorCryptoKey`)는 **옮기지 못한다** — Argo 는 git 의 `values.common.yaml` 만 렌더하므로 빼면 303·304 렌더가 깨진다(옮기려면 SealedSecrets/SOPS 같은 Argo 가 읽는 방식이 필요). 옮긴 6개 중 웹훅 외 5개는 이미 git 이력에 있어 값을 바꿔야 의미가 있다.
+  웹훅 교체: Discord 에서 새로 만들기 → secret 파일 값 교체 → `helm upgrade data-layer-base`(두 파일) → `kubectl -n data-layer delete pod -l app=grafana`(env 는 기동 때만 읽는다, spec 을 안 바꿔 Argo drift 없음). 장애 알림 DAG(`logwriterdetail`)은 태스크 파드가 매번 Secret 을 새로 읽어 재기동이 필요 없다. CI 알림 웹훅은 GitLab 변수 `ALERT_WEBHOOK_DISCORD`(Masked) — 300 과 다른 웹훅을 쓴다.
+- **저장소 루트 `.gitignore` 가 `*.tfstate` · `*.tfstate.*` · `secrets.auto.tfvars` · `values.common.secret.yaml` 을 무시한다** → state 와 Terraform·Helm 시크릿은 실행 머신(ap) 로컬 파일뿐이다(백업은 사람이). `terraform.tfvars` · `.terraform.lock.hcl` 은 커밋, `.terraform/` 은 무시.
 
 ### kubernetes_manifest + templatefile (Terraform — 102-ingress 의 MetalLB CR 뿐)
 

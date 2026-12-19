@@ -16,6 +16,9 @@ crash.*.log
 # 비밀값 (Terraform)
 secrets.auto.tfvars
 
+# 비밀값 (Helm) → Discord 웹훅 등, 공개 저장소에 올리면 삭제된다
+values.common.secret.yaml
+
 # Airflow 런타임 로그
 data_pipeline/data_layer_airflow/logs/
 

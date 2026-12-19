@@ -105,7 +105,7 @@ kubectl -n data-layer port-forward svc/neo4j 7474:7474 7687:7687   # → http://
 실제 설치가 없었으므로 데이터 이관은 없다. 값을 바꾼 뒤에는 다른 릴리스(300 은 helm)라 해시가 없어 **사람이** 반영한다:
 
 ```bash
-helm upgrade data-layer-base ./300-data-layer-base -f values.common.yaml -n default   # ConfigMap 재렌더
+helm upgrade data-layer-base ./300-data-layer-base -f values.common.yaml -f values.common.secret.yaml -n default   # ConfigMap 재렌더
 kubectl -n data-layer rollout restart deploy/cdm-consumer-graph                        # 새 URI 로 재기동
 ```
 
