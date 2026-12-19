@@ -358,19 +358,5 @@ global:
     neo4jUser: "neo4j"
     neo4jPassword: "datalayer-neo4j"
 
-    # Grafana
-    grafanaAdminUser: "admin"
-    grafanaAdminPassword: "admin"
-
     # Airflow 암호화 키
     collectorCryptoKey: "u4_J9Xv9V0XmC_Y7B3V-J1oW7vL6wK2z8x3c4v5b6n7="
-
-    # Data Layer API 인증 키
-    dataLayerApiKey: "b8f79dd470abff9e6b2c2de6b57f1f46081352f03aff4ce3bd1eb359cdbd1abf"
-
-    # Discord 웹훅 URL (300 → data-layer-secrets 의 DISCORD_WEBHOOK_URL → 302 Grafana 알림 연락처)
-    discordWebhookUrl: "https://discord.com/api/webhooks/1553674216614662185/kNb5P8MlE-COIxj6O_LbUH8no8mPghwlWkDEFeI7EG-9B7wNV65Kntl5_n8Vq--1Ca0C"
-
-    # Airflow 장애 보고 전용 계정 → 300 Secret FAILURE_REPORT_* → 307 엔진(보고) / 304 init-job(계정 생성)
-    failureReportUsername: "failure-reporter"
-    failureReportPassword: "204e5a574f467035872323ff84b8ae6b"
