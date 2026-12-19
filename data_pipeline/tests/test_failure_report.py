@@ -49,16 +49,17 @@ def _library_error() -> ValueError:
 class _FakeAirflow:
     """urlopen 대역 → 받은 요청을 기록하고 토큰 / 실행 응답을 흉내 낸다."""
 
-    def __init__(self, run_status: int = 200) -> None:
+    def __init__(self, run_status: int = 200, run_body: bytes = b"") -> None:
         self.calls: list[tuple[str, str | None, dict, float]] = []
         self.run_status = run_status
+        self.run_body = run_body
 
     def __call__(self, req, timeout):
         self.calls.append((req.full_url, req.get_header("Authorization"), json.loads(req.data), timeout))
         if req.full_url.endswith("/auth/token"):
             return io.BytesIO(b'{"access_token": "t"}')
         if self.run_status != 200:
-            raise urllib.error.HTTPError(req.full_url, self.run_status, "x", {}, io.BytesIO(b""))
+            raise urllib.error.HTTPError(req.full_url, self.run_status, "x", {}, io.BytesIO(self.run_body))
         return io.BytesIO(b"{}")
 
 
@@ -109,6 +110,14 @@ class FailureReportTest(unittest.TestCase):
         with self.assertLogs(failure.log, "INFO") as logs:
             self._report(RuntimeError("x"), _FakeAirflow(run_status=409))
         self.assertTrue(any("이미 보고됨" in line for line in logs.output))
+
+    def test_400_logs_reason(self):
+        # DAG params 검증 실패 → Airflow 가 400 + detail(필드 / 사유) → 엔진 로그에 그대로
+        body = '{"detail": "Invalid input for param engine: No value passed and Param has no default value"}'
+        with self.assertLogs(failure.log, "ERROR") as logs:
+            self._report(RuntimeError("x"), _FakeAirflow(run_status=400, run_body=body.encode()))
+        self.assertTrue(any("Airflow 거절 400" in line and "param engine" in line for line in logs.output))
+        self.assertTrue(any("보고 실패" in line for line in logs.output))
 
     def test_errors_are_swallowed(self):
         for fake in (_FakeAirflow(run_status=500), mock.Mock(side_effect=urllib.error.URLError("down"))):
