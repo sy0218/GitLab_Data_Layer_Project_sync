@@ -100,6 +100,7 @@ def _post(url: str, body: dict, token: str | None = None) -> dict:
 # [장애 보고]
 #   - 장애 DTO 생성 → Airflow 인증 → 보고 DAG 실행
 #   - 동일 run_id 의 409 응답은 중복 보고로 처리한다.
+#   - 그 밖의 거절(400 = DTO 계약 위반 등)은 응답 본문(필드 / 사유)을 로그에 남긴다.
 #   - 보고 실패는 로그만 남기고 원래 예외를 유지한다.
 # =============================================================================
 def report_failure(engine: str, instance: str, exc: BaseException) -> None:
@@ -122,6 +123,8 @@ def report_failure(engine: str, instance: str, exc: BaseException) -> None:
                   {"dag_run_id": run_id, "logical_date": None, "conf": asdict(failure)}, token)
         except urllib.error.HTTPError as e:
             if e.code != 409:
+                # 400 이면 DagRun 이 안 생겨 Airflow 엔 기록이 없다 → 사유는 이 로그가 유일
+                log.error("[failure report] Airflow 거절 %s → %s", e.code, e.read().decode("utf-8", "replace"))
                 raise
             log.info("[failure report] 같은 구간에 이미 보고됨 → %s", run_id)
             return
