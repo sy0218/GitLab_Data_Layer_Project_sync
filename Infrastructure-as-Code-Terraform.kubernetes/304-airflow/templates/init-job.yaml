@@ -98,6 +98,10 @@ spec:
                 --role User \
                 --email "failure-reporter@example.com" \
                 || echo "이미 존재하는 계정 → 건너뜀"
+              
+              # 5. 장애 알림 Pool → LocalExecutor 동시 실행 제한
+              echo "장애 알림 Pool 생성: failure_report (동시 실행 최대 2개)"
+              airflow pools set failure_report 2 "장애 보고 알림 (LocalExecutor)"
 
               echo "Airflow initialization completed."
 
