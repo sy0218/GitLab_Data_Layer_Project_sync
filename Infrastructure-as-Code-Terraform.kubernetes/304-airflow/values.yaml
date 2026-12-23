@@ -62,8 +62,8 @@ triggerer:
 # [Airflow 실행 설정]
 # ===============================================
 
-# 태스크를 Kubernetes Pod로 실행
-executor: "KubernetesExecutor"
+# 태스크 실행 방식을 KubernetesExecutor와 LocalExecutor로 설정
+executor: "KubernetesExecutor,LocalExecutor"
 
 # Scheduler가 사용하는 Task Pod Template 경로
 podTemplateDir: "/opt/airflow/pod-template"
