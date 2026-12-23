@@ -73,6 +73,10 @@ spec:
                 name: data-layer-secrets
             - secretRef:
                 name: airflow-env
+          
+          env:
+            - name: AIRFLOW_TASK_METRICS_LOCAL
+              value: "True"
 
           # Scheduler 상태 확인
           readinessProbe:

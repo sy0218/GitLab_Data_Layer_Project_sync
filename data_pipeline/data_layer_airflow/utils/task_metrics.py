@@ -78,8 +78,10 @@ def _cpu_seconds() -> float:
 # ==============================================
 def start_task_metrics(context) -> None:
     global _provider
-    # 워커 파드에서만 / 한 번만
-    if os.environ.get("AIRFLOW_IS_K8S_EXECUTOR_POD") != "True" or _provider is not None:
+    # K8s 태스크 Pod 또는 LocalExecutor 태스크 프로세스에서만 실행
+    # dag-processor 등 태스크 실행 프로세스가 아닌 경우 제외
+    local = os.environ.get("AIRFLOW_TASK_METRICS_LOCAL") == "True"
+    if (os.environ.get("AIRFLOW_IS_K8S_EXECUTOR_POD") != "True" and not local) or _provider is not None:
         return
 
     # DAG 파싱(dag-processor) 때는 OTel 을 불러오지 않도록 함수 안에서 import
@@ -91,7 +93,13 @@ def start_task_metrics(context) -> None:
     
     ti = context["ti"] # Task 정보 저장 객체
     attrs = {"dag_id": ti.dag_id, "task_id": ti.task_id, "run_id": ti.run_id, "map_index": str(ti.map_index)}
+    attrs["executor"] = "local" if local else "k8s"
     
+    # 메모리 기준선 설정
+    # K8s = 0 (독립 Pod이므로 전체 RSS 측정)
+    # LocalExecutor = 태스크 시작 시 RSS (fork로 상속된 메모리 제외)
+    base = _rss_bytes() if local else 0
+
     # -------------------------------------------------------
     # 메트릭을 지정된 주소로 N초마다 주기적으로 전송하도록 설정
     #   → endpoint: 메트릭 수신 주소
@@ -129,7 +137,7 @@ def start_task_metrics(context) -> None:
         last.update(t=now, cpu=cpu)
         yield Observation(cores, attrs)
 
-    meter.create_observable_gauge("airflow.task.memory.rss", [lambda _o: [Observation(_rss_bytes(), attrs)]], unit="By")
-    meter.create_observable_gauge("airflow.task.memory.peak", [lambda _o: [Observation(_peak_bytes(), attrs)]], unit="By")
+    meter.create_observable_gauge("airflow.task.memory.rss",  [lambda _o: [Observation(max(0, _rss_bytes() - base), attrs)]], unit="By")
+    meter.create_observable_gauge("airflow.task.memory.peak", [lambda _o: [Observation(max(0, _peak_bytes() - base), attrs)]], unit="By")
     meter.create_observable_counter("airflow.task.cpu.time", [lambda _o: [Observation(_cpu_seconds(), attrs)]], unit="s")
     meter.create_observable_gauge("airflow.task.cpu.cores", [_cores])

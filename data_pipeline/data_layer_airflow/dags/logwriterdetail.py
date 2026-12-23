@@ -65,7 +65,7 @@ def logwriterdetail():
     #       (1) 실행 로그에 DTO 원본 기록
     #       (2) Discord 전송 실패 시 Task 재시도
     # ---------------------------------------------------
-    @task
+    @task(executor="LocalExecutor", pool="failure_report")
     def notify(**context):
         import requests
 
