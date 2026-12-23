@@ -345,9 +345,10 @@
     },
     "executor": {
       "type": "string",
-      "description": "이 차트는 KubernetesExecutor 전제로 짜여 있다(태스크 파드 원형 ConfigMap · scheduler 마운트 · 파드 생성 권한). 다른 값은 그 전제를 조용히 무너뜨리므로 막는다",
+      "description": "이 차트는 KubernetesExecutor 전제로 짜여 있다(태스크 파드 원형 ConfigMap · scheduler 마운트 · 파드 생성 권한). 다른 값은 그 전제를 조용히 무너뜨리므로 막는다. LocalExecutor 는 장애 알림 전용(logwriterdetail → scheduler 파드 안에서 실행)이라 KubernetesExecutor 뒤에만 허용한다(첫 번째 = 기본 실행기)",
       "enum": [
-        "KubernetesExecutor"
+        "KubernetesExecutor",
+        "KubernetesExecutor,LocalExecutor"
       ]
     },
     "podTemplateDir": {
