@@ -62,7 +62,7 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
+        "w": 3,
         "x": 0,
         "y": 1
       },
@@ -144,8 +144,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 4,
+        "w": 3,
+        "x": 3,
         "y": 1
       },
       "fieldConfig": {
@@ -211,8 +211,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 8,
+        "w": 3,
+        "x": 6,
         "y": 1
       },
       "fieldConfig": {
@@ -277,8 +277,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 12,
+        "w": 3,
+        "x": 9,
         "y": 1
       },
       "fieldConfig": {
@@ -349,18 +349,84 @@
       ]
     },
     {
+      "id": 35,
+      "type": "stat",
+      "title": "밀린 장애 알림",
+      "description": "엔진 장애 보고는 들어왔는데 Discord 알림 태스크가 아직 시작하지 못한 수(failure_report 풀의 queued + scheduled). 0 이 정상, 몰려도 곧 빠진다. 알림 AF6(5분).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 3,
+        "x": 12,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [],
+          "unit": "none",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum(airflow_pool_queued_slots{pool_name=\"failure_report\"} + airflow_pool_scheduled_slots{pool_name=\"failure_report\"}) or vector(0)",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ]
+    },
+    {
       "id": 6,
       "type": "text",
       "title": "보는 법",
       "gridPos": {
         "h": 10,
-        "w": 8,
-        "x": 16,
+        "w": 9,
+        "x": 15,
         "y": 1
       },
       "options": {
         "mode": "markdown",
-        "content": "## Airflow · rsync\n**정상**\n- 🎯 위 두 줄 → 스케줄러 **돎**, import 에러 / 실패한 DAG **0**, Airflow 앱 **Healthy**, 코드 동기화 **동기화됨**, 수집 **UP**\n- ⏱ heartbeat 두 줄이 꾸준히 0 보다 위\n- DAG 이 paused 면 ▶️ / 🧮 행은 **No data** 가 정상\n\n**보는 순서**\n1. 스케줄러 멈춤 → 먼저 **수집** 칸(수집이 끊겨도 멈춤으로 보인다) → ⏱ heartbeat\n2. import 에러 → 📄 파일별 마지막 파싱 → `airflow dags list-import-errors`\n3. 실패한 DAG → ▶️ DAG 실패 → Airflow UI 에서 그 실행의 태스크 로그\n4. 코드 동기화 실패 → `kubectl -n data-layer logs deploy/airflow-rsync | grep FAIL` (어느 노드인지)\n\n> 수집 간격 60초 → 1분보다 짧은 변화와 짧은 태스크의 리소스는 안 보인다"
+        "content": "## Airflow · rsync\n**정상**\n- 🎯 위 두 줄 → 스케줄러 **돎**, import 에러 / 실패한 DAG **0**, Airflow 앱 **Healthy**, 코드 동기화 **동기화됨**, 밀린 장애 알림 **0**, 수집 두 칸 **UP**\n- ⏱ heartbeat 두 줄이 꾸준히 0 보다 위\n- DAG 이 paused 면 ▶️ / 🧮 행은 **No data** 가 정상\n\n**보는 순서**\n1. 스케줄러 멈춤 → 먼저 **수집** 칸(수집이 끊겨도 멈춤으로 보인다) → ⏱ heartbeat\n2. import 에러 → 📄 파일별 마지막 파싱 → `airflow dags list-import-errors`\n3. 실패한 DAG → ▶️ DAG 실패 → Airflow UI 에서 그 실행의 태스크 로그\n4. 코드 동기화 실패 → `kubectl -n data-layer logs deploy/airflow-rsync | grep FAIL` (어느 노드인지)\n5. 밀린 장애 알림 → Airflow UI `logwriterdetail` 의 대기 중 실행 → conf 로 어떤 엔진인지\n6. 앱 상태 수집 없음 → **Airflow 앱 / 코드 동기화** 칸은 초록이어도 믿지 않는다\n\n> 수집 간격 60초 → 1분보다 짧은 변화와 짧은 태스크의 리소스는 안 보인다"
       }
     },
     {
@@ -374,7 +440,7 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
+        "w": 3,
         "x": 0,
         "y": 6
       },
@@ -456,8 +522,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 4,
+        "w": 3,
+        "x": 3,
         "y": 6
       },
       "fieldConfig": {
@@ -528,6 +594,95 @@
       ]
     },
     {
+      "id": 36,
+      "type": "stat",
+      "title": "앱 상태 수집 (Argo CD)",
+      "description": "'Airflow 앱' 과 '코드 동기화' 칸이 보는 argocd_app_info 가 들어오는지. 없음이면 그 두 칸은 초록이어도 믿을 수 없고 알림 AF4 / R1 도 울리지 못한다. 알림 AF5(5분).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 3,
+        "x": 6,
+        "y": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "UP",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 1,
+                "to": 2,
+                "result": {
+                  "text": "없음",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "unit": "none",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "2 - (count(argocd_app_info{name=~\"airflow|airflow-rsync\"}) or vector(0))",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ]
+    },
+    {
       "id": 9,
       "type": "stat",
       "title": "DAG 개수",
@@ -538,8 +693,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 8,
+        "w": 3,
+        "x": 9,
         "y": 6
       },
       "fieldConfig": {
@@ -594,14 +749,14 @@
       "id": 10,
       "type": "stat",
       "title": "실행 중 태스크",
-      "description": "KubernetesExecutor 가 띄운 워커 파드(태스크) 수. DAG 이 paused 면 0.",
+      "description": "두 실행기가 지금 돌리는 태스크 수의 합 → KubernetesExecutor(워커 파드) + LocalExecutor(장애 알림, scheduler 파드 안). DAG 이 paused 면 0.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
+        "w": 3,
         "x": 12,
         "y": 6
       },
@@ -646,7 +801,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(airflow_executor_running_tasks)",
+          "expr": "sum({__name__=~\"airflow_executor_running_tasks_.+\"})",
           "refId": "A",
           "range": false,
           "instant": true
@@ -745,7 +900,7 @@
       "id": 13,
       "type": "timeseries",
       "title": "실행기 슬롯",
-      "description": "KubernetesExecutor 의 빈 슬롯 / 대기 / 실행 중. 빈 슬롯 = parallelism − 실행 중 → 0 이면 새 태스크가 슬롯을 기다린다.",
+      "description": "실행기마다 빈 슬롯 / 대기 / 실행 중. LocalExecutor = 장애 알림(logwriterdetail) 전용, 나머지 DAG 은 KubernetesExecutor. 빈 슬롯 = parallelism − 실행 중 → 0 이면 새 태스크가 슬롯을 기다린다.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -796,9 +951,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(airflow_executor_open_slots)",
+          "expr": "max by (name) ({__name__=~\"airflow_executor_open_slots_.+\"})",
           "refId": "A",
-          "legendFormat": "빈 슬롯",
+          "legendFormat": "{{name}} 빈 슬롯",
           "range": true,
           "instant": false
         },
@@ -808,9 +963,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(airflow_executor_queued_tasks)",
+          "expr": "max by (name) ({__name__=~\"airflow_executor_queued_tasks_.+\"})",
           "refId": "B",
-          "legendFormat": "실행기 대기",
+          "legendFormat": "{{name}} 실행기 대기",
           "range": true,
           "instant": false
         },
@@ -820,9 +975,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(airflow_executor_running_tasks)",
+          "expr": "max by (name) ({__name__=~\"airflow_executor_running_tasks_.+\"})",
           "refId": "C",
-          "legendFormat": "실행 중",
+          "legendFormat": "{{name}} 실행 중",
           "range": true,
           "instant": false
         }
@@ -832,7 +987,7 @@
       "id": 14,
       "type": "timeseries",
       "title": "풀 슬롯",
-      "description": "풀마다 태스크 상태 수. queued = 워커 파드를 띄웠지만 아직 시작 전(Pending 포함) → 오래 남으면 파드가 못 뜨는 중(600초가 넘으면 Airflow 가 다시 시도하고, 끝내 실패하면 DAG 실패로 잡힌다).",
+      "description": "풀마다 태스크 상태 수. queued = 워커 파드를 띄웠지만 아직 시작 전(Pending 포함) → 오래 남으면 파드가 못 뜨는 중(600초가 넘으면 Airflow 가 다시 시도하고, 끝내 실패하면 DAG 실패로 잡힌다). failure_report 풀 = 장애 알림 전용(동시 2개) → queued / scheduled 가 5분 넘게 남으면 알림 AF6.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1496,7 +1651,7 @@
       "id": 26,
       "type": "timeseries",
       "title": "태스크 메모리",
-      "description": "태스크 프로세스가 직접 보낸 지금 메모리(RSS, utils/task_metrics.py → OTLP push). 실행 중 5초마다 + 끝날 때 한 번이라 몇 초짜리 태스크도 점으로 보이고, OOM 같은 강제 종료는 죽기 직전 5초 안까지 남는다. 끝난 뒤 가로줄이 남지 않게 max_over_time(…[$__interval]) 로 실제 점만 그린다. 워커에 limit 이 없어 이 값으로 requests / limits 를 정한다.",
+      "description": "태스크 프로세스가 직접 보낸 지금 메모리(RSS, utils/task_metrics.py → OTLP push). 실행 중 5초마다 + 끝날 때 한 번이라 몇 초짜리 태스크도 점으로 보이고, OOM 같은 강제 종료는 죽기 직전 5초 안까지 남는다. 끝난 뒤 가로줄이 남지 않게 max_over_time(…[$__interval]) 로 실제 점만 그린다. 워커에 limit 이 없어 이 값으로 requests / limits 를 정한다. LocalExecutor 태스크(logwriterdetail)는 scheduler 에서 물려받은 메모리를 뺀 증가분이라 작게 보인다(라벨 executor=local).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1683,7 +1838,7 @@
       "id": 34,
       "type": "table",
       "title": "태스크 실행마다 리소스 (최대 / 평균)",
-      "description": "실행(run_id)과 맵 인덱스마다 태스크 프로세스의 최대 메모리(커널 기록) / 평균 메모리(5초 샘플 평균) / CPU 시간(누적) / 평균 코어 / 최대 코어(5초 평균 기준). 정상 종료는 끝날 때 보낸 정확한 값이고, OOM 같은 강제 종료는 마지막 보고까지다. 대시보드 시간 범위 안의 실행만 나온다.",
+      "description": "실행(run_id)과 맵 인덱스마다 태스크 프로세스의 최대 메모리(커널 기록) / 평균 메모리(5초 샘플 평균) / CPU 시간(누적) / 평균 코어 / 최대 코어(5초 평균 기준). 정상 종료는 끝날 때 보낸 정확한 값이고, OOM 같은 강제 종료는 마지막 보고까지다. 대시보드 시간 범위 안의 실행만 나온다. LocalExecutor 태스크(logwriterdetail)의 메모리는 시작 시점부터 늘어난 양이다.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
