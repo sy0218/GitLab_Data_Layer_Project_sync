@@ -1,10 +1,10 @@
 # 304-airflow
 
 **Airflow 3 코어.** api-server / scheduler / dag-processor / triggerer(Deployment 4종) + 메타DB 초기화 Job.
-executor 는 **KubernetesExecutor** 라 태스크마다 파드가 뜬다. 메타DB 는 303-postgres 의 CNPG(`-rw`),
+executor 는 **KubernetesExecutor,LocalExecutor** — 첫 번째가 기본이라 태스크마다 파드가 뜨고, 장애 알림(`logwriterdetail`)만 LocalExecutor 로 scheduler 파드 안에서 돈다(2026-12-24, 아래 '장애 알림'). 메타DB 는 303-postgres 의 CNPG(`-rw`),
 태스크 로그는 301-rustfs `s3://airflow-logs`, DAG·커스텀 패키지는 **노드 로컬 `repo.hostPath` 아래의 디렉토리들(`repo.dirs`)을
 읽기 전용 hostPath 로 `AIRFLOW_HOME` 아래 같은 이름에 하나씩 마운트한다**(이미지에 굽지 않는다 —
-Dockerfile 은 `requirements.txt` 설치가 전부다).
+Dockerfile 은 `requirements.txt` 설치 + LocalExecutor 워커 1줄 패치가 전부다).
 **Argo CD 앱 `airflow`** — develop merge 후 GitLab CD 가 배포한다(`helm install/upgrade` 를 쓰지 않는다). 처음부터 Argo 로 설치해(2026-11-01) helm 릴리스 기록이 없다.
 정본은 rsync 원본이고 노드의 것은 3노드에 뿌린 복제본이라 **지켜야 할 상태가 0 — 이 차트에는 PVC 가 없다.**
 4종의 자유 스케줄도 그 덕이지만 무조건은 아니다: `type: Directory` 라 디렉토리가 없는 노드에서는 파드가 뜨지 않는다.
@@ -13,9 +13,9 @@ Dockerfile 은 `requirements.txt` 설치가 전부다).
 |---|---|---|
 | Secret | `airflow-env` | `AIRFLOW__*` 설정 일체 + 메타DB DSN + Variable/Connection. 초기화 Job·코어 4종·태스크 파드가 공유 — sync-wave 0 |
 | ConfigMap | `airflow-pod-template` | KubernetesExecutor 태스크 파드 원형 (키 `pod_template.yaml`) — sync-wave 0 |
-| Job | `airflow-init` | `db migrate` + 초기 관리자 계정 + 장애 보고 계정(300 Secret `FAILURE_REPORT_*`, role User — 엔진이 `logwriterdetail` DAG 실행에만 쓴다) — **Argo Sync 훅(wave 1)**: 설정 뒤·코어 앞에서 돌고, 성공해야 다음 wave 로 넘어간다. sync 마다 다시 돈다 |
+| Job | `airflow-init` | `db migrate` + 초기 관리자 계정 + 장애 보고 계정(300 Secret `FAILURE_REPORT_*`, role User — 엔진이 `logwriterdetail` DAG 실행에만 쓴다) + Pool `failure_report`(2) — **Argo Sync 훅(wave 1)**: 설정 뒤·코어 앞에서 돌고, 성공해야 다음 wave 로 넘어간다. sync 마다 다시 돈다 |
 | Deployment + Service + Ingress | `airflow-apiserver` | 브라우저 UI/REST(`http://data-layer-airflow`) 이자 내부 Execution API(:8080) — Service 0 / Deployment·Ingress 2 |
-| Deployment | `airflow-scheduler` | 태스크 파드를 찍는 주체 — 코어 4종 중 유일하게 원형을 마운트 (wave 2) |
+| Deployment | `airflow-scheduler` | 태스크 파드를 찍는 주체 + LocalExecutor 워커(장애 알림) — 코어 4종 중 유일하게 원형을 마운트 (wave 2) |
 | Deployment | `airflow-dag-processor` | DAG 파싱 전담(파싱 사고가 스케줄링 루프를 멈추지 않게) — **코드를 실제로 여는 유일한 상주 컴포넌트** (wave 2) |
 | Deployment | `airflow-triggerer` | deferrable 오퍼레이터용 — 랩에서는 `replicas: 0` (wave 2) |
 
@@ -144,7 +144,7 @@ kubectl -n data-layer exec rustfs-0 -- sh -c 'export MC_CONFIG_DIR=/tmp/.mc; mc 
 
 Airflow 가 메트릭을 **StatsD 로 스스로 보낸다** — Secret `airflow-env` 의 4줄(`AIRFLOW__METRICS__STATSD_ON` · `_HOST` · `_PORT` · `_INFLUXDB_ENABLED`, 주소는 `global.statsd`)을
 코어와 워커 파드(같은 Secret 을 envFrom)가 읽고, 302 의 statsd-exporter 가 받아 Prometheus 형식으로 바꾼다.
-대시보드 `data-layer-airflow` + 알림 AF1~AF4 · R1(`docs/monitoring/airflow.md`, 302 README '알림').
+대시보드 `data-layer-airflow` + 알림 AF1~AF6 · R1(`docs/monitoring/airflow.md`, 302 README '알림').
 
 | 알림 | 무엇을 보나 |
 |---|---|
@@ -152,6 +152,8 @@ Airflow 가 메트릭을 **StatsD 로 스스로 보낸다** — Secret `airflow-
 | AF2 DAG 파일 import 에러 | `airflow_dag_processing_import_errors` > 0 |
 | AF3 DAG 실행 실패 | `airflow_dagrun_duration_failed_count{dag_id}` — 최근 1시간, DAG 마다 |
 | AF4 Airflow 파드 비정상 | Argo 앱 `airflow` 가 Healthy 아님 10분(api-server·scheduler·dag-processor NotReady) |
+| AF5 앱 상태 수집 끊김 | AF4·R1 이 보는 `argocd_app_info` 가 5분 동안 안 들어옴 |
+| AF6 장애 알림 밀림 | Pool `failure_report` 의 queued + scheduled > 0 이 5분 |
 
 ```bash
 # 이 차트가 보내고 있는지 (실행 중 프로세스의 설정)
@@ -173,6 +175,18 @@ curl -s 'http://data-layer-prometheus/api/v1/query?query=rate(airflow_scheduler_
 ```bash
 curl -s http://data-layer-prometheus/api/v1/query --data-urlencode 'query=count by (__name__) (last_over_time({job="airflow-task"}[1h]))'   # airflow_task_* 4개 (태스크가 돈 뒤)
 ```
+
+## 장애 알림 (`logwriterdetail` — LocalExecutor)
+
+엔진 장애 보고를 Discord 로 보내는 태스크만 `@task(executor="LocalExecutor", pool="failure_report")` 로 scheduler 파드 안에서 돈다
+— 파드 기동 약 7초가 사라져 전체 중앙값 8.33 → 1.41초(2026-12-24, `docs/insights/airflow_failure_report.md` 5-2).
+
+- **태스크에 적은 실행기가 `executor` 값에 없으면 DAG 이 import 에러가 난다** — 실행기를 뺄 때는 DAG 을 먼저 고친다(DAG 은 저장 = 배포).
+- **워커는 1회용이다** — 3.1.5 의 LocalExecutor 는 워커를 재사용해 한 번 쓴 워커가 약 100MiB 를 계속 쥔다(설정 없음) → Dockerfile 이 빌드 때 `local_executor.py` 의
+  `_run_worker` 루프 끝에 `return` 을 넣는다. Airflow 를 올려 그 줄을 못 찾으면 **빌드가 실패한다** → 새 버전의 소스를 보고 패치를 다시 맞춘다.
+- **⚠ Discord 웹훅을 바꾸면 scheduler 도 재시작한다** — scheduler 의 env 는 파드가 뜰 때 값이라 옛 웹훅으로 계속 보낸다(`kubectl -n data-layer delete pod -l app=airflow-scheduler`).
+- env `AIRFLOW_TASK_METRICS_LOCAL` 은 scheduler 에만 둔다 — `task_metrics.py` 가 LocalExecutor 태스크임을 아는 표식이다(메모리는 물려받은 양을 뺀 증가분, 라벨 `executor="local"`).
+  Airflow 가 쓰는 `AIRFLOW_IS_K8S_EXECUTOR_POD` 를 대신 넣지 않는다(scheduler 의 로그 동작이 바뀐다).
 
 ## 일상 운영
 
@@ -275,8 +289,8 @@ kubectl -n data-layer logs deploy/airflow-dag-processor --tail=50   # 파싱/imp
   그 외는 전부 템플릿에 직접 명시한다 — 이미지 주소(레지스트리+태그 단순 연결)·라벨·envFrom 도
   헬퍼로 감싸지 않는다: 헬퍼로 한 겹 감싸면 값을 확인하려고 파일을 왕복해야 하고 얻는 것이 없다.
 - **코드 마운트는 네 곳이다** — dag-processor(파일을 여는 유일한 상주 컴포넌트) · 태스크 파드 원형
-  (직렬화본이 아니라 DAG '파일'을 다시 파싱한다) · scheduler(executor 가 LocalExecutor 로 바뀌면 그 순간
-  필수라 미리 붙여 둔다) · triggerer(커스텀 Trigger 클래스가 `PYTHONPATH` 로 잡힐 자리). **api-server 에는
+  (직렬화본이 아니라 DAG '파일'을 다시 파싱한다) · scheduler(LocalExecutor 태스크가 이 파드 안에서
+  DAG 파일을 읽는다) · triggerer(커스텀 Trigger 클래스가 `PYTHONPATH` 로 잡힐 자리). **api-server 에는
   붙이지 않는다** — UI 의 Code 탭은 메타DB 의 직렬화본을 읽으므로 파일이 필요 없고, 붙이면 노출면만 넓어진다.
 - 값 하나가 여러 자리에 들어가는 곳: `global.airflow.apiserverPort` → containerPort · Service · Ingress 백엔드 ·
   Execution API URL / `global.hosts.airflow` → Ingress host · `AIRFLOW__API__BASE_URL` · 300 의

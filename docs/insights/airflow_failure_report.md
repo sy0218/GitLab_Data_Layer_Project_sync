@@ -241,9 +241,95 @@ curl -s -X POST \
 
 | 한계 | 개선 방향 |
 |:---|:---|
-| `Airflow` 장애 시 장애 보고 불가 | `Airflow` `Grafana` 모니터링 대시보드에 `Kubernetes` 컨트롤러 및 `Airflow` 컴포넌트 상태 감시 추가 |
-| `KubernetesExecutor` 의 `Pod` 생성 오버헤드 | 알림 태스크를 `LocalExecutor` 로 분리하고 `Pool` 로 동시 실행량 제한 |
+| `Airflow` 장애 시 장애 보고 불가 | ✅ 적용 (2026-12-29) → `Airflow` `Grafana` 모니터링 대시보드에 `Kubernetes` 컨트롤러 및 `Airflow` 컴포넌트 상태 감시 추가 (5-1) |
+| `KubernetesExecutor` 의 `Pod` 생성 오버헤드 | ✅ 적용 (2026-12-24) → 알림 태스크를 `LocalExecutor` 로 분리하고 `Pool` 로 동시 실행량 제한 (5-2) |
 | `DTO` 계약 위반 시 가시성 부족 | ✅ 적용 (2026-12-19) → `DAG` `params` 검증으로 `API` 응답에 검증 실패 필드와 오류 사유를 명시 (3-2) |
+
+---
+
+### 5-1. `Airflow` 장애 시 장애 보고 불가 → `Grafana` 가 `Airflow` 를 감시
+
+> **`Airflow` 가 멈추면 `Airflow` 를 거치는 알림도 함께 멈춥니다.  
+> 그래서 `Airflow` 를 거치지 않는 `Grafana` 가 상태를 감시하고, `Discord` 로 바로 알립니다.**
+
+```text
+[ 평소 ]          엔진 장애 → Airflow API → 알림 태스크 → Discord
+[ Airflow 장애 ]  Airflow 멈춤 → Prometheus 지표로 감지 → Grafana 알림 → Discord
+```
+
+| 알림 | 감지하는 장애 | 누가 → 무엇을 보고 아는지 |
+|:---|:---|:---|
+| `AF1` | `Scheduler` 멈춤 | `Prometheus` → `Scheduler` 가 보내던 `heartbeat` 가 끊김 |
+| `AF4` | `API Server` / `Scheduler` / `DAG Processor` 파드 비정상 | `Argo CD` → `Kubernetes` `Deployment` 상태 → `Prometheus` 가 수집 |
+| `AF5` (추가) | `AF4` 가 보는 상태 값 자체가 끊김 | `Prometheus` → `Argo CD` 지표가 들어오는지 확인 |
+| `AF6` (추가) | 장애 보고는 들어왔지만 알림이 밀림 | `Prometheus` → 알림 전용 `Pool` 에서 대기 중인 태스크 수 |
+
+- `AF1` / `AF4` 는 이미 운영 중이었고, 감시가 비어 있던 두 곳에 `AF5` / `AF6` 을 추가했습니다.
+- 배포 전 임시 `Grafana` 에 장애 상황과 같은 값을 넣어 → `AF5` / `AF6` 이 `Firing` 되는 것을 확인했습니다.
+
+#### 🤔 그럼 `Airflow` 가 멈춘 동안의 장애 보고는?
+
+| 멈춘 곳 | 그동안의 장애 보고 |
+|:---|:---|
+| `Scheduler` | `DAG Run` 이 실행 대기로 쌓이고 → 복구되면 전송 |
+| `API Server` | `Airflow` 에 남지 않음 → 엔진 로그에만 기록 (확인 방법을 `AF4` 알림 문구에 추가) |
+
+> 장애가 계속되어 엔진이 재시작을 반복하면 매번 다시 보고하므로 → `Airflow` 가 복구된 뒤에는 보고가 들어옵니다.
+
+---
+
+### 5-2. `KubernetesExecutor` 의 `Pod` 생성 오버헤드 → `LocalExecutor` + `Pool`
+
+> **알림 1건마다 `Pod` 를 새로 띄우지 않고 → 이미 떠 있는 `Scheduler` 안에서 바로 실행합니다.**
+
+```python
+@task(executor="LocalExecutor", pool="failure_report")  # Pool = 동시 실행 제어
+def notify(**context):
+```
+
+```text
+[ 이전 ] 장애 보고 → Pod 생성 / 기동 (약 7초) → 알림 전송
+[ 이후 ] 장애 보고 → 알림 전송
+```
+
+| 구간 (중앙값) | 이전 `KubernetesExecutor` (8건) | 이후 `LocalExecutor` (3건) |
+|:---|:---:|:---:|
+| 실행 대기 (`queued` → 시작) | 7.13초 | **0.05초** |
+| 알림 태스크 실행 | 0.60초 | 0.54초 |
+| 전체 (보고 접수 → 알림 완료) | 8.33초 | **1.41초** |
+
+> **실행 대기가 약 7초에서 0.05초로 사라졌고 → 전체 시간은 약 83% 줄었습니다.**  
+
+- 알림 태스크만 `LocalExecutor` 로 실행하고, 다른 `DAG` 는 그대로 `KubernetesExecutor` 를 사용합니다.
+
+#### 🧐 그런데.. 알림이 끝나도 워커가 메모리를 계속 점유하는 문제
+
+- `LocalExecutor` 는 워커를 종료하지 않고 재사용합니다 → 한 번 사용한 워커는 약 100 MiB 를 계속 점유했습니다. (사용 전 5 MiB)
+- 워커는 10개라서, 모두 한 번씩 사용되면 최대 약 1 GB 까지 늘어날 수 있습니다.
+
+> **그래서 재사용하지 않고, 태스크가 끝나면 워커를 그냥 없애기로 했습니다. → 없애도 괜찮았습니다!**
+
+| 항목 | 워커 재사용 (기본 동작) | 태스크가 끝나면 종료 |
+|:---|:---:|:---:|
+| 끝난 뒤 워커가 점유하는 메모리 | 약 100 MiB | **0** (워커 종료) |
+| 실행 대기 (`queued` → 시작) | 0.05초 | 0.04 ~ 0.05초 |
+
+- 새 워커 1개를 만드는 시간은 약 0.003초 → 매번 새로 만들어도 부담이 없습니다.
+- `Airflow` 에 이 동작을 바꾸는 설정이 없어, 이미지 빌드 시 `local_executor.py` 에 `return` 1줄을 추가했습니다.
+
+---
+
+### 5-3. `DTO` 계약 위반 시 가시성 부족 → `DAG` `params` 검증
+
+> **잘못된 보고는 `DAG Run` 을 만들기 전에 거절하고 → 어떤 필드가 왜 틀렸는지 바로 알려줍니다.**
+
+| 구분 | 이전 | 이후 |
+|:---|:---|:---|
+| 잘못된 `DTO` | 그대로 실행 → 빠진 값은 `"-"` 로 알림 | `400` 으로 거절, `DAG Run` 생성 안 됨 |
+| `API` 응답 | 오류 없음 | 검증 실패 필드 + 오류 사유 |
+| 호출 측 로그 | `HTTP Error` 코드만 기록 | 응답 본문 (필드 / 사유) 까지 기록 |
+
+- 계약 선언과 응답 예시는 3-2, 검증 결과는 4번에 정리했습니다.
 
 ---
 </br>

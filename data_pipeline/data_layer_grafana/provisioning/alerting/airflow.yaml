@@ -1,11 +1,12 @@
 # ===============================================
 # [Airflow 알림 규칙 → Grafana 파일 프로비저닝]
 #   - 모든 식은 "값"을 내고, 판정은 아래 threshold(C) 가 한다.
-#   - AF = Airflow 자체(스케줄러 / DAG 파일 / DAG 실행 / 파드) / R = 304-airflow-rsync 코드 동기화
-#   - AF1~AF3 = Airflow → StatsD → 302 statsd-exporter 메트릭 / AF4 와 R1 = Argo CD 의 argocd_app_info(앱 Healthy)
+#   - AF = Airflow 자체(스케줄러 / DAG 파일 / DAG 실행 / 파드 / 장애 알림 태스크) / R = 304-airflow-rsync 코드 동기화
+#   - AF1~AF3 / AF6 = Airflow → StatsD → 302 statsd-exporter 메트릭 / AF4 와 R1 = Argo CD 의 argocd_app_info(앱 Healthy)
+#   - AF5 = AF4 와 R1 이 보는 argocd_app_info 가 끊겼는지(감시를 감시)
 #   - subsystem 라벨 → 나중에 컴포넌트별로 알림 받을 곳을 나눌 때 쓴다(component 는 쓰지 않는다)
 #   - uid 는 metallb.yaml / postgres.yaml / kafka.yaml 과 겹치면 안 된다 → 같은 uid 면 Grafana 가 에러 없이 앞 규칙을 덮어쓴다
-#   - 제목의 AF1~AF4 / R1 → 대시보드 airflow.json 의 칸 설명과 같은 번호
+#   - 제목의 AF1~AF6 / R1 → 대시보드 airflow.json 의 칸 설명과 같은 번호
 # ===============================================
 apiVersion: 1
 
@@ -51,7 +52,7 @@ groups:
           subsystem: airflow
         annotations:
           summary: "Airflow 스케줄러 heartbeat 가 3분 넘게 멈춤"
-          description: "스케줄러가 멈추면 어떤 DAG 도 새로 돌지 않는다. 대시보드 '수집 (statsd-exporter)' 이 없음이면 수집이 끊긴 것이라 스케줄러는 멀쩡할 수 있다. 수집이 UP 이면 kubectl -n data-layer get pods -l app=airflow-scheduler 와 그 로그를 본다(메타DB 접속 실패가 흔한 원인 → PostgreSQL 알림 P1 / P6 도 확인)."
+          description: "스케줄러가 멈추면 어떤 DAG 도 새로 돌지 않는다. 대시보드 '수집 (statsd-exporter)' 이 없음이면 수집이 끊긴 것이라 스케줄러는 멀쩡할 수 있다. 수집이 UP 이면 kubectl -n data-layer get pods -l app=airflow-scheduler 와 그 로그를 본다(메타DB 접속 실패가 흔한 원인 → PostgreSQL 알림 P1 / P6 도 확인). 멈춘 동안 들어온 엔진 장애 보고는 실행 대기로 쌓였다가 스케줄러가 살아나면 전송된다."
 
       # -------------------------------------------
       # AF2. DAG 파일 import 에러 (warning)
@@ -163,7 +164,77 @@ groups:
           subsystem: airflow
         annotations:
           summary: "Airflow 앱이 10분 넘게 Healthy 가 아님"
-          description: "kubectl -n data-layer get pods -l app.kubernetes.io/name=airflow 로 NotReady 파드를 찾고, argocd app get airflow 로 어떤 리소스가 Healthy 가 아닌지 본다. Airflow 3 은 워커가 API 서버(Execution API)로 태스크를 시작하므로 apiserver 가 죽으면 태스크가 queued 에서 멈춘다. 대시보드 🔁 '앱 상태 (Argo CD)' 참고."
+          description: "kubectl -n data-layer get pods -l app.kubernetes.io/name=airflow 로 NotReady 파드를 찾고, argocd app get airflow 로 어떤 리소스가 Healthy 가 아닌지 본다. Airflow 3 은 워커가 API 서버(Execution API)로 태스크를 시작하므로 apiserver 가 죽으면 태스크가 queued 에서 멈춘다. 대시보드 🔁 '앱 상태 (Argo CD)' 참고. API 서버가 멈춘 동안의 엔진 장애 보고는 Airflow 에 남지 않는다 → RESTARTS 가 늘어난 cdm-* 파드에서 kubectl -n data-layer logs <파드> --previous | grep 'failure report' 로 확인한다."
+
+      # -------------------------------------------
+      # AF5. Argo CD 상태 수집 끊김 (warning)
+      #   AF4 / R1 이 보는 값(argocd_app_info) 자체가 없어짐 → 두 알림이 조용히 멈춘다
+      #   → 2 − (airflow / airflow-rsync 중 값이 들어오는 앱 수) → 0 이 정상
+      #   → for 5m: Argo CD 재시작은 넘긴다
+      # -------------------------------------------
+      - uid: airflow-argocd-metrics-missing
+        title: "[Airflow] AF5 앱 상태 수집 끊김"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 2 - (count(argocd_app_info{name=~"airflow|airflow-rsync"}) or vector(0))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          subsystem: airflow
+        annotations:
+          summary: "Airflow 앱 상태(Argo CD 지표)가 5분 넘게 안 들어옴"
+          description: "이 동안 AF4(파드 비정상)와 R1(코드 동기화)은 울리지 못한다. Airflow 자체는 멀쩡할 수 있다. kubectl -n argocd get pods 로 argocd-application-controller 를 보고, Prometheus /targets 의 argocd 잡을 확인한다."
+
+      # -------------------------------------------
+      # AF6. 장애 알림 밀림 (warning)
+      #   엔진의 장애 보고는 들어왔는데 알림 태스크가 시작하지 못함 (Pool failure_report)
+      #   → 대기(queued) + 순서 기다림(scheduled) → 0 이 정상, 평소엔 1초 안에 빠진다
+      #   → for 5m: 한꺼번에 몰린 보고는 넘긴다
+      # -------------------------------------------
+      - uid: airflow-failure-report-stuck
+        title: "[Airflow] AF6 장애 알림 밀림"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: data-layer-prometheus
+            model:
+              refId: A
+              instant: true
+              expr: sum(airflow_pool_queued_slots{pool_name="failure_report"} + airflow_pool_scheduled_slots{pool_name="failure_report"}) or vector(0)
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+          subsystem: airflow
+        annotations:
+          summary: "엔진 장애 알림이 5분 넘게 밀려 있음"
+          description: "엔진 장애가 났는데 Discord 로 아직 못 나간 상태다. Airflow UI 의 logwriterdetail DAG 에서 대기 중인 실행의 conf 로 어떤 엔진인지 먼저 본다. 원인은 airflow pools list 의 failure_report 슬롯(2)과 kubectl -n data-layer logs deploy/airflow-scheduler 에서 찾는다."
 
       # -------------------------------------------
       # R1. 코드 동기화 실패 (warning)
