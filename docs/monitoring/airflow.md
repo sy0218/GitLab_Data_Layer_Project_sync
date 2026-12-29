@@ -240,7 +240,17 @@ Alloy (cAdvisor) ─────────────────────
 
 - 배포 전 임시 `Grafana`(같은 버전 / 같은 `Prometheus`, 웹훅은 가짜 주소)에 규칙 파일을 넣어 확인했습니다.
 - 규칙 7개 모두 정상(`Normal`) / 식만 장애 상황으로 바꾼 사본 2개(지표 없음, 3건 밀림)는 `Firing`
-- 대기 5분과 `Discord` 전달은 이 시험에서 확인하지 않았습니다 (전달 경로는 `AF1` ~ `AF3` / `R1` 과 같습니다).
+- 배포 뒤 `AF6` 은 전용 Pool(`failure_report`)을 0 으로 막아 `Discord` 까지 확인했습니다 (전송 2번, 실패 0). `AF5` 의 `Discord` 전달은 시험하지 않았습니다 (전달 경로는 같습니다).
+
+```text
+16:31:43  Pool 0 + 장애 보고 1건 → 태스크 scheduled 에서 멈춤
+16:33:04  Pending
+16:37:57  Firing                ← 대기 5분
+16:38:27  Discord FIRING
+16:38:33  Pool 2 복구 → 1초 뒤 밀린 장애 알림 전송 성공
+16:40:05  Normal
+16:43:28  Discord RESOLVED
+```
 
 ---
 
