@@ -5,14 +5,14 @@
 > "배치가 제때 도는지와 장애 원인을 파악" 합니다.**
 
 - 기준: `Airflow` `3.1.5` (`KubernetesExecutor`, `cncf-kubernetes` 프로바이더 `10.11.0`) / `statsd_exporter` `v0.31.0` / `Argo CD` `v3.5.4` / `Prometheus` `3.5.0` (OTLP 수신) / `OpenTelemetry` SDK `1.27` / 소스 + `dev` 클러스터 실측
-- 검증일: `2026-11-17` (태스크 리소스 push `2026-12-02`)
+- 검증일: `2026-11-17` (태스크 리소스 push `2026-12-02` / 알림 `AF5` · `AF6` `2026-12-29`)
 
 ---
 
 ## 1️⃣ `Airflow` 모니터링 목적
 
 > **수집 `DAG` ( `Batch_Data_Collector` 등 )가 원천 데이터를 모아 `Kafka` `raw.*` 토픽에 넣습니다.  
-> 태스크는 하나마다 워커 파드로 뜨고, DAG 코드는 이미지가 아니라 노드 폴더 ( `rsync` 로 노드에 동기 ) 에서 읽습니다.**
+> 태스크는 하나마다 워커 파드로 뜨고(장애 알림 `logwriterdetail` 만 `LocalExecutor` 로 스케줄러 파드 안에서 실행), DAG 코드는 이미지가 아니라 노드 폴더 ( `rsync` 로 노드에 동기 ) 에서 읽습니다.**
 
 - DAG 코드의 원본은 `ap` 의 모노레포 체크아웃이라 **저장 = 바로 배포** 입니다.
 
@@ -35,7 +35,7 @@ scheduler ── 실행할 태스크 ──▶ 워커 파드 (태스크 1개 = �
 |---|---|
 | **상태 관측** | 스케줄러 / dag-processor / API 서버 / `rsync` 가 정상 동작하는지 확인 |
 | **동작 관측** | DAG 파싱 주기 / 실행기 슬롯 / DAG 와 태스크 실행 시간 / 태스크별 `CPU` 와 메모리 추적 |
-| **장애 관측** | 스케줄러 멈춤, DAG 파일 깨짐, DAG 실행 실패, `Airflow` 컴포넌트 파드 비정상, 코드 동기화 실패 감지 |
+| **장애 관측** | 스케줄러 멈춤, DAG 파일 깨짐, DAG 실행 실패, `Airflow` 컴포넌트 파드 비정상, 앱 상태 수집 끊김, 장애 알림 밀림, 코드 동기화 실패 감지 |
 
 ---
 
@@ -52,7 +52,7 @@ Alloy (cAdvisor) ─────────────────────
         │
         ▼
      Grafana
-   대시보드 / 알림 규칙 5개
+   대시보드 / 알림 규칙 7개
         │
         ▼
      Discord
@@ -77,6 +77,7 @@ Alloy (cAdvisor) ─────────────────────
 | **DAG 파일** | 깨지면 그 DAG 의 변경이 반영되지 않음 (UI 경고 말고는 조용함) | `airflow_dag_processing_import_errors` |
 | **DAG 실행** | 실패하면 그 시간의 수집 데이터가 빠짐 | `airflow_dagrun_duration_failed_count{dag_id}` |
 | **코어 파드** | API 서버가 죽으면 워커가 태스크를 시작하지 못함 | `argocd_app_info{name="airflow"}` |
+| **장애 알림 태스크** | 밀리면 엔진 장애가 `Discord` 로 나가지 못함 | `airflow_pool_queued_slots` / `_scheduled_slots` (`pool_name="failure_report"`) |
 | **코드 동기화** | 실패한 노드에 뜬 워커가 옛 코드로 돎 (조용함) | `argocd_app_info{name="airflow-rsync"}` |
 | **태스크 리소스** | 워커에 limit 이 없어 무거운 태스크가 노드를 압박 | `airflow_task_memory_peak_bytes` / `_rss_bytes` / `_cpu_time_seconds_total` / `_cpu_cores` (`dag_id` / `task_id` / `run_id`) |
 
@@ -88,7 +89,8 @@ Alloy (cAdvisor) ─────────────────────
 | **첫 실패 집계** | `statsd-exporter` 재시작 후 새로 생성되는 시계열도 실패 건수에 포함하도록 처리 |
 | **파드 상태 확인** | `kube-state-metrics` 없이 Argo CD의 Application `Healthy` 상태를 활용. `rsync`는 Readiness 상태로 동기화 여부 확인 |
 | **태스크 리소스 push** | 60초 수집으로는 몇 초짜리 워커 파드를 놓침 → 태스크가 끝날 때 커널이 기록한 최대 메모리(`ru_maxrss`) / CPU 시간을 직접 보냄. 강제 종료에 대비해 실행 중 5초마다도 보냄 |
-| **큐 적체 감시** | 별도 알림은 구성하지 않고 대시보드에서 Pool 슬롯과 큐 상태를 확인. 장시간 대기 후 실패하는 경우 DAG 실패 알림으로 감지 
+| **큐 적체 감시** | 일반 태스크는 별도 알림 없이 대시보드에서 Pool 슬롯과 큐 상태를 확인. 장시간 대기 후 실패하는 경우 DAG 실패 알림으로 감지. 장애 알림 전용 Pool(`failure_report`)만 `AF6` 으로 알림 |
+| **감시를 감시** | `AF4` / `R1` 은 `argocd_app_info` 가 끊기면 조용히 0(정상)이 됨 → 값이 들어오는지를 `AF5` 가 따로 확인 |
 
 > **핵심: 스케줄러 → DAG 파일 → DAG 실행 ( `Airflow` 가 하는 일 ) 과 `Airflow` 컴포넌트 파드 → 코드 동기화 까지 연결해서 관측해야  
 > 배치가 실제로 제때 도는지 판단할 수 있습니다.**
@@ -124,6 +126,8 @@ Alloy (cAdvisor) ─────────────────────
 | **StatsD 설정 유지** | `STATSD_INFLUXDB_ENABLED` 를 제거하면 `dag_id`가 메트릭 이름에 포함되어 DAG별 실패 알림이 정상 동작하지 않을 수 있음 |
 | **실행 시간 집계** | 실행 시간은 Summary의 `quantile` 값으로 확인. 값이 사라지는 구간은 `NaN` 처리와 계단선 표시로 보완 |
 | **태스크 리소스 수집** | `OTLP` 로 받은 값에는 '끝났다' 표식이 없어 마지막 값이 5분 동안 이어짐 → 패널은 `max_over_time(…[$__interval])` 로 실제 점만 표시. 강제 종료는 마지막 5초 값까지 |
+| **LocalExecutor 태스크 메모리** | 스케줄러에서 fork 되어 부모 메모리를 안고 시작 → 시작 시점 값을 뺀 증가분만 기록 (라벨 `executor="local"`, 워커 파드는 `executor="k8s"` 로 프로세스 전체) |
+| **실행기 지표 이름** | 실행기가 둘이면 이름 뒤에 실행기 이름이 붙음(`airflow_executor_open_slots_LocalExecutor`). 옛 이름은 `statsd-exporter` 에 마지막 값으로 멈춰 남으므로 쓰지 않음 |
 | **Exporter 재시작** | `statsd-exporter`는 메트릭을 메모리에 저장하므로 재시작 시 카운터가 초기화됨. 알림 규칙에서 카운터 초기화와 신규 시계열을 고려해야 함 |
 
 ---
@@ -134,8 +138,8 @@ Alloy (cAdvisor) ─────────────────────
 
 | 구분 | 주요 관측 항목 |
 |---|---|
-| **🎯 한눈에** | 알림과 같은 식 → 스케줄러 / `import` 에러 / 실패한 DAG / `Airflow` 앱 / 코드 동기화 / 수집(`statsd-exporter`) / DAG 개수 / 실행 중 태스크 |
-| **⏱ 스케줄러 / 실행기** | `heartbeat` / 실행기 슬롯 / 풀 슬롯(`queued` 가 오래 남으면 워커 파드가 못 뜨는 중) / 스케줄러 한 바퀴 시간 / 슬롯 부족 태스크 |
+| **🎯 한눈에** | 알림과 같은 식 → 스케줄러 / `import` 에러 / 실패한 DAG / `Airflow` 앱 / 밀린 장애 알림 / 코드 동기화 / 수집(`statsd-exporter`) / 앱 상태 수집(`Argo CD`) / DAG 개수 / 실행 중 태스크 |
+| **⏱ 스케줄러 / 실행기** | `heartbeat` / 실행기별 슬롯(`KubernetesExecutor` · `LocalExecutor`) / 풀 슬롯(`queued` 가 오래 남으면 워커 파드가 못 뜨는 중) / 스케줄러 한 바퀴 시간 / 슬롯 부족 태스크 |
 | **📄 DAG 파싱** | `import` 에러와 DAG 개수 / 전체 파싱 시간 / 파일별 마지막 파싱 후 경과 |
 | **▶️ DAG 실행** | DAG 성공 / 실패(5분 막대) / DAG 실행 시간(실행마다) |
 | **🧮 태스크별 리소스** | 태스크 메모리 / `CPU` (5초마다 + 끝날 때) / 태스크 실행 시간(실행마다) / 실행마다 최대·평균 메모리, `CPU` 시간, 평균·최대 코어 표 |
@@ -149,6 +153,8 @@ Alloy (cAdvisor) ─────────────────────
 | **AF2** | DAG 파일 파싱 및 Import 오류 발생 | 2분 | Warning |
 | **AF3** | 최근 1시간 내 DAG 실행 실패 | 즉시 | Warning |
 | **AF4** | Argo CD의 `airflow` 앱이 `Healthy` 상태가 아님 | 10분 | Warning |
+| **AF5** | Argo CD의 앱 상태 지표(`argocd_app_info`)가 들어오지 않음 | 5분 | Warning |
+| **AF6** | 장애 알림 전용 Pool(`failure_report`)에 태스크가 밀려 있음 | 5분 | Warning |
 | **R1** | Argo CD의 `airflow-rsync` 앱이 `Healthy` 상태가 아님 | 10분 | Warning |
 
 ### ⚠️ 알림별 확인 사항
@@ -157,8 +163,11 @@ Alloy (cAdvisor) ─────────────────────
 - **AF2**: Airflow가 DAG 파일로 인식한 파일의 Import 오류만 감지
 - **AF3**: DAG별 실패를 감지하며, 최근 1시간 기준으로 알림 유지. 실패한 Worker Pod는 삭제하지 않아 별도 조회 가능
 - **AF4 / R1**: 배포 및 재시작 중 발생하는 일시적인 상태 변화는 제외하도록 10분 대기
-  - `AF4` → Airflow 컴포넌트 상태 확인
+  - `AF4` → Airflow 컴포넌트 상태 확인. `API` 서버가 멈춘 동안의 엔진 장애 보고는 엔진 로그(`failure report`)에만 남음
   - `R1` → rsync 로그에서 `FAIL <IP>`로 동기화 실패 노드 확인
+- **AF5**: 울리는 동안 `AF4` / `R1` 은 동작하지 않음. Airflow 자체는 정상일 수 있어 `argocd-application-controller` 부터 확인. 두 앱의 이름이 바뀌어도 울림
+- **AF6**: 장애 보고가 한꺼번에 몰린 경우는 5분 대기로 제외. 스케줄러가 멈추면 값도 멈추므로 `AF1` 을 먼저 확인
+
 ---
 
 ## 6️⃣ 알림 검증 결과
@@ -226,6 +235,12 @@ Alloy (cAdvisor) ─────────────────────
 
 > **`AF4`: `R1` 과 같은 식(`argocd_app_info`)이라 `R1` 시험으로 경로를 확인했고,  
 > 코어 파드를 일부러 10분 넘게 NotReady 로 만드는 시험은 하지 않았습니다.**
+
+### AF5 / AF6. 앱 상태 수집 끊김 / 장애 알림 밀림 (2026-12-29)
+
+- 배포 전 임시 `Grafana`(같은 버전 / 같은 `Prometheus`, 웹훅은 가짜 주소)에 규칙 파일을 넣어 확인했습니다.
+- 규칙 7개 모두 정상(`Normal`) / 식만 장애 상황으로 바꾼 사본 2개(지표 없음, 3건 밀림)는 `Firing`
+- 대기 5분과 `Discord` 전달은 이 시험에서 확인하지 않았습니다 (전달 경로는 `AF1` ~ `AF3` / `R1` 과 같습니다).
 
 ---
 

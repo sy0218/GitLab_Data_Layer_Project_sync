@@ -79,7 +79,7 @@ Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이�
 | `metallb.yaml` | 101-metallb 규칙 6개(폴더 `MetalLB`, 1분 평가) — 식(A)은 값만 내고 threshold(C)가 판정한다 |
 | `postgres.yaml` | 103-cnpg + 303-postgres 규칙 6개(폴더 `PostgreSQL`, 1분 평가) — 제목 앞 `P1`~`P6` 는 설명끼리 서로 가리키는 번호 |
 | `kafka.yaml` | 301-kafka 규칙 9개(폴더 `Kafka`, 1분 평가) — K1~K6 클러스터 상태 / L1~L3 데이터 흐름(305~308 배포 전엔 값이 없어 조용하다) |
-| `airflow.yaml` | 304-airflow · 304-airflow-rsync 규칙 5개(폴더 `Airflow`, 1분 평가) — AF1~AF4 Airflow(StatsD · Argo 앱 상태) / R1 코드 동기화 |
+| `airflow.yaml` | 304-airflow · 304-airflow-rsync 규칙 7개(폴더 `Airflow`, 1분 평가) — AF1~AF6 Airflow(StatsD · Argo 앱 상태) / R1 코드 동기화 |
 | `contactpoints.yaml` | 연락처 `discord` = **webhook + `payload.template`**(Discord JSON 을 직접 만든다), 해제 알림도 보낸다 |
 | `policies.yaml` | 모든 알림 → `discord`. 30초 모아 보내고, 묶음에 새 알림이 더해지면 5분 간격, 계속 울리면 6시간마다 다시 |
 
@@ -110,6 +110,8 @@ Grafana 대시보드 JSON 과 알림 설정(규칙 / 연락처 / 정책)은 이�
 | AF2 DAG 파일 import 에러 | dag-processor 가 읽지 못한 DAG 파일 > 0 — 체크아웃 저장 = 바로 배포라 깨진 파일이 그대로 들어온다 | 2m | warning |
 | AF3 DAG 실행 실패 | 최근 1시간 안에 실패로 끝난 DAG 실행(DAG 마다 따로) — 1시간 창이라 1시간 뒤 해제 | 0s | warning |
 | AF4 Airflow 파드 비정상 | Argo 앱 `airflow` 가 Healthy 아님 → api-server·scheduler·dag-processor 중 NotReady(API 서버가 죽으면 워커가 태스크를 못 시작한다) | 10m | warning |
+| AF5 앱 상태 수집 끊김 | `argocd_app_info` 가 airflow / airflow-rsync 중 하나라도 들어오지 않음 → AF4·R1 이 조용히 멈춘 상태(앱 이름을 바꿔도 울린다) | 5m | warning |
+| AF6 장애 알림 밀림 | Pool `failure_report` 의 queued + scheduled > 0 → 엔진 장애 보고는 들어왔는데 Discord 로 못 나감 | 5m | warning |
 | R1 코드 동기화 실패 | Argo 앱 `airflow-rsync` 가 Healthy 아님 → readiness(전 노드 동기화 성공)가 깨짐 = 실패한 노드의 워커가 옛 코드로 돈다 | 10m | warning |
 
 웹훅 URL 이 들어오는 길:
@@ -154,7 +156,7 @@ CI/CD 알림과 같은 Discord 채널 → 웹훅 이름 "Grafana 짱짱이"가 �
   AF3 와 대시보드 'DAG 성공 / 실패' 는 `(increase(x[창]) > 0) or (x unless x offset 창)` 으로 새 시계열도 센다(`> 0` 이 없으면 `or` 가 0 을 남겨 뒤쪽이 버려진다).
   실행 시간 패널은 요약값 `quantile="0.5"` 를 `>= 0` 으로 거른다 — 요약값은 마지막 관측 약 10분 뒤 `NaN` 이 된다(2026-11-18 패널 수정).
 - **AF2 는 Airflow 가 DAG 파일로 인정한 파일만 본다** — `dag_discovery_safe_mode`(기본 True)라 `airflow` 와 `dag` 글자가 둘 다 없는 파일은 읽지도 않아 import 에러도 없다(시험 첫 시도에서 확인). 실제 DAG 파일엔 항상 있다.
-- **AF4·R1 은 Argo 앱 이름(`airflow` / `airflow-rsync`)을 식에 박아 둔다** — Argo 앱 이름을 바꾸면 조용히 0 이 된다. kube-state-metrics 가 없어 파드 Ready 는 Argo 의 `argocd_app_info` 로 본다
+- **AF4·R1 은 Argo 앱 이름(`airflow` / `airflow-rsync`)을 식에 박아 둔다** — Argo 앱 이름을 바꾸거나 argocd 수집이 끊기면 조용히 0 이 된다 → AF5 가 두 앱의 값이 들어오는지 따로 본다(2026-12-29). kube-state-metrics 가 없어 파드 Ready 는 Argo 의 `argocd_app_info` 로 본다
   (롤아웃이 끝난 뒤의 NotReady 는 Degraded 가 아니라 Progressing → `health_status!="Healthy"`).
 
 ```bash
@@ -279,6 +281,7 @@ AF1 스케줄러 멈춤
 ```
 
 AF4 는 R1 과 같은 식(`argocd_app_info`)이라 R1 시험으로 경로를 확인했다(코어 파드를 일부러 10분 넘게 NotReady 로 만들지 않았다).
+AF5·AF6(2026-12-29)은 임시 Grafana 에서 식을 장애 상황으로 바꾼 사본이 Firing 되는 것까지 확인했다(Discord 전달은 미시험).
 시험 중 대시보드 '평균 실행 시간 (6시간)' 패널이 첫 실행을 못 보는 것을 찾아(옛 식 range 결과가 전부 NaN) '실행 시간 (실행마다)' 로 고쳤다(2026-11-18).
 
 ## 배포 = MR → merge → CD

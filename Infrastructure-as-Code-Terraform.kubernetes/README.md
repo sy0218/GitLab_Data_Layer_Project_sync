@@ -1407,7 +1407,7 @@ kubectl -n data-layer get pod -l app=neo4j -o wide -w
 - `Prometheus/Grafana` 는 `values.yaml` 의 `nodeNames(nodeAffinity)`로 배치 노드를 고정 (`Alloy` 는 `DaemonSet` 이라 대상이 아님)
 - **설정 `ConfigMap` 3종(`alloy-config`/`prometheus-config`/`grafana-datasource`)을 이 차트가 소유 → 파드의 `checksum` 어노테이션이 해시를 들고 있어 merge 후 Argo sync 만으로 롤아웃**
 - **대시보드 JSON · 알림 설정(규칙 / 연락처 / 정책)은 Grafana 이미지에 굽는다** → 알림은 Discord(웹훅 URL = 300 공유 Secret `DISCORD_WEBHOOK_URL`, 연락처는 webhook + Discord JSON 페이로드) (→ `302-monitoring/README.md` '알림')
-  - 컴포넌트별 대시보드 + 알림 규칙: MetalLB(A1~A6) · PostgreSQL / CNPG(P1~P6) · Kafka(K1~K6 · L1~L3) · Airflow(AF1~AF4 · R1) → 정리 문서 `docs/monitoring/<컴포넌트>.md`(저장소 루트)
+  - 컴포넌트별 대시보드 + 알림 규칙: MetalLB(A1~A6) · PostgreSQL / CNPG(P1~P6) · Kafka(K1~K6 · L1~L3) · Airflow(AF1~AF6 · R1) → 정리 문서 `docs/monitoring/<컴포넌트>.md`(저장소 루트)
 
 ```bash
 # =====================================================
@@ -1641,14 +1641,14 @@ kubectl -n data-layer get cluster data-layer-postgres -w
 ---
 
 ### 🔹 9. 304-airflow
-- **Airflow 3.1.5** → `KubernetesExecutor` 기반 (태스크마다 파드)
+- **Airflow 3.1.5** → `KubernetesExecutor` 기반 (태스크마다 파드, 장애 알림 `logwriterdetail` 만 `LocalExecutor` 로 scheduler 안에서)
 - **ArgoCD 관리 → develop merge 후 GitLab CD 가 배포 (`helm install/upgrade` 를 쓰지 않는다)**
 - **순서 = sync-wave** → Secret·ConfigMap·Service(0) → 초기화 Job(Argo Sync 훅 1 — `db migrate`, 성공해야 다음) → 코어 4종·Ingress(2) (→ `304-airflow/README.md`)
 - **메타DB:** `CNPG PostgreSQL`(303-postgres) / **로그:** `RustFS S3`(`301-rustfs` `airflow-logs`, 30일 `ILM`)
 - **DAG/코드:** 각 노드 `hostPath` `/data_layer_project/data_pipeline/data_layer_airflow` (이미지에 없다 → 반영은 rsync, 배포가 아니다)
   - `ap`: 원본 (모노레포 체크아웃 — 저장 = 3노드 반영)
   - `s1`/`s2`: `304-airflow-rsync` 가 맞추는 사본
-- **감시:** Secret 의 `AIRFLOW__METRICS__STATSD_*`(주소 `global.statsd`) → `302` statsd-exporter → 대시보드 `data-layer-airflow` + 알림 AF1~AF4 (→ `docs/monitoring/airflow.md` — `302` 가 먼저 떠 있어야 한다)
+- **감시:** Secret 의 `AIRFLOW__METRICS__STATSD_*`(주소 `global.statsd`) → `302` statsd-exporter → 대시보드 `data-layer-airflow` + 알림 AF1~AF6 (→ `docs/monitoring/airflow.md` — `302` 가 먼저 떠 있어야 한다)
 
 ```bash
 # =====================================================
@@ -2620,7 +2620,7 @@ kubectl -n data-layer get pod -l app=airflow-rsync
 ---
 
 ## 🔹 Airflow Task 는 Kubernetes 파드로 실행된다 (KubernetesExecutor)
-- 태스크마다 파드가 생성되고, 성공하면 삭제된다
+- 태스크마다 파드가 생성되고, 성공하면 삭제된다 (예외: 장애 알림 `logwriterdetail` 은 `LocalExecutor` → scheduler 파드 안에서 실행)
 - 실패한 파드는 남긴다(`DELETE_WORKER_PODS_ON_FAILURE=False`) → `kubectl logs` 로 원인 확인 후 수동 정리
 - 태스크 파드는 **실행된 노드의 hostPath** 를 읽는다 → 3노드 코드가 같아야 한다(위 rsync)
 - 초기화 Job `airflow-init` 은 Argo `Sync` 훅(wave 1) → `db migrate` 가 끝나야 코어 4종(wave 2)이 뜬다. helm 시절 post-* 훅의 "신규 설치 때 코어 CrashLoopBackOff" 는 사라졌다(2026-11-01 첫 설치 재시작 0)
