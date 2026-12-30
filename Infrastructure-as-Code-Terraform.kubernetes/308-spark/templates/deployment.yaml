@@ -1,0 +1,217 @@
+# ===============================================
+# [Spark Workbench Deployment]
+#   - Spark CLI 실행 환경 제공 (spark-sql, pyspark, spark-submit)
+#   - Workbench에서 Driver 실행 및 Kubernetes Executor 생성
+#   - 작업 완료 시 Executor 자동 정리
+#   - hostPath 접근을 위해 지정된 노드에만 배포
+#
+# kubectl exec → Workbench (Driver) → Kubernetes API → Executor × N
+#                                             ↓
+#                                        HDFS / Iceberg
+# ===============================================
+
+# nodeNames의 노드가 global.nodes에 없으면 Helm 렌더링 실패
+{{- range .Values.nodeNames }}{{ $_ := include "spark.nodeIp" (dict "root" $ "name" .) }}{{ end }}
+
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: spark-workbench
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: spark-workbench
+    app.kubernetes.io/name: spark
+    app.kubernetes.io/component: workbench
+    app.kubernetes.io/part-of: data-layer
+
+  annotations:
+    # ConfigMap 적용 이후 배포
+    argocd.argoproj.io/sync-wave: "1"
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: spark-workbench
+
+  template:
+    metadata:
+      annotations:
+        # Spark / Hadoop 설정 변경 시 Pod 재생성
+        checksum/spark-defaults: {{ include (print $.Template.BasePath "/configmap-spark.yaml") . | sha256sum }}
+        checksum/hadoop-config: {{ include (print $.Template.BasePath "/configmap-hadoop.yaml") . | sha256sum }}
+
+      labels:
+        app: spark-workbench
+        app.kubernetes.io/name: spark
+        app.kubernetes.io/component: workbench
+        app.kubernetes.io/part-of: data-layer
+
+    spec:
+      # hostPath가 존재하는 노드에만 스케줄링
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      {{- range .Values.nodeNames }}
+                      - {{ . | quote }}
+                      {{- end }}
+
+      # Service 환경변수 자동 주입 비활성화
+      enableServiceLinks: false
+
+      # 종료 시 실행 중인 작업 정리 대기 시간
+      terminationGracePeriodSeconds: 1800
+
+      # 1단계: Spark 설정 생성 및 외부 서비스 연결 확인
+      initContainers:
+        - name: prepare
+
+          image: {{ .Values.global.harborRegistry }}/data-layer/spark:{{ .Values.imageTag }}
+          imagePullPolicy: IfNotPresent
+
+          # Spark 기본 설정에 Pod 정보 및 DB 계정 추가
+          command:
+            - /usr/bin/tini
+            - --
+            - /bin/bash
+            - -ec
+            - |
+              cat /etc/spark/spark-defaults.conf - > "${SPARK_CONF_DIR}/spark-defaults.conf" <<EOF
+              spark.driver.host                                         ${POD_IP}
+              spark.kubernetes.driver.pod.name                          ${POD_NAME}
+              spark.sql.catalog.{{ .Values.catalog }}.jdbc.user         ${PG_USER}
+              spark.sql.catalog.{{ .Values.catalog }}.jdbc.password     ${PG_PASSWORD}
+              EOF
+
+              # Iceberg 카탈로그 및 HDFS 연결 확인
+              # 연결 실패 시 10초 간격으로 재시도
+              until timeout 60 spark-sql --master 'local[1]' -e "SHOW NAMESPACES IN {{ .Values.catalog }}" \
+                && timeout 60 spark-class org.apache.hadoop.fs.FsShell -test -d {{ .Values.global.hadoop.warehouse.path }}; do
+                echo "[prepare] 카탈로그 / HDFS 확인 실패 → 10초 뒤 다시"
+                sleep 10
+              done
+              echo "[prepare] OK"
+
+          env:
+            # Spark 설정 디렉토리
+            - name: SPARK_CONF_DIR
+              value: /tmp/spark-conf
+
+            # HDFS 접속 설정 및 실행 사용자
+            - name: HADOOP_CONF_DIR
+              value: /etc/hadoop/conf
+            - name: HADOOP_USER_NAME
+              value: {{ .Values.global.hadoop.warehouse.user | quote }}
+
+            # Driver 주소 및 Pod 식별 정보
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+            # Iceberg JDBC 카탈로그 계정
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.global.postgres.clusterName }}-app-user
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.global.postgres.clusterName }}-app-user
+                  key: password
+
+          volumeMounts:
+            # 생성된 Spark 설정을 Workbench와 공유
+            - name: spark-conf
+              mountPath: /tmp/spark-conf
+
+            # Spark 기본 설정
+            - name: spark-defaults
+              mountPath: /etc/spark
+              readOnly: true
+
+            # HDFS 클라이언트 설정
+            - name: hadoop-config
+              mountPath: /etc/hadoop/conf
+              readOnly: true
+
+      # 2단계: Spark CLI 실행 환경
+      containers:
+        - name: workbench
+
+          image: {{ .Values.global.harborRegistry }}/data-layer/spark:{{ .Values.imageTag }}
+          imagePullPolicy: IfNotPresent
+
+          # initContainer 성공 후 실행 → 별도 Readiness Probe 불필요
+          # 작업 중 강제 재시작 방지를 위해 Liveness Probe 미사용
+          command: ["/usr/bin/tini", "--", "sleep", "infinity"]
+
+          # 종료 시 실행 중인 Java 프로세스 종료 대기
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/bash", "-c", "while pgrep -x java > /dev/null; do sleep 5; done"]
+
+          env:
+            # Spark 설정 디렉토리
+            - name: SPARK_CONF_DIR
+              value: /tmp/spark-conf
+
+            # HDFS 접속 설정 및 실행 사용자
+            - name: HADOOP_CONF_DIR
+              value: /etc/hadoop/conf
+            - name: HADOOP_USER_NAME
+              value: {{ .Values.global.hadoop.warehouse.user | quote }}
+
+          # Driver 리소스 요청
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "1536Mi"
+
+          volumeMounts:
+            # initContainer에서 생성한 Spark 설정
+            - name: spark-conf
+              mountPath: /tmp/spark-conf
+              readOnly: true
+
+            # HDFS 클라이언트 설정
+            - name: hadoop-config
+              mountPath: /etc/hadoop/conf
+              readOnly: true
+
+            # Spark 작업 코드
+            - name: jobs
+              mountPath: {{ .Values.jobs.mountPath | quote }}
+              readOnly: true
+
+      volumes:
+        # initContainer와 Workbench 간 설정 공유
+        - name: spark-conf
+          emptyDir: {}
+
+        - name: spark-defaults
+          configMap:
+            name: spark-defaults
+
+        - name: hadoop-config
+          configMap:
+            name: spark-hadoop-config
+
+        # 노드 로컬 작업 코드
+        - name: jobs
+          hostPath:
+            path: {{ .Values.jobs.hostPath | quote }}
+            type: Directory

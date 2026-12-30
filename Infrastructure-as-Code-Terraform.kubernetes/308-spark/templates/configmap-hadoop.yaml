@@ -1,0 +1,53 @@
+# ===============================================
+# [HDFS 클라이언트 ConfigMap]
+#   - Workbench와 Spark Executor에 HDFS HA 접속 설정 제공
+#   - Workbench: /etc/hadoop/conf 마운트 및 HADOOP_CONF_DIR 설정
+#   - Executor: spark.kubernetes.hadoop.configMapName으로 동일 ConfigMap 마운트
+#   - 301-hadoop과 동일한 global.hadoop 설정 사용
+#   - Helm 릴리스 간 독립적인 관리를 위해 별도 ConfigMap 생성
+# ===============================================
+
+{{- $ns := .Values.global.hadoop.nameservice }}
+{{- $rpc := int .Values.global.hadoop.ports.namenodeRpc }}
+{{- $ids := list }}
+{{- range $i, $n := .Values.global.hadoop.namenode.nodeNames }}{{ $ids = append $ids (printf "nn%d" $i) }}{{ end }}
+
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: spark-hadoop-config
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app.kubernetes.io/name: spark
+    app.kubernetes.io/component: hadoop-config
+    app.kubernetes.io/part-of: data-layer
+
+data:
+  # HDFS 기본 파일시스템을 HA nameservice로 지정
+  core-site.xml: |
+    <?xml version="1.0" encoding="UTF-8"?>
+    <configuration>
+      <property><name>fs.defaultFS</name><value>hdfs://{{ $ns }}</value></property>
+    </configuration>
+
+  # NameNode HA 구성 및 접속 정보
+  hdfs-site.xml: |
+    <?xml version="1.0" encoding="UTF-8"?>
+    <configuration>
+      <property><name>dfs.nameservices</name><value>{{ $ns }}</value></property>
+      <property><name>dfs.ha.namenodes.{{ $ns }}</name><value>{{ join "," $ids }}</value></property>
+
+      {{- range $i, $n := .Values.global.hadoop.namenode.nodeNames }}
+      <property>
+        <name>dfs.namenode.rpc-address.{{ $ns }}.nn{{ $i }}</name>
+        <value>{{ include "spark.nodeIp" (dict "root" $ "name" $n) }}:{{ $rpc }}</value>
+      </property>
+      {{- end }}
+
+      # 장애 발생 시 Active NameNode로 자동 전환
+      <property>
+        <name>dfs.client.failover.proxy.provider.{{ $ns }}</name>
+        <value>org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider</value>
+      </property>
+    </configuration>
