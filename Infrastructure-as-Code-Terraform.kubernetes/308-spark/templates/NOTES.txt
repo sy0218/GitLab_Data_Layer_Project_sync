@@ -2,15 +2,17 @@
 Release: {{ .Release.Name }}
 Chart  : {{ .Chart.Name }}-{{ .Chart.Version }}
 Image  : {{ .Values.global.harborRegistry }}/data-layer/spark:{{ .Values.imageTag }} (workbench · executor 공용)
+배포   : Argo CD 앱 spark (develop merge → GitLab CD — helm install/upgrade 를 쓰지 않는다)
 
 
 [구성]
 1. spark-workbench       Deployment(1) — 후보 노드 {{ join " " .Values.nodeNames }} (nodeAffinity)
+   - prepare(initContainer) : 설정 생성 → 카탈로그 / HDFS 확인 (실패하면 10초마다 재시도) → 통과해야 Ready
    - 코드     : {{ .Values.jobs.hostPath }} → {{ .Values.jobs.mountPath }} (읽기 전용 hostPath)
    - 드라이버는 이 파드, executor 는 잡마다 파드 {{ .Values.executor.instances }}개 (cores {{ .Values.executor.cores }} · memory {{ .Values.executor.memory }})
 2. spark-defaults        ConfigMap — 카탈로그 {{ .Values.catalog }} → jdbc:postgresql://{{ .Values.global.postgres.clusterName }}-rw.{{ .Values.global.namespace }}.svc.cluster.local:{{ .Values.global.postgres.port }}/{{ .Values.global.postgres.databases.icebergCatalog }}
                                       warehouse → hdfs://{{ .Values.global.hadoop.nameservice }}{{ .Values.global.hadoop.warehouse.path }}
-3. spark-hadoop-config   ConfigMap — HDFS HA 클라이언트 설정 (workbench 마운트 + executor 자동 마운트)
+3. spark-hadoop-config   ConfigMap — HDFS HA 클라이언트 설정 (prepare · workbench 가 마운트)
 
 
 [사용]
@@ -24,10 +26,17 @@ kubectl -n {{ .Values.global.namespace }} get pod -l spark-role=executor -w     
 - 300-data-layer-base : Namespace · Secret {{ .Values.global.postgres.clusterName }}-app-user · ClusterRoleBinding(executor 파드 생성 권한)
 - 301-hadoop · 303-postgres : {{ .Values.global.hadoop.warehouse.path }} 디렉토리 · {{ .Values.global.postgres.databases.icebergCatalog }} DB
 - {{ .Values.jobs.hostPath }} 가 후보 노드 전부에 있을 것 (ap 에 만들면 304-airflow-rsync 가 맞춘다)
-- Harbor : spark:{{ .Values.imageTag }} (build_and_push.sh <TAG> spark)
+- Harbor : spark:{{ .Values.imageTag }} (MR CI 가 폴더 해시로 빌드 → CD 가 Argo 파라미터로 넣는다)
+
+
+[확인]
+argocd app get spark --show-params
+kubectl -n {{ .Values.global.namespace }} get deploy,pod -l app=spark-workbench -o wide
+kubectl -n {{ .Values.global.namespace }} logs deploy/spark-workbench -c prepare | tail -1      # [prepare] OK
 
 
 [운영 주의]
-- 설정 변경은 values → helm upgrade (checksum 으로 workbench 재생성 — 열려 있던 exec 세션은 끊긴다)
+- 설정 변경은 values → MR → merge (checksum 으로 workbench 재생성 — 도는 잡은 최대 30분 기다린다)
 - exec 세션이 끊기면 드라이버와 executor 가 함께 정리된다 — 긴 잡은 nohup
-- helm uninstall 은 안전하다 — 노드의 코드는 남고 창구만 사라진다
+- {{ .Values.jobs.mountPath }} 가 비어 보이면 파드를 지워 새로 띄운다 (체크아웃이 폴더를 지웠다 다시 만든 경우)
+- Argo 앱을 지워도 테이블과 노드의 코드는 남고 창구만 사라진다
