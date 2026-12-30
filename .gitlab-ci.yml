@@ -162,6 +162,11 @@ include:
   - local: '.gitlab/ci/api.yml'           # Data Layer API CI
 
   # ------------------------------------
+  # [Data Layer Engine]
+  # ------------------------------------
+  - local: '.gitlab/ci/spark.yml'         # Spark CI
+
+  # ------------------------------------
   # [Data Pipeline]
   # ------------------------------------
   - local: '.gitlab/ci/cdc.yml'           # CDC(Kafka Connect) CI
@@ -192,6 +197,11 @@ include:
   # [Data Layer API]
   # ------------------------------------
   - local: '.gitlab/cd/api.yml'           # Data Layer API deploy
+
+  # ------------------------------------
+  # [Data Layer Engine]
+  # ------------------------------------
+  - local: '.gitlab/cd/spark.yml'         # Spark deploy
 
   # ------------------------------------
   # [Data Pipeline]
