@@ -19,7 +19,7 @@
 |---|---|---|---|
 | `100 ~ 200` | `Storage` / `LoadBalancer` / `Ingress` / 커스텀 `Operator` / `Argo CD` / `Harbor` | **`Terraform`** | 플랫폼 기반을 구성하고 버전/설정을 고정 |
 | `300 이후` | `Data Pipeline` 애플리케이션 | **`Helm`** | 애플리케이션을 패키징하고 지속적으로 배포/업데이트 |
-| `argocd/` 에 등록된 차트 | 현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` · `307-pipeline` | **`Argo CD`** + GitLab CD | `develop` merge 커밋을 그대로 클러스터에 반영 (이미지 태그 주입 · 롤링 완료 대기) |
+| `argocd/` 에 등록된 차트 | 현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` · `307-pipeline` · `308-spark` | **`Argo CD`** + GitLab CD | `develop` merge 커밋을 그대로 클러스터에 반영 (이미지 태그 주입 · 롤링 완료 대기) |
 
 ---
 
@@ -91,10 +91,10 @@ Infrastructure-as-Code-Terraform.kubernetes/
 ├── 305-api/                # 데이터 레이어 API 및 관리 서비스 (FastAPI) ← ArgoCD 관리
 ├── 306-cdc/                # CDC 파이프라인 (Kafka Connect, Debezium) ← ArgoCD 관리
 ├── 307-pipeline/           # 데이터 처리 및 Consumer 파이프라인 ← ArgoCD 관리
-├── 308-spark/              # Spark on K8s 작업 창구 (Iceberg)
+├── 308-spark/              # Spark on K8s 작업 창구 (Iceberg) ← ArgoCD 관리
 ├── 400-test-rdb/           # CDC 연동 테스트용 RDB (Oracle, SQL Server, PostgreSQL, MySQL)
 │
-└── argocd/                 # ArgoCD Application (앱 1개 = 파일 1개, 현재 elasticsearch.yaml · hadoop.yaml · kafka.yaml · rustfs.yaml)
+└── argocd/                 # ArgoCD Application (앱 1개 = 파일 1개, 현재 13개)
 ```
 
 ---
@@ -145,7 +145,7 @@ docker login data-layer-harbor:80           # 사전: /etc/docker/daemon.json �
 ```
 - 모든 워크로드는 `data-layer-harbor:80/data-layer/<name>:<tag>` 를 pull 한다
 - 여기서 쓴 태그를 `values.common.yaml` 의 `global.imageTag` 에 **그대로** 넣는다
-  (예외: `argocd/` 등록 차트(`301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` · `307-pipeline`)는 MR CI 가 소스 디렉토리 해시를 태그로 push 하고 CD 가 ArgoCD 파라미터로 넣는다 → `104-argocd` 'CD 흐름'. 303 은 태그 앞에 PG 버전 — CNPG 가 태그에서 PG 버전을 읽는다, 304 는 빌드 입력 3파일만 해시 — 폴더에 DAG 코드가 같이 있다, 305 는 Dockerfile 이 COPY 하는 입력만 해시 — 빌드 컨텍스트가 `data_pipeline` 전체다, 306 은 Dockerfile 하나만 해시 — 폴더에 커넥터 JSON 이 같이 있다, 307 은 이미지 6종마다 Dockerfile 이 COPY 하는 입력만 해시 — 공용 모듈을 나눠 쓴다)
+  (예외: `argocd/` 등록 차트(`301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` · `307-pipeline` · `308-spark`)는 MR CI 가 소스 디렉토리 해시를 태그로 push 하고 CD 가 ArgoCD 파라미터로 넣는다 → `104-argocd` 'CD 흐름'. 303 은 태그 앞에 PG 버전 — CNPG 가 태그에서 PG 버전을 읽는다, 304 는 빌드 입력 3파일만 해시 — 폴더에 DAG 코드가 같이 있다, 305 는 Dockerfile 이 COPY 하는 입력만 해시 — 빌드 컨텍스트가 `data_pipeline` 전체다, 306 은 Dockerfile 하나만 해시 — 폴더에 커넥터 JSON 이 같이 있다, 307 은 이미지 6종마다 Dockerfile 이 COPY 하는 입력만 해시 — 공용 모듈을 나눠 쓴다)
 - `[주의]` `imagePullPolicy: IfNotPresent` 라서 **태그 재사용 금지**
 
 ---
@@ -155,7 +155,7 @@ docker login data-layer-harbor:80           # 사전: /etc/docker/daemon.json �
 **번호 순서대로** 배포합니다. 
 - 플랫폼(`100~200`)은 → `Terraform`
 - 데이터 레이어 워크로드(`300 이후`)는 → `Helm`
-- 그중 `argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` · `307-pipeline`)는 → `ArgoCD` (develop merge 후 GitLab CD 가 sync)
+- 그중 `argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` · `307-pipeline` · `308-spark`)는 → `ArgoCD` (develop merge 후 GitLab CD 가 sync)
 
 ```bash
 # Terraform 스택
@@ -348,6 +348,7 @@ merge → develop
 | `api` | `305-api` | `data_pipeline` 의 빌드 입력(태그 = Dockerfile 이 COPY 하는 입력 + `.dockerignore` 해시 — `.gitlab/scripts/api-tag.sh`, 빌드 컨텍스트 `data_pipeline` = `APP_BUILD_CONTEXT`, 이미지 정보는 `.gitlab/ci/api.yml` 의 `.api:image`) | `.gitlab/cd/api.yml` |
 | `cdc` | `306-cdc` | `data_pipeline/data_layer_debezium/Dockerfile` (`quay.io/debezium/connect:3.5.2.Final` — 태그 = Dockerfile 하나의 해시 `.gitlab/scripts/cdc-tag.sh`, 같은 폴더의 커넥터 JSON 은 해시에 없다, Harbor 이름은 `kafka-connect` — 앱 이름과 다르다, 이미지 정보는 `.gitlab/ci/cdc.yml` 의 `.cdc:image`) | `.gitlab/cd/cdc.yml` |
 | `pipeline` | `307-pipeline` | `data_pipeline` 의 이미지 6종(cdm-mapper · cdm-consumer-rdb/graph/warehouse · cdm-lineage-consumer · tcp-socket-collector — 태그 = 이미지마다 Dockerfile 이 COPY 하는 입력 + `.dockerignore` 해시 `.gitlab/scripts/pipeline-tag.sh`, 빌드 컨텍스트 `data_pipeline` = `APP_BUILD_CONTEXT`, 표는 `.gitlab/ci/pipeline.yml` 의 `.pipeline:images` → 파라미터 `imageTags.<이미지 이름>` 6개) | `.gitlab/cd/pipeline.yml` |
+| `spark` | `308-spark` | `data_pipeline/data_layer_spark` (`apache/spark:3.5.9` + Iceberg 런타임·PostgreSQL JDBC jar — workbench 와 executor 가 같은 이미지) | `.gitlab/cd/spark.yml` |
 
 > 태그 = 소스 디렉토리 해시 → **내용이 같으면 태그도 같다** → 재빌드도, 롤링도 일어나지 않는다. `resource_group` 으로 같은 앱의 배포는 한 번에 하나.
 > sync 타임아웃 = `ARGOCD_WAIT_TIMEOUT` → helm hook 은 Argo 에서 PostSync 훅이 되어 모든 리소스 Healthy 뒤에 돈다 → 훅이 있는 앱(`301-hadoop` 의 `hadoop-dirs` · `301-kafka` 의 `kafka-topics` · `301-rustfs` 의 `rustfs-buckets`)은 sync 가 롤링 전체를 기다린다.
@@ -377,10 +378,11 @@ kubectl apply -f argocd/airflow-rsync.yaml
 kubectl apply -f argocd/api.yaml
 kubectl apply -f argocd/cdc.yaml
 kubectl apply -f argocd/pipeline.yaml
+kubectl apply -f argocd/spark.yaml
 → imageTag 가 없어 첫 렌더는 실패(ComparisonError)가 정상 → 첫 CD 잡이 넣는다
 → CD 잡이 앱을 찾아야 하므로 그 차트의 첫 MR 을 merge 하기 **전에** 등록한다
 → 클러스터에 아직 없는 앱(kafka · rustfs 처음)은 CD 의 사전 상태 확인이 실패한다 → 첫 설치만 MR 단계에서 손으로 1회 (301-kafka/README.md '첫 설치')
-→ 사전 확인이 없는 neo4j·monitoring·postgres·airflow·airflow-rsync·api·cdc·pipeline 은 등록만 돼 있으면 merge CD 가 설치까지 하지만, 첫 기동 문제를 merge 전에 보려고 같은 절차로 손으로 설치했다
+→ 사전 확인이 없는 neo4j·monitoring·postgres·airflow·airflow-rsync·api·cdc·pipeline·spark 는 등록만 돼 있으면 merge CD 가 설치까지 하지만, 첫 기동 문제를 merge 전에 보려고 같은 절차로 손으로 설치했다
 
 [검증]
 # 1. 컴포넌트 Running (server / repo-server / application-controller / applicationset-controller / redis)
@@ -402,6 +404,7 @@ argocd app get airflow-rsync --show-params
 argocd app get api --show-params
 argocd app get cdc --show-params
 argocd app get pipeline --show-params
+argocd app get spark --show-params
 ```
 
 - `[주의]` **`argocd/*.yaml` 을 다시 `kubectl apply` 해도 CD 가 넣은 파라미터는 남는다** (파일에 없는 필드는 안 건드림) → 지워지는 건 앱을 지웠다 다시 만들거나 `kubectl replace` 할 때 → 렌더 실패 → 해당 앱의 최근 deploy 잡 **Retry** 로 복구
@@ -2179,85 +2182,83 @@ kubectl -n data-layer exec kafka-0 -- \
 
 ### 🔹 14. 308-spark
 
-- **Spark on Kubernetes** → K8s가 리소스 관리
-- **Workbench 1개** → Spark Driver 역할
-- **Executor는 Job 실행 시 Pod로 생성 후 종료**
+- **Spark on Kubernetes** → K8s가 리소스 관리 (Spark 클러스터 없음)
+- **ArgoCD 관리 → develop merge 후 GitLab CD 가 배포 (`helm install/upgrade` 를 쓰지 않는다)**
+- **Workbench 1개** → Spark Driver 역할 / **Executor는 Job 실행 시 Pod로 생성 후 종료**
 - **Iceberg Catalog = PostgreSQL / 데이터 = HDFS**
-- **Spark 설정 + HDFS 설정은 ConfigMap으로 주입**
-- **PySpark 코드는 hostPath + rsync로 노드 간 공유**
+- **순서 = sync-wave** → ConfigMap 2개(0) → Deployment(1) (→ `308-spark/README.md`)
+- **Healthy** = initContainer `prepare`(설정 생성 → 카탈로그 / HDFS 확인) 통과 → 프로브도 CD 앞뒤 상태 확인도 없음
+- 배포로 파드가 바뀔 때 도는 Job 은 최대 30분 기다린다 (preStop)
+- **PySpark 코드는 hostPath + rsync로 노드 간 공유** → 코드만 바뀐 커밋엔 빌드·배포 없음
 
 ```bash
 # =====================================================
-# 1. 이미지 빌드
+# 0. 배포 전제
 # =====================================================
 
-/data_layer_project/data_pipeline/scripts/build_and_push.sh v0.1.0 spark
+# 1. 300-data-layer-base (Secret · executor 생성 권한) · 301-hadoop (/warehouse) · 303-postgres (iceberg_catalog)
 
-# → Workbench / Executor가 동일 이미지 사용
+# 2. 304-airflow-rsync → spark_jobs 폴더를 3노드에 맞춘다 (폴더가 없는 노드에는 파드가 뜨지 않는다)
 
+# 3. Harbor 이미지 준비 (Workbench / Executor가 동일 이미지 사용)
+# → MR CI 가 data_layer_spark 폴더 해시로 빌드/Push (global.imageTag 를 쓰지 않는다)
 
-# =====================================================
-# 2. Helm 배포
-# =====================================================
-
-# Helm 설정 검증
-helm lint 308-spark -f values.common.yaml
-
-# 렌더링 확인
-helm template spark ./308-spark -f values.common.yaml
-
-# Spark Workbench 배포
-helm install spark ./308-spark \
-  -f values.common.yaml \
-  -n data-layer
-
-# jobs.hostPath가 있는 Node에만 스케줄 가능
-# → ap의 코드는 304-airflow-rsync가 다른 Node로 동기화
+# 4. 104-argocd 설치 + argocd/spark.yaml 등록
+# → 클러스터에 없을 때의 첫 설치 → 308-spark/README.md '첫 설치'
 
 
 # =====================================================
-# 3. 배포 상태 확인
+# 1. 배포 (ArgoCD — 104-argocd 'CD 흐름')
 # =====================================================
 
-helm -n data-layer status spark
-# → STATUS = deployed
+# imageTag 는 schema 필수 (해시 12자리) → 직접 넣는다
+TAG=$(sh ../.gitlab/scripts/dir-hash.sh ../data_pipeline/data_layer_spark)
+helm lint 308-spark -f values.common.yaml --set-string imageTag=$TAG
+helm template spark 308-spark -f values.common.yaml --set-string imageTag=$TAG | kubectl apply --dry-run=server -f -
 
-# Workbench 상태 및 배치 Node 확인
+# 배포 = develop merge → CD 잡 (Harbor 확인 → app set → sync → wait)
+argocd app set  spark --helm-set-string imageTag=$TAG
+argocd app sync spark
+argocd app wait spark --health
+
+
+# =====================================================
+# 2. 배포 상태 확인
+# =====================================================
+
+argocd app get spark --show-params
+
+→ Sync Status = Synced / Health Status = Healthy / imageTag = <해시 12자리>
+
 kubectl -n data-layer get deploy,pod \
   -l app=spark-workbench -o wide
 
-# → Workbench 1/1 Ready
-# → nodeNames 중 하나에 배치
+→ Workbench 1/1 · nodeNames 중 하나에 배치 (Init:0/1 이면 prepare 가 확인 중)
 
-# Spark / HDFS 설정 확인
-kubectl -n data-layer get cm \
-  spark-defaults spark-hadoop-config
+kubectl -n data-layer logs deploy/spark-workbench -c prepare | tail -1
 
-# → ConfigMap 2개
+→ [prepare] OK
 
 
 # =====================================================
-# 4. 스모크 테스트
+# 3. 스모크 테스트
 # =====================================================
 
-# Spark → Iceberg Catalog → PostgreSQL / HDFS / Executor 확인
+# Spark → Iceberg Catalog → PostgreSQL / HDFS / Executor 확인 (prepare 는 Executor 를 띄우지 않는다)
 kubectl -n data-layer exec deploy/spark-workbench -- \
-  spark-submit /opt/spark/jobs/smoke.py
+  spark-submit /opt/spark/jobs/smoke.py 2>/dev/null | grep rows
 
-# → Catalog 조회
-# → 테스트 데이터 처리
-# → 테스트 테이블 정리
+→ rows = 10 (테스트 테이블에 쓰고 읽은 뒤 정리)
 
 # Job 실행 중 Executor 생성 확인
 kubectl -n data-layer get pod \
   -l spark-role=executor -w
 
-# → 실행 중 Executor Pod 생성
-# → Job 종료 후 Pod 삭제
+→ 실행 중 Executor Pod 생성 → Job 종료 후 Pod 삭제
 
 
 # =====================================================
-# 5. 대화형 사용
+# 4. 대화형 사용
 # =====================================================
 
 # Spark SQL
@@ -2280,8 +2281,18 @@ spark-submit \
   --conf spark.executor.instances=4 \
   --conf spark.executor.memory=4g \
   ...
-```
 
+
+# =====================================================
+# 5. 운영
+# =====================================================
+
+# /opt/spark/jobs 가 비어 보이면 → 체크아웃이 spark_jobs 폴더를 지웠다 다시 만든 것 → 파드를 새로 띄운다
+kubectl -n data-layer delete pod -l app=spark-workbench
+
+# [주의] helm install/upgrade/uninstall 금지 (Argo 앱)
+# Argo 앱을 지워도 테이블(PostgreSQL / HDFS)과 노드의 코드는 그대로 (PVC 없음)
+```
 
 ---
 
@@ -2393,7 +2404,7 @@ kubectl -n data-layer port-forward svc/cdc-mysql 13306:3306
 | `304-airflow` · `308-spark` | 3노드에 `/data_layer_project/data_pipeline/data_layer_airflow` (root:root 0755 — ap 은 모노레포 체크아웃 그 자체, s1·s2 엔 부모 경로까지) | Ansible `airflow_repo_prereq` (`bin/start_airflow_repo_prereq.sh <경로> all`) | `hostPath.type: Directory` 라 경로 없는 노드에서 파드가 아예 안 뜬다 |
 | `304-airflow-rsync` | 원본 노드(ap) `/root/.ssh/id_ed25519` + 대상 노드(s1/s2) `authorized_keys` + 위 디렉토리(대상에 부모 경로가 없으면 rsync 실패) | Ansible 선행작업 (`ssh root@s1` 비대화형 접속이 되면 충분) | Sync Pod `READY 0/1` (동기화 실패 노드 존재) |
 | hostNetwork 포트 | 노드에서 유일해야 한다 → `ss -lnt` 로 설치 전 확인 | 엔지니어 | 포트 충돌로 파드 CrashLoop |
-| 이미지 | `200-harbor` apply 뒤 `build_and_push.sh <TAG>` 27종 전부 (태그 = `global.imageTag` · `argocd/` 9차트는 MR CI 가 디렉토리 해시로 — 303 은 `<PG 버전>-<해시>`, 304 는 빌드 입력 3파일) | 엔지니어 (0단계 참조) | `ImagePullBackOff` |
+| 이미지 | `200-harbor` apply 뒤 `build_and_push.sh <TAG>` 27종 전부 (태그 = `global.imageTag` · `argocd/` 등록 차트는 MR CI 가 디렉토리 해시로 — 303 은 `<PG 버전>-<해시>`, 304 는 빌드 입력 3파일) | 엔지니어 (0단계 참조) | `ImagePullBackOff` |
 | RustFS `config` 버킷 | 버킷은 `301-rustfs` PostSync Job 이 만들고, **설정 시드만** `mc pipe` 로 1회 주입 (`301-rustfs/README.md` '버킷') | 엔지니어 | 305/307 이 DQ 규칙·스키마를 못 읽는다 |
 | 접속 PC `hosts` | `data-layer-*` 이름 → `192.168.0.240` | 엔지니어 | 브라우저 접속 불가 |
 
@@ -2587,7 +2598,7 @@ harbor_admin_password = "..."           # Ansible buildkit_registry_password 와
 | `helm uninstall` 대상 아님 — Argo 앱을 지워도 PVC 가 없어 데이터는 DB(303)·RustFS 에 그대로, 화면·API 만 내려간다 (훅 없음) | `305-api` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
 | `helm uninstall` 대상 아님 — Argo 앱을 지워도 PVC 가 없어 커넥터 설정·오프셋은 Kafka 내부 토픽에 그대로, 다시 설치하면 같은 커넥터가 이어서 돈다 (훅 없음) | `306-cdc` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
 | `helm uninstall` 대상 아님 — Argo 앱을 지워도 PVC 가 없어 진행 위치(컨슈머 그룹 오프셋)는 Kafka 에, 적재 데이터는 DB·Neo4j·HDFS 에 그대로, 다시 설치하면 오프셋부터 이어서 처리한다 (훅 없음) | `307-pipeline` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
-| 안전 (PVC 없음) | `308-spark` |
+| `helm uninstall` 대상 아님 — Argo 앱을 지워도 PVC 가 없어 테이블(303·HDFS)과 노드의 잡 코드는 그대로, 작업 창구만 사라진다 (훅 없음) | `308-spark` (처음부터 Argo 로 설치 — helm 릴리스 없음) |
 
 ---
 </br>
@@ -2612,7 +2623,7 @@ bin/start_airflow_repo_prereq.sh <Ansible 절대경로> sync
 kubectl -n data-layer get pod -l app=airflow-rsync
 ```
 - `304-airflow` 는 `repo.hostPath`(`/data_layer_project/data_pipeline/data_layer_airflow`) 아래 `dags/collector/processor/publisher/utils` 를 `/opt/airflow/<이름>` 에 **읽기 전용** hostPath 로 마운트한다 (태스크 파드 원형 `airflow-pod-template` 도 동일)
-- `308-spark` 는 같은 트리의 `spark_jobs` 를 `/opt/spark/jobs` 에 마운트 → 같은 rsync 가 맞춘다
+- `308-spark` 는 같은 트리의 `spark_jobs` 를 `/opt/spark/jobs` 에 마운트 → 같은 rsync 가 맞춘다. 304 와 달리 **하위 폴더 자체**를 마운트하므로, git 이 그 폴더를 지웠다 다시 만들면(없는 커밋으로 checkout 했다 복귀) 떠 있던 파드에는 빈 폴더로 보인다 → 파드를 새로 띄운다
 - 원본이 작업 중인 체크아웃이라 **저장 = 배포** → DAG 을 git 에 커밋하기 시작하면 이 체크아웃에서 다른 브랜치를 checkout 하는 것만으로 그 DAG 이 운영에 나간다 (merge 때는 code-sync 가 develop 으로 맞춘다)
 - 이미지 재빌드 사유는 **빌드 입력 3파일(`Dockerfile`·`Dockerfile.dockerignore`·`requirements.txt`) 변경뿐** → 태그 = 그 3파일 해시(`airflow-tag.sh`), MR → merge 로 배포 (DAG 만 바뀐 커밋엔 파이프라인이 돌지 않는다)
 - 민감 정보는 이미지가 아니라 Secret `airflow-env`(`AIRFLOW__*` + `AIRFLOW_VAR_*`/`AIRFLOW_CONN_*`) → `cdc_*` Connection 만 UI 등록
@@ -2683,7 +2694,7 @@ Service → Pod
  ↓
 103              ← CNPG 오퍼레이터. 303 첫 sync 의 전제 (helm template 은 CRD 를 검증하지 않는다)
  ↓
-104              ← Argo CD. argocd/ 에 등록하는 차트(현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres · 304-airflow · 304-airflow-rsync)의 전제 → 토큰 발급 · Application 등록
+104              ← Argo CD. argocd/ 에 등록하는 차트(현재 301-elasticsearch · 301-hadoop · 301-kafka · 301-rustfs · 301-neo4j · 302-monitoring · 303-postgres · 304-airflow · 304-airflow-rsync · 305-api · 306-cdc · 307-pipeline · 308-spark)의 전제 → 토큰 발급 · Application 등록
  ↓
 200              ← 여기까지 플랫폼 (Terraform) → 이미지 빌드/push (0단계)
  ↓
@@ -2725,7 +2736,7 @@ Service → Pod
 - **접속 주소는 값이 아니라 파생값** → `KAFKA_BOOTSTRAP` · `COLLECTOR_DB_HOST` · `ICEBERG_WAREHOUSE` 등은 `_helpers.tpl` 이 `global` 원본(노드 표·clusterName·nameservice)에서 조립한다. 주소 문자열을 values 에 복사하지 않는다
 - **공용 환경변수 값은 `values.common.yaml` 의 `global.env` 한 곳** → 300 템플릿은 키 이름 그대로 옮겨 담기만 하고 값을 적지 않는다. 값은 따옴표 문자열만, 조립 키·Secret 키는 둘 수 없다 (스키마가 막는다)
 - **설정 ConfigMap 은 그것을 읽는 워크로드 차트가 소유** → 같은 릴리스면 `checksum/*` 어노테이션으로 `helm upgrade`(Argo 앱은 sync) 만으로 롤아웃, 다른 릴리스(300 의 `data-layer-env` 를 읽는 306 등)면 **사람이 재기동**
-- **`argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` · `307-pipeline`)의 배포 주체는 GitLab CD** → `helm install/upgrade` 를 섞지 않고, 수동은 `argocd app set/sync`. 이미지 태그는 `global.imageTag` 가 아니라 디렉토리 해시(앱 파라미터 — kafka 는 이미지 4종이라 `imageTags.*` 4개, postgres 는 앞에 PG 버전, airflow·api 는 빌드 입력만의 해시, pipeline 은 이미지 6종이라 `imageTags.<이미지 이름>` 6개 — 각자의 빌드 입력만의 해시)
+- **`argocd/` 에 등록된 차트(현재 `301-elasticsearch` · `301-hadoop` · `301-kafka` · `301-rustfs` · `301-neo4j` · `302-monitoring` · `303-postgres` · `304-airflow` · `304-airflow-rsync` · `305-api` · `306-cdc` · `307-pipeline` · `308-spark`)의 배포 주체는 GitLab CD** → `helm install/upgrade` 를 섞지 않고, 수동은 `argocd app set/sync`. 이미지 태그는 `global.imageTag` 가 아니라 디렉토리 해시(앱 파라미터 — kafka 는 이미지 4종이라 `imageTags.*` 4개, postgres 는 앞에 PG 버전, airflow·api 는 빌드 입력만의 해시, pipeline 은 이미지 6종이라 `imageTags.<이미지 이름>` 6개 — 각자의 빌드 입력만의 해시)
 - **RollingUpdate StatefulSet(elasticsearch·hadoop·kafka·rustfs)** 은 CD 의 sync 만으로 한 대씩 재기동된다 → 다음 파드로 넘어가는 기준은 readinessProbe (ES green · HDFS 의 JN 동기화/NN HA/DN 블록 복제 · Kafka 클러스터 URP 0 + KRaft 쿼럼 Lag · RustFS 잠금·쓰기 쿼럼 + `minReadySeconds` 30). 시작 전·후 상태는 CD 잡이 검사한다 (`hdfs-green.sh` · `kafka-green.sh` · `rustfs-green.sh`)
 - **`301-neo4j` 는 Recreate Deployment(단일 인스턴스)** → 이미지·파드 템플릿이 바뀐 sync 는 파드를 내렸다 올린다(짧은 중단). readiness 가 컨슈머 계정 쿼리(첫 Ready 전 `RETURN 1`)라 `argocd app wait --health` 가 곧 확인이다 → CD 잡에 앞뒤 상태 확인이 없다
 - **`302-monitoring` 은 Recreate Deployment 2개(Prometheus·Grafana) + DaemonSet(Alloy)** → 이미지·설정이 바뀐 sync 는 Prometheus·Grafana 를 내렸다 올리고(짧은 중단), Alloy 는 노드 하나씩 바꾼다(readiness = 스크랩 경로 응답). ConfigMap 템플릿은 주석만 고쳐도 checksum 이 바뀌어 롤아웃된다. CD 잡에 앞뒤 상태 확인이 없고, 노드 선행은 Ansible `user_open_files`(inotify 512)
