@@ -1,0 +1,45 @@
+# ===============================================
+# [Spark Defaults ConfigMap]
+#   - Spark CLI(spark-sql, pyspark, spark-submit)의 공통 실행 설정
+#   - Kubernetes를 Spark 실행 환경으로 사용하고 Executor Pod 생성
+#   - HDFS HA 및 Iceberg 카탈로그 접속 설정 제공
+#   - Driver별 동적 정보와 DB 계정은 Workbench 기동 시 별도 주입
+# ===============================================
+
+{{- $ns := .Values.global.namespace }}
+{{- $pg := .Values.global.postgres }}
+{{- $cat := .Values.catalog }}
+
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: spark-defaults
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: spark
+    app.kubernetes.io/component: spark-defaults
+    app.kubernetes.io/part-of: data-layer
+
+data:
+  spark-defaults.conf: |
+    # Kubernetes Executor 실행 환경
+    spark.master                                              k8s://https://kubernetes.default.svc:443
+    spark.kubernetes.namespace                                {{ $ns }}
+    spark.kubernetes.container.image                          {{ .Values.global.harborRegistry }}/data-layer/spark:{{ .Values.imageTag }}
+    spark.kubernetes.container.image.pullPolicy               IfNotPresent
+    spark.kubernetes.executor.label.app.kubernetes.io/part-of data-layer
+    spark.executor.instances                                  {{ int .Values.executor.instances }}
+    spark.executor.cores                                      {{ int .Values.executor.cores }}
+    spark.executor.memory                                     {{ .Values.executor.memory }}
+
+    # HDFS HA 접속 설정 (Executor Pod에도 동일 ConfigMap 마운트)
+    spark.kubernetes.hadoop.configMapName                     spark-hadoop-config
+    spark.executorEnv.HADOOP_USER_NAME                        {{ .Values.global.hadoop.warehouse.user }}
+
+    # Iceberg 카탈로그 및 HDFS Warehouse 연결 설정
+    spark.sql.extensions                                      org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    spark.sql.catalog.{{ $cat }}                              org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.{{ $cat }}.type                         jdbc
+    spark.sql.catalog.{{ $cat }}.uri                          jdbc:postgresql://{{ $pg.clusterName }}-rw.{{ $ns }}.svc.cluster.local:{{ int $pg.port }}/{{ $pg.databases.icebergCatalog }}
+    spark.sql.catalog.{{ $cat }}.warehouse                    hdfs://{{ .Values.global.hadoop.nameservice }}{{ .Values.global.hadoop.warehouse.path }}

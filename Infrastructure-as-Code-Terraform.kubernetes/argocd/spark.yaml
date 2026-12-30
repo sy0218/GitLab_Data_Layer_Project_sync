@@ -1,0 +1,30 @@
+# ===============================================
+# [ArgoCD Application → 308-spark]
+#   - GitLab CD에서 Sync 제어 (자동 Sync 비활성화)
+#   - 배포 순서: ConfigMap(0) → Deployment(1)
+#   - RollingUpdate: 신규 Pod Ready 후 기존 Pod 종료
+#   - 기존 Pod 종료 대기: 최대 30분
+#   - initContainer에서 HDFS / Iceberg 연결 확인 후 Workbench 실행
+# ===============================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: spark
+  namespace: argocd
+  annotations:
+    # App 배포 순서: Hadoop(301) → PostgreSQL(303) → Airflow(304) 이후
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://gitlab.com/sw444149/data_layer_project.git
+    targetRevision: develop
+    path: Infrastructure-as-Code-Terraform.kubernetes/308-spark
+    # imageTag는 GitLab CD에서 동적으로 주입
+    helm:
+      releaseName: spark
+      valueFiles:
+        - ../values.common.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: data-layer
