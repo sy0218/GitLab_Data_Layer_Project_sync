@@ -6,6 +6,10 @@
 #   executor 는 잡이 돌 때만 파드로 떴다 사라진다(spark.master k8s:// — 리소스 관리자는 쿠버네티스 자신)
 # - 차트가 소유하는 것은 설정 둘(spark-defaults · HDFS 클라이언트)과 workbench 파드 하나
 #
+# 배포
+# - Argo CD 앱 spark(argocd/spark.yaml) → develop merge 후 GitLab CD 가 imageTag(data_layer_spark 폴더 해시)를 넣고 sync 한다
+# - 순서 = ConfigMap 2개(wave 0) → Deployment(wave 1), Ready = initContainer prepare 의 카탈로그 / HDFS 확인 통과
+#
 # 의존성
 # - 300-data-layer-base: Namespace · Secret <clusterName>-app-user(카탈로그 DB 계정) · ClusterRoleBinding(드라이버가 executor 파드를 만든다)
 # - 301-hadoop: Iceberg 데이터 파일(hdfs://<nameservice>/warehouse)
